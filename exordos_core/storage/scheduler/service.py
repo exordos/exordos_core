@@ -25,6 +25,7 @@ from restalchemy.common import contexts
 from restalchemy.dm import filters as dm_filters
 
 from exordos_core.compute import constants as nc
+from exordos_core.storage import managed
 from exordos_core.storage.dm import models as storage_models
 
 LOG = logging.getLogger(__name__)
@@ -57,6 +58,13 @@ class StorageClusterSchedulerService(basic.BasicService):
 
     def _iteration(self):
         with contexts.Context().session_manager():
+            for cluster in storage_models.StorageCluster.objects.get_all():
+                try:
+                    managed.reconcile(cluster)
+                except Exception:
+                    LOG.exception(
+                        "Error provisioning OST VMs for cluster %s", cluster.uuid
+                    )
             unscheduled = self._get_unscheduled_clusters()
             nodes = storage_models.StorageNode.objects.get_all(
                 filters={
