@@ -25,11 +25,13 @@ import typing as tp
 import urllib.parse as urlparse
 import uuid as sys_uuid
 
+from gcl_sdk.infra.dm import models as infra_models
 from oslo_config import cfg
 from restalchemy.dm import filters as dm_filters
 
 from exordos_core.compute.dm import models
 from exordos_core.network import exceptions
+from exordos_core.repo.dm import models as repo_models
 
 LOG = logging.getLogger(__name__)
 _COMPARISON_READS = contextvars.ContextVar("evpn_comparison_reads", default=None)
@@ -392,9 +394,19 @@ def _image_origins(subnet) -> tp.List[str]:
             if node_ids
             else []
         )
+        resolved_images = {}
         for node in nodes:
-            image = getattr(getattr(node, "disk_spec", None), "image", None)
-            origin = unreachable_origin(image)
+            disk_spec = getattr(node, "disk_spec", None)
+            image = getattr(disk_spec, "image", None)
+            if isinstance(disk_spec, infra_models.DisksSpec) and disk_spec.disks:
+                image = disk_spec.disks[0].get("image")
+            if image not in resolved_images:
+                try:
+                    resolved_images[image] = repo_models.resolve_image_uri(image)
+                except ValueError:
+                    LOG.debug("Cannot resolve image %r for proxy origins", image)
+                    resolved_images[image] = None
+            origin = unreachable_origin(resolved_images[image])
             if not origin:
                 continue
             if origin not in granted:
