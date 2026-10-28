@@ -15,6 +15,7 @@
 #    under the License.
 
 
+import ipaddress
 import sys
 import typing as tp
 import uuid as sys_uuid
@@ -65,16 +66,31 @@ class _HostFabricMixin:
     def _write_host(
         self, node_uuid: sys_uuid.UUID, published: tp.Optional[list]
     ) -> None:
+        if published is None:
+            try:
+                current = self._get_resource(
+                    evpn_models.EvpnHost.get_resource_kind(), node_uuid
+                )
+                published = current.value.get("published_addresses", [])
+            except ra_storage_exc.RecordNotFound:
+                published = []
+        policy = {}
+        for name in ("flat_prefixes", "protected_prefixes"):
+            policy[name] = sorted(
+                {
+                    str(ipaddress.IPv4Network(str(prefix).strip(), strict=False))
+                    for prefix in getattr(common.CONF.evpn, name)
+                }
+            )
         host = evpn_models.EvpnHost(
             uuid=node_uuid,
             as_number=common.CONF.evpn.as_number,
             rr_addresses=self._configured_or_core(common.CONF.evpn.rr_addresses),
             published_addresses=published or [],
+            **policy,
             agent_uuid=node_uuid,
         )
-        # An unreadable ledger only creates (a later pass fills in the
-        # published list): updating would close every published door.
-        written = self._write_resource(host, update=published is not None)
+        written = self._write_resource(host)
         if written:
             common.LOG.info("%s evpn_host resource for node %s", written, node_uuid)
 

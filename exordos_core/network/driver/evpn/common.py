@@ -112,6 +112,19 @@ evpn_opts = [
         help="Upstream resolvers the host-local DNS responder forwards to",
     ),
     cfg.ListOpt(
+        "flat_prefixes",
+        default=[],
+        help="Operator-selected flat IPv4 subnets reachable from private networks",
+    ),
+    cfg.ListOpt(
+        "protected_prefixes",
+        default=[],
+        help=(
+            "Underlay and management IPv4 prefixes blocked before flat grants; "
+            "include remote infrastructure networks as well as local ones"
+        ),
+    ),
+    cfg.ListOpt(
         "service_addresses",
         default=[],
         help=(

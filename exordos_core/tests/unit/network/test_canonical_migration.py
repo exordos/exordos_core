@@ -29,6 +29,7 @@ def test_sdn_migrations_follow_master():
         "0018-rawstor-storage-0b42fe.py",
         "0019-network-sdn-9e41c7.py",
         "0015-paas-networking-485e71.py",
+        "0012-evpn-egress-policy-c3a4f1.py",
     ]
     assert engine.get_latest_migration() == chain[-1]
     steps = engine.get_all_migrations()
