@@ -247,6 +247,15 @@ def test_upgrades_core_agent_config(tmp_path):
         "em_core_security_rules = exordos_core.user_api.security.dm.models:Rule\n"
         "\n[filters]\n" in content
     )
+    for kind, model in (
+        ("clusters", "StorageCluster"),
+        ("nodes", "StorageNode"),
+        ("pools", "StoragePool"),
+    ):
+        assert (
+            f"em_core_storage_{kind} = exordos_core.storage.dm.models:{model}"
+            in content
+        )
     assert (
         "[resource_transformer:em_core_secret_secrets]\n"
         "ignore_null_attributes = True\n"
