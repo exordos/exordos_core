@@ -14,7 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-import types
+from types import SimpleNamespace
 from unittest import mock
 import uuid as sys_uuid
 
@@ -186,18 +186,18 @@ class TestPoolBuilderPowerState:
     @staticmethod
     def _actualize(target, actual):
         service = pool_builder.PoolBuilderService(sys_uuid.uuid4(), mock.Mock())
-        machine = types.SimpleNamespace(
+        machine = SimpleNamespace(
             image="image",
             target_power_state=target,
             power_state=PS.ON.value,
             status=ua_pool.MachineStatus.IN_PROGRESS.value,
         )
-        pool_machine = types.SimpleNamespace(
+        pool_machine = SimpleNamespace(
             status=ua_pool.MachineStatus.ACTIVE.value,
             image="image",
             power_state=actual,
         )
-        guest_machine = types.SimpleNamespace(
+        guest_machine = SimpleNamespace(
             status=ua_pool.MachineStatus.ACTIVE.value,
             image="image",
         )
@@ -232,7 +232,7 @@ class TestPoolBuilderPowerState:
         assert machine.power_state == actual
 
     def test_pool_machine_gets_target_power_state(self):
-        machine = types.SimpleNamespace(
+        machine = SimpleNamespace(
             uuid=sys_uuid.uuid4(),
             name="node",
             project_id=sys_uuid.uuid4(),
@@ -241,15 +241,11 @@ class TestPoolBuilderPowerState:
             image=None,
             machine_type=ua_pool.NodeType.VM.value,
             boot=ua_pool.BootAlternative.hd0.value,
-            node=types.SimpleNamespace(uuid=sys_uuid.uuid4()),
-            pool=types.SimpleNamespace(uuid=sys_uuid.uuid4()),
+            node=SimpleNamespace(uuid=sys_uuid.uuid4()),
+            pool=SimpleNamespace(uuid=sys_uuid.uuid4()),
             target_power_state=PS.REBOOT.value,
         )
-        port = types.SimpleNamespace(ipv4=None, mask=None, mac=None, source=None)
-
-        pool_machine = pool_builder.pool_models.PoolMachine.from_machine_and_port(
-            machine, port
-        )
+        pool_machine = pool_builder.pool_models.PoolMachine.from_machine(machine)
 
         assert pool_machine.power_state == PS.REBOOT.value
         assert "power_state" in pool_machine.get_resource_target_fields()

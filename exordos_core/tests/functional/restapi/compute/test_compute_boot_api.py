@@ -140,6 +140,8 @@ def boot_api(user_api, tmp_path) -> tp.Callable[..., str]:
         )
         processes.append((process, log))
         _wait_until_serving(port, process, log)
+        if options.get("proxy-bind-host"):
+            _wait_until_serving(int(options["proxy-bind-port"]), process, log)
         return "http://127.0.0.1:%s/v1/" % port
 
     yield start
@@ -242,7 +244,7 @@ class TestComputeBootApi:
 def test_plain_boot_request_cannot_bypass_identity(boot_api, path):
     base = boot_api()
     response = requests.get(
-        urljoin(base, path.format(node=sys_uuid.uuid4())),
+        parse.urljoin(base, path.format(node=sys_uuid.uuid4())),
         headers={"X-Genesis-Node-UUID": str(sys_uuid.uuid4())},
     )
     assert response.status_code == 403

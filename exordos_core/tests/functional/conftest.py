@@ -1077,7 +1077,7 @@ def network_factory():
         **kwargs,
     ) -> tp.Dict[str, tp.Any]:
         uuid = uuid or _make_uuid()
-        network = Network(
+        network = node_models.Network(
             uuid=uuid,
             name=name,
             project_id=project_id,
@@ -1103,7 +1103,7 @@ def subnet_factory():
         **kwargs,
     ) -> tp.Dict[str, tp.Any]:
         uuid = uuid or _make_uuid()
-        subnet = Subnet(
+        subnet = node_models.Subnet(
             uuid=uuid,
             name=name,
             project_id=project_id,
