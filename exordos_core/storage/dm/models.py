@@ -62,6 +62,8 @@ class StorageCluster(
     size = properties.property(
         types.Integer(min_value=1, max_value=1000000), default=10, read_only=True
     )
+    cpu = properties.property(types.Integer(min_value=1), default=2, read_only=True)
+    ram = properties.property(types.Integer(min_value=1), default=2048, read_only=True)
     capacity_info = properties.property(types.Dict(), default=dict)
     agent = properties.property(types.AllowNone(types.UUID()), default=None)
     builder = properties.property(types.AllowNone(types.UUID()), default=None)
@@ -151,7 +153,12 @@ class Cluster(StorageCluster, StorageInstanceMixin):
         return "storage_cluster_instance"
 
     def get_resource_ignore_fields(self):
-        return set(super().get_resource_ignore_fields()) | {"nodes", "size"}
+        return set(super().get_resource_ignore_fields()) | {
+            "nodes",
+            "size",
+            "cpu",
+            "ram",
+        }
 
     def get_resource_target_fields(self) -> tp.Collection[str]:
         """Return the collection of target fields.
