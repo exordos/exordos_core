@@ -27,6 +27,7 @@ from restalchemy.dm import filters
 from exordos_core.storage import constants as sc
 from exordos_core.storage import state
 from exordos_core.storage import volumes
+from exordos_core.storage import tls
 from exordos_core.storage.dm import models as storage_models
 
 
@@ -64,6 +65,11 @@ class StorageClusterBuilderService(
         """Reconcile object jobs and select instances assigned to this builder."""
         with storage_models.StorageCluster._get_engine().session_manager():
             volumes.sync_targets(self.ua_service_spec.uuid)
+            tls.refresh_targets(
+                ("storage_cluster", "storage_node"),
+                builder_uuid=self.ua_service_spec.uuid,
+            )
+            tls.prune_unused_certificates()
         return {"clause_filters": {"builder": self.ua_service_spec.uuid}}
 
     def enable_schedule_paas_objects(self):
@@ -102,6 +108,7 @@ class StorageClusterBuilderService(
                 driver_spec=rawstor_specs.RawstorNodeAgentSpec.restore_from_simple_view(
                     **instance.driver_spec.dump_to_simple_view(),
                     mds=cluster.driver_spec.endpoint,
+                    tls=tls.bundle('ost', instance.uuid, instance.agent),
                 ),
                 status=instance.status,
             )
