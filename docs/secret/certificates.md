@@ -199,8 +199,8 @@ distributed trust roots. Before downgrading:
 The migration checks for remaining authorities, not for remaining SPIFFE
 certificate resources; their removal is an operator prerequisite for rollback.
 
-The Rawstor integration uses an internal `rawstor` profile over this issuer.
+The RawStor integration uses an internal `rawstor` profile over this issuer.
 It is reserved for administrator-owned infrastructure resources and cannot be
-requested through the public certificate API. It adds the Rawstor authorization
+requested through the public certificate API. It adds the RawStor authorization
 extension without exposing arbitrary certificate extensions to callers. See
-[Rawstor TLS integration](../usage/rawstor-tls.md) for delivery and renewal.
+[RawStor TLS integration](../usage/rawstor-tls.md) for delivery and renewal.
