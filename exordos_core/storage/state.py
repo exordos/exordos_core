@@ -22,6 +22,9 @@ from gcl_sdk.agents.universal.drivers import pool
 def agent_driver_spec(cluster, nodes, policies):
     """Build the typed aggregate from already fetched domain objects."""
     spec = cluster.driver_spec.dump_to_simple_view()
+    from exordos_core.storage import tls
+
+    spec["tls"] = tls.bundle("mds", cluster.uuid, cluster.agent)
     spec["nodes"] = {
         str(node.uuid): {
             "endpoint": node.driver_spec.endpoint,

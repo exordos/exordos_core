@@ -26,6 +26,11 @@ from exordos_core.storage.builders import cluster as builder_module
 from exordos_core.storage.dm import models
 
 
+@pytest.fixture(autouse=True)
+def pending_workload_credentials(monkeypatch):
+    monkeypatch.setattr(builder_module.tls, "bundle", lambda *args: {"service": {}, "control": {}})
+
+
 def cluster():
     return models.Cluster(
         uuid=uuid.uuid4(),
