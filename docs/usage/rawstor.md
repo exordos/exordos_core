@@ -346,6 +346,7 @@ the object before refreshing vhost. Core confirms size from the RawStor object;
 hypervisor refresh failures do not block discovery. Core deletes
 an object only after both the desired and observed hypervisor attachments are
 gone. Accounts are retained when their last object is deleted.
+
 ## Managed OST virtual machines
 
 `e build` also builds the `rawstor-ost` image in the core element. Its provisioning
