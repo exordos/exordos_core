@@ -331,6 +331,7 @@ mode; setting any `RAWSTOR_TLS_*` options in insecure mode is rejected.
 The Core agent handles account registration and object creation, growth and
 deletion through `storage_volume` resources. The hypervisor only discovers the
 object and manages its vhost attachment. During resize it waits for Core to grow
-the object before refreshing vhost and acknowledging the new size. Core deletes
+the object before refreshing vhost. Core confirms size from the RawStor object;
+hypervisor refresh failures do not block discovery. Core deletes
 an object only after both the desired and observed hypervisor attachments are
 gone. Accounts are retained when their last object is deleted.
