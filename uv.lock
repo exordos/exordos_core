@@ -793,7 +793,7 @@ requires-dist = [
     { name = "gcl-certbot-plugin", specifier = ">=0.0.12,<1.0.0" },
     { name = "gcl-iam", specifier = ">=1.4.1,<2.0.0" },
     { name = "gcl-looper", specifier = ">=1.2.3,<2.0.0" },
-    { name = "gcl-sdk", extras = ["libvirt"], git = "https://github.com/exordos/gcl_sdk.git?rev=2fc542ded15d8047651f5ccfecc33195cbe8e9fc" },
+    { name = "gcl-sdk", extras = ["libvirt"], git = "https://github.com/exordos/gcl_sdk.git?rev=3714c6b16dca5779b42d70132832f3f15b88e3d6" },
     { name = "izulu", specifier = ">=0.50.0,<1.0.0" },
     { name = "jinja2", specifier = ">=3.1.5,<4.0.0" },
     { name = "mkdocs-glightbox", marker = "extra == 'docs'" },
@@ -898,8 +898,8 @@ wheels = [
 
 [[package]]
 name = "gcl-sdk"
-version = "3.8.2.dev21+g2fc542ded"
-source = { git = "https://github.com/exordos/gcl_sdk.git?rev=2fc542ded15d8047651f5ccfecc33195cbe8e9fc#2fc542ded15d8047651f5ccfecc33195cbe8e9fc" }
+version = "3.8.3.dev13+g3714c6b16"
+source = { git = "https://github.com/exordos/gcl_sdk.git?rev=3714c6b16dca5779b42d70132832f3f15b88e3d6#3714c6b16dca5779b42d70132832f3f15b88e3d6" }
 dependencies = [
     { name = "bjoern" },
     { name = "cryptography" },
