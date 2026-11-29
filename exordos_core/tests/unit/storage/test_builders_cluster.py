@@ -28,7 +28,9 @@ from exordos_core.storage.dm import models
 
 @pytest.fixture(autouse=True)
 def pending_workload_credentials(monkeypatch):
-    monkeypatch.setattr(builder_module.tls, "bundle", lambda *args: {"service": {}, "control": {}})
+    monkeypatch.setattr(
+        builder_module.tls, "bundle", lambda *args: {"service": {}, "control": {}}
+    )
 
 
 def cluster():
@@ -44,6 +46,19 @@ def service():
     return builder_module.StorageClusterBuilderService(
         uuid=uuid.uuid4(), orch_client=mock.MagicMock()
     )
+
+
+def test_prepare_iteration_refreshes_storage_credentials():
+    builder = service()
+    with (
+        mock.patch.object(models.StorageCluster, "_get_engine"),
+        mock.patch.object(builder_module.tls, "refresh_storage_credentials") as refresh,
+        mock.patch.object(builder_module.tls, "prune_unused_certificates"),
+    ):
+        assert builder.prepare_iteration() == {
+            "clause_filters": {"builder": builder.ua_service_spec.uuid}
+        }
+    refresh.assert_called_once_with(builder.ua_service_spec.uuid)
 
 
 @pytest.mark.parametrize(

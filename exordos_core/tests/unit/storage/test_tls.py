@@ -2,6 +2,7 @@
 #    Licensed under the Apache License, Version 2.0 (the "License").
 
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 from unittest.mock import Mock
 from unittest.mock import patch
 import uuid
@@ -126,7 +127,7 @@ def test_rotation_republishes_volume_target_without_a_disk_edit():
             SimpleNamespace(get_all=lambda **_: [volume]),
         ),
     ):
-        tls.refresh_targets(("pool_volume",), {agent})
+        tls.refresh_volume_targets({agent})
     target.update_value.assert_called_once_with(renewed)
     target.update.assert_called_once()
 
@@ -167,6 +168,8 @@ def test_node_delivers_private_tls_without_exposing_it_in_public_model():
 
     from exordos_core.storage.dm import models
 
+    from exordos_core.storage.builders import cluster as cluster_builder
+
     node = models.Node(
         uuid=uuid.uuid4(),
         cluster=uuid.uuid4(),
@@ -189,13 +192,16 @@ def test_node_delivers_private_tls_without_exposing_it_in_public_model():
             type(models.StorageCluster.objects), "get_one", return_value=cluster
         ),
     ):
-        resource = node.to_ua_resource()
+        builder = cluster_builder.StorageClusterBuilderService(
+            uuid.uuid4(), MagicMock()
+        )
+        (payload,) = builder.create_paas_objects(node)
+        resource = payload.to_ua_resource(master=node.uuid)
     assert resource.value["driver_spec"]["tls"] == credentials
     actual = rawstor_node.MetaStorageNode.from_ua_resource(resource)
     assert actual.driver_spec.tls == credentials
     assert actual.driver_spec.mds == cluster.driver_spec.endpoint
-    restored = models.Node.from_ua_resource(resource)
-    assert "tls" not in restored.driver_spec.dump_to_simple_view()
+    assert "tls" not in node.to_ua_resource().value["driver_spec"]
 
 
 def test_rawstor_issuer_rejects_non_admin_project_before_loading_ca():
