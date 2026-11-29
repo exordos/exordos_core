@@ -34,7 +34,7 @@ def test_rawstor_client_signed_policy_roundtrips(tmp_path):
     info = pki.show(path)
     assert info.identity == identity
     assert info.role == "none"
-    assert info.object_permissions == {str(volume): 7}
+    assert info.object_permissions == {str(volume): 3}
 
 
 @pytest.mark.parametrize("kind", ["ost", "mds", "admin"])
@@ -250,7 +250,7 @@ def test_rawstor_profile_uses_generic_authority_and_renews_signed_permissions(tm
         path.write_text(cert.fullchain)
         info = pki.show(path)
         assert info.identity == identity
-        assert info.object_permissions == {str(volume): 7}
+        assert info.object_permissions == {str(volume): 3}
         assert cert.fullchain.endswith(authority.cert)
         assert not cert.is_under_threshold()
 

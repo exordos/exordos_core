@@ -41,8 +41,8 @@ def permissions(spiffe_id, object_id=None):
             raise ValueError(
                 "RawStor clients must be scoped to a non-nil account and one volume"
             )
-        # Manage is needed for repair, resize and structural reconciliation.
-        text = f"rawstor-access\n0\n{object_id}=7\n".encode()
+        # Vhost only reads and writes; Core owns structural object operations.
+        text = f"rawstor-access\n0\n{object_id}=3\n".encode()
         # The extension value is a DER UTF8String inside X.509's OCTET STRING.
         return (
             x509.UnrecognizedExtension(
