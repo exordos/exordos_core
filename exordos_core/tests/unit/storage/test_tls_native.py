@@ -161,7 +161,12 @@ def test_native_mds_ost_tls_and_leaf_reload(tmp_path):
                 "ca": ca.cert,
             }
             with rawstor_tls.temporary_bindings(leaf) as restricted:
-                assert restricted.Target(target.uri).spec().size == 1 << 30
+                own = restricted.Target(target.uri)
+                assert own.spec().size == 1 << 30
+                with pytest.raises(PermissionError):
+                    own.resize(size=2 << 30)
+                with pytest.raises(PermissionError):
+                    own.remove()
                 with pytest.raises(PermissionError):
                     restricted.Target(other.uri).remove()
             job.size = 2

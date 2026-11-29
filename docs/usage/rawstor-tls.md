@@ -29,9 +29,9 @@ CA, not a root presented by a remote peer.
 
 The MDS identity UUID is `uuid5(cluster_uuid, "mds-witness")`, matching its
 witness topology entry. Exordos projects map to RawStor accounts. A vhost has
-role `none` and a single object permission mask `7` (read, write and manage).
-Manage permission allows repair to allocate replacement members; it also permits
-managing or deleting that object. The certificate grants no access to other
+role `none` and a single object permission mask `3` (read and write).
+Object creation, resize and deletion remain Core control operations. The vhost
+certificate cannot perform structural operations on its volume or access other
 volumes in that account.
 
 Leaves live for seven days. The existing SPIFFE renewal policy renews them during
