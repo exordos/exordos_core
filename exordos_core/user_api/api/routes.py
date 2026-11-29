@@ -15,9 +15,6 @@
 #    under the License.
 
 from restalchemy.api import routes
-from restalchemy.common import exceptions
-
-from exordos_core.common import features
 
 from exordos_core.user_api.api import controllers
 from exordos_core.user_api.compute.api import routes as compute_routes
@@ -65,7 +62,9 @@ class ApiEndpointRoute(routes.Route):
     repo = routes.route(repo_routes.RepoRoute)
 
     @classmethod
-    def get_route(cls, name):
-        if name == "storage" and not features.rawstor_enabled():
-            raise exceptions.IncorrectRouteAttribute(route=cls, attr=name)
-        return super().get_route(name)
+    def get_routes(cls):
+        # Discovery and OpenAPI omit controllers disabled by their own policy.
+        for name in super().get_routes():
+            controller = cls.get_route(name).get_controller_class()
+            if getattr(controller, "is_enabled", lambda: True)():
+                yield name

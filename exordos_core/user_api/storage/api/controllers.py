@@ -31,13 +31,14 @@ from restalchemy.common import exceptions as ra_exc
 from restalchemy.dm import filters as dm_filters
 from restalchemy.storage import exceptions as storage_exc
 
+from exordos_core.common import features
 from exordos_core.compute.dm import models as compute_models
-from exordos_core.storage.placement import (
-    references_remote_pool as _references_remote_pool,
-)
 from exordos_core.storage import constants as sc
 from exordos_core.storage import state
 from exordos_core.storage.dm import models
+from exordos_core.storage.placement import (
+    references_remote_pool as _references_remote_pool,
+)
 
 
 class InvalidRawstorEndpoint(ra_exc.ValidationErrorException):
@@ -113,11 +114,27 @@ def _default_bind_address(endpoint):
     return f"{host}:{endpoint.port}"
 
 
-class StorageController(controllers.RoutesListController):
+class StorageDisabled(ra_exc.NotFoundError):
+    message = "RawStor integration is disabled"
+
+
+class StorageFeatureMixin:
+    @staticmethod
+    def is_enabled():
+        return features.rawstor_enabled()
+
+    def __init__(self, *args, **kwargs):
+        if not self.is_enabled():
+            raise StorageDisabled()
+        super().__init__(*args, **kwargs)
+
+
+class StorageController(StorageFeatureMixin, controllers.RoutesListController):
     __TARGET_PATH__ = "/v1/storage/"
 
 
 class StorageClustersController(
+    StorageFeatureMixin,
     iam_controllers.PolicyBasedController,
     controllers.BaseResourceControllerPaginated,
 ):
@@ -414,6 +431,7 @@ def _cluster_uuid(data):
 
 
 class ClusterMemberController(
+    StorageFeatureMixin,
     iam_controllers.PolicyBasedController,
     controllers.BaseResourceControllerPaginated,
 ):
