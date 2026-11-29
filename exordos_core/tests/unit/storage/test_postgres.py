@@ -1153,6 +1153,41 @@ def test_cluster_builder_uses_explicit_agent_payload_through_lifecycle(
     assert api.get(uuid=cluster.uuid).updated_at == saved.updated_at
 
 
+def test_storage_credentials_renew_without_topology_edits(
+    database, builder, monkeypatch
+):
+    from exordos_core.storage import tls
+
+    api = controller(controllers.StorageClustersController)
+    cluster = api.create(
+        name="storage", driver_spec={"kind": "rawstor", "endpoint": "mds://core:7776/"}
+    )
+    assign_cluster(cluster, builder)
+    node = models.StorageNode(
+        cluster=cluster.uuid,
+        agent=cluster.agent,
+        builder=cluster.builder,
+        driver_spec=rawstor_specs.RawstorNodeDriverSpec(
+            endpoint="ost://node:7777", failure_domain_path="host"
+        ),
+    )
+    node.insert()
+    builder._iteration()
+    before = [target_for(cluster, "storage_cluster"), target_for(node, "storage_node")]
+
+    def renewed(kind, uuid, agent):
+        return {"service": {"generation": "renewed", "workload": kind}}
+
+    monkeypatch.setattr(tls, "bundle", renewed)
+    builder._iteration()
+    for old, workload in zip(before, ("mds", "ost")):
+        new = target_for(old, old.kind)
+        assert (
+            new.hash != old.hash and new.master == old.uuid and new.agent == old.agent
+        )
+        assert new.value["driver_spec"]["tls"] == renewed(workload, old.uuid, old.agent)
+
+
 @pytest.mark.parametrize("member_type", ["node", "pool"])
 def test_member_writes_wake_cluster_builder(database, builder, member_type):
     api = controller(controllers.StorageClustersController)

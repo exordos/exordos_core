@@ -88,33 +88,42 @@ def bundle(kind, resource_uuid, agent, project=None):
     }
 
 
-def refresh_targets(kinds, agent_ids=None, builder_uuid=None):
-    """Refresh TLS snapshots without waiting for an unrelated model edit."""
+def refresh_storage_credentials(builder_uuid):
+    """Wake the instance builder when a published service credential changes."""
     from gcl_sdk.agents.universal.dm import models as ua
-
-    from exordos_core.compute.pool.dm import models as compute
     from exordos_core.storage.dm import models
 
-    classes = {
-        "storage_cluster": models.Cluster,
-        "storage_node": models.Node,
-        "pool_volume": compute.MachineVolume,
-    }
-    for kind in kinds:
+    for model, kind, workload in (
+        (models.Cluster, "storage_cluster", "mds"),
+        (models.Node, "storage_node", "ost"),
+    ):
+        instances = model.objects.get_all(filters={"builder": builder_uuid})
+        if not instances:
+            continue
+        by_uuid = {instance.uuid: instance for instance in instances}
         for target in ua.TargetResource.objects.get_all(
-            filters={"kind": filters.EQ(kind)}
+            filters={"kind": kind, "uuid": filters.In(list(by_uuid))}
         ):
-            if agent_ids is not None and target.agent not in agent_ids:
-                continue
-            rows = classes[kind].objects.get_all(
-                filters={"uuid": filters.EQ(target.uuid)}
-            )
-            if not rows or (
-                builder_uuid is not None and rows[0].builder != builder_uuid
+            instance = by_uuid[target.uuid]
+            if target.value["driver_spec"].get("tls") != bundle(
+                workload, instance.uuid, instance.agent
             ):
-                continue
-            if kind == "pool_volume" and not target.value.get("storage_location"):
-                continue
+                # The SDK regenerates the derivative and owns its target. A newer
+                # SQL revision already has a pending reconciliation of its own.
+                if instance.is_ready_to_actualize():
+                    instance.update(force=True)
+
+
+def refresh_volume_targets(agent_ids):
+    """Republish volume credentials delivered by the compute pool builder."""
+    from gcl_sdk.agents.universal.dm import models as ua
+    from exordos_core.compute.pool.dm import models as compute
+
+    for target in ua.TargetResource.objects.get_all(filters={"kind": "pool_volume"}):
+        if target.agent not in agent_ids or not target.value.get("storage_location"):
+            continue
+        rows = compute.MachineVolume.objects.get_all(filters={"uuid": target.uuid})
+        if rows:
             new = rows[0].to_ua_resource()
             if new.hash != target.hash:
                 target.update_value(new)

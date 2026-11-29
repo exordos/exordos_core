@@ -65,10 +65,7 @@ class StorageClusterBuilderService(
         """Reconcile object jobs and select instances assigned to this builder."""
         with storage_models.StorageCluster._get_engine().session_manager():
             volumes.sync_targets(self.ua_service_spec.uuid)
-            tls.refresh_targets(
-                ("storage_cluster", "storage_node"),
-                builder_uuid=self.ua_service_spec.uuid,
-            )
+            tls.refresh_storage_credentials(self.ua_service_spec.uuid)
             tls.prune_unused_certificates()
         return {"clause_filters": {"builder": self.ua_service_spec.uuid}}
 
@@ -108,7 +105,7 @@ class StorageClusterBuilderService(
                 driver_spec=rawstor_specs.RawstorNodeAgentSpec.restore_from_simple_view(
                     **instance.driver_spec.dump_to_simple_view(),
                     mds=cluster.driver_spec.endpoint,
-                    tls=tls.bundle('ost', instance.uuid, instance.agent),
+                    tls=tls.bundle("ost", instance.uuid, instance.agent),
                 ),
                 status=instance.status,
             )
