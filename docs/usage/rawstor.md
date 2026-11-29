@@ -48,8 +48,9 @@ The cluster endpoint is `mds://<core-ip>:<port>/`.
 
 The public cluster `driver_spec` contains only `kind` and `endpoint`. OSTs and
 pool policies are separate resources (`storages nodes` and `storages pools`).
-Core assembles their current snapshot only when sending the cluster to its
-agent for capacity accounting; it is not stored in the public `driver_spec`.
+The builder loads nodes and pool policies in a batch and constructs a separate
+typed `AgentStorageCluster` payload for the agent. The SQL/API `driver_spec` stays
+public; serializing a cluster does not query its nodes or policies.
 
 Each new cluster has two policies sharing the same OST capacity:
 

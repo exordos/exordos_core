@@ -16,6 +16,8 @@
 
 """Storage policy and capacity inventory snapshots sent to the core agent."""
 
+from collections import defaultdict
+
 from gcl_sdk.agents.universal.dm import models as ua_models
 from gcl_sdk.agents.universal.drivers import pool
 from restalchemy.dm import filters
@@ -31,13 +33,8 @@ def lock(session):
     session.execute("SELECT pg_advisory_xact_lock(%s)", (STORAGE_LOCK,))
 
 
-def agent_driver_spec(cluster):
-    nodes = models.StorageNode.objects.get_all(
-        filters={"cluster": filters.EQ(cluster.uuid)}
-    )
-    policies = models.StoragePool.objects.get_all(
-        filters={"cluster": filters.EQ(cluster.uuid)}
-    )
+def agent_driver_spec(cluster, nodes, policies):
+    """Build the typed aggregate from already fetched domain objects."""
     spec = cluster.driver_spec.dump_to_simple_view()
     spec["nodes"] = {
         str(node.uuid): {
@@ -62,7 +59,43 @@ def agent_driver_spec(cluster):
     return pool.RawstorStorageClusterAgentSpec.restore_from_simple_view(**spec)
 
 
-def sync_cluster(cluster):
+def load_agent_clusters(clusters):
+    """Fetch members once and explicitly assemble each cluster's agent payload."""
+    clusters = list(clusters)
+    if not clusters:
+        return {}
+    identifiers = [cluster.uuid for cluster in clusters]
+    nodes = defaultdict(list)
+    policies = defaultdict(list)
+    for node in models.StorageNode.objects.get_all(
+        filters={"cluster": filters.In(identifiers)}
+    ):
+        nodes[node.cluster].append(node)
+    for policy in models.StoragePool.objects.get_all(
+        filters={"cluster": filters.In(identifiers)}
+    ):
+        policies[policy.cluster].append(policy)
+    return {
+        cluster.uuid: models.AgentStorageCluster(
+            uuid=cluster.uuid,
+            driver_spec=agent_driver_spec(
+                cluster, nodes[cluster.uuid], policies[cluster.uuid]
+            ),
+            status=(
+                pool.MachinePoolStatus.IN_PROGRESS.value
+                if cluster.status == sc.CLUSTER_DELETING
+                else cluster.status
+            ),
+        )
+        for cluster in clusters
+    }
+
+
+def load_agent_cluster(cluster):
+    return load_agent_clusters([cluster])[cluster.uuid]
+
+
+def sync_cluster(cluster, agent_cluster=None):
     # Publish capacity inventory changes before reports consume updated_at.
     # The public cluster configuration still contains no agent-only snapshot.
     targets = ua_models.TargetResource.objects.get_all(
@@ -71,13 +104,12 @@ def sync_cluster(cluster):
             "kind": filters.EQ("storage_cluster"),
         }
     )
-    snapshot = agent_driver_spec(cluster).dump_to_simple_view()
+    if agent_cluster is None:
+        agent_cluster = load_agent_cluster(cluster)
+    snapshot = agent_cluster.driver_spec.dump_to_simple_view()
     if not targets or targets[0].value.get("driver_spec") != snapshot:
         if targets:
-            instance = models.Cluster.restore_from_simple_view(
-                **cluster.dump_to_simple_view()
-            )
-            targets[0].update_value(instance.to_ua_resource())
+            targets[0].update_value(agent_cluster.to_ua_resource())
             targets[0].update()
         if cluster.status != sc.CLUSTER_DELETING:
             cluster.status = pool.MachinePoolStatus.IN_PROGRESS.value

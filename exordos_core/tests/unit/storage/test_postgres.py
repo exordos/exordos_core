@@ -23,8 +23,8 @@ Each run creates and drops its own database, leaving other databases untouched.
 import importlib.util
 import json
 import os
-import subprocess
 from pathlib import Path
+import subprocess
 import time
 from unittest.mock import MagicMock
 from unittest.mock import patch
@@ -131,15 +131,16 @@ def test_clusters_nodes_pools_and_shared_pending_budget(database, typed_spec):
             "endpoint": "mds://core:7776/",
         }
         assert {
-            policy["name"] for policy in state.agent_driver_spec(cluster).pools.values()
+            policy["name"]
+            for policy in state.load_agent_cluster(cluster).driver_spec.pools.values()
         } == {"cluster1-persistent", "cluster1-ephemeral"}
-        initial_target = models.Cluster.restore_from_simple_view(
-            **cluster.dump_to_simple_view()
+        initial_target = state.load_agent_cluster(
+            models.Cluster.restore_from_simple_view(**cluster.dump_to_simple_view())
         ).to_ua_resource()
         assert "witness_endpoint" not in initial_target.value["driver_spec"]
         assert len(initial_target.value["driver_spec"]["pools"]) == 2
         assert initial_target.value["driver_spec"]["nodes"] == {}
-        assert state.agent_driver_spec(cluster).nodes == {}
+        assert state.load_agent_cluster(cluster).driver_spec.nodes == {}
         agents = []
         for index in range(2):
             agent = ua_models.UniversalAgent(
@@ -181,13 +182,13 @@ def test_clusters_nodes_pools_and_shared_pending_budget(database, typed_spec):
         )
         cluster = cluster_api.get(uuid=cluster.uuid)
         assert (
-            state.agent_driver_spec(cluster).nodes == {}
+            state.load_agent_cluster(cluster).driver_spec.nodes == {}
         )  # Not admitted until the OST answers.
         for node in (first, second):
             node.status = "ACTIVE"
             node.update()
         state.sync_cluster(cluster)
-        assert set(state.agent_driver_spec(cluster).nodes) == {
+        assert set(state.load_agent_cluster(cluster).driver_spec.nodes) == {
             str(first.uuid),
             str(second.uuid),
         }
@@ -201,18 +202,20 @@ def test_clusters_nodes_pools_and_shared_pending_budget(database, typed_spec):
         cluster = cluster_api.get(uuid=cluster.uuid)
         updated_node = node_api.get(uuid=second.uuid)
         assert updated_node.status == "IN_PROGRESS"
-        assert str(second.uuid) not in state.agent_driver_spec(cluster).nodes
+        assert (
+            str(second.uuid) not in state.load_agent_cluster(cluster).driver_spec.nodes
+        )
         updated_node.status = "ACTIVE"
         updated_node.update()
         state.sync_cluster(cluster)
         assert (
-            state.agent_driver_spec(cluster).nodes[str(second.uuid)][
+            state.load_agent_cluster(cluster).driver_spec.nodes[str(second.uuid)][
                 "failure_domain_path"
             ]
             == "dc1/row1/rack3/host2"
         )
-        ready_target = models.Cluster.restore_from_simple_view(
-            **cluster.dump_to_simple_view()
+        ready_target = state.load_agent_cluster(
+            models.Cluster.restore_from_simple_view(**cluster.dump_to_simple_view())
         ).to_ua_resource()
         assert ready_target.hash != initial_target.hash
         assert (
@@ -221,11 +224,9 @@ def test_clusters_nodes_pools_and_shared_pending_budget(database, typed_spec):
             ]
             == "dc1/row1/rack3/host2"
         )
-        reported = models.Cluster.from_ua_resource(ready_target)
-        assert (
-            reported.driver_spec.dump_to_simple_view()
-            == cluster.driver_spec.dump_to_simple_view()
-        )
+        reported = models.AgentStorageCluster.from_ua_resource(ready_target)
+        assert isinstance(reported, models.AgentStorageCluster)
+        assert "nodes" not in cluster.driver_spec.dump_to_simple_view()
         policies = models.StoragePool.objects.get_all()
         persistent = next(p for p in policies if not p.ephemeral)
         pool_api.update(
@@ -233,13 +234,13 @@ def test_clusters_nodes_pools_and_shared_pending_budget(database, typed_spec):
         )
         cluster = cluster_api.get(uuid=cluster.uuid)
         assert (
-            state.agent_driver_spec(cluster).pools[str(persistent.uuid)][
+            state.load_agent_cluster(cluster).driver_spec.pools[str(persistent.uuid)][
                 "failure_domain"
             ]
             == "rack"
         )
-        updated_target = models.Cluster.restore_from_simple_view(
-            **cluster.dump_to_simple_view()
+        updated_target = state.load_agent_cluster(
+            models.Cluster.restore_from_simple_view(**cluster.dump_to_simple_view())
         ).to_ua_resource()
         assert updated_target.hash != ready_target.hash
         assert (
@@ -526,7 +527,12 @@ def test_managed_ost_registration_settings_and_ordered_cluster_shutdown(
             },
         )
         assert node.status == "NEW"
-        assert state.agent_driver_spec(cluster_api.get(uuid=cluster.uuid)).nodes == {}
+        assert (
+            state.load_agent_cluster(
+                cluster_api.get(uuid=cluster.uuid)
+            ).driver_spec.nodes
+            == {}
+        )
         current = models.Node.restore_from_simple_view(**node.dump_to_simple_view())
         desired = current.to_ua_resource()
         desired.agent = agent.uuid
@@ -550,9 +556,9 @@ def test_managed_ost_registration_settings_and_ordered_cluster_shutdown(
             current, models.Node.from_ua_resource(actual)
         )
         cluster = cluster_api.get(uuid=cluster.uuid)
-        assert str(node.uuid) in state.agent_driver_spec(cluster).nodes
-        mds_target = models.Cluster.restore_from_simple_view(
-            **cluster.dump_to_simple_view()
+        assert str(node.uuid) in state.load_agent_cluster(cluster).driver_spec.nodes
+        mds_target = state.load_agent_cluster(
+            models.Cluster.restore_from_simple_view(**cluster.dump_to_simple_view())
         ).to_ua_resource()
         mds_target.insert()
         mds_actual = ua_models.Resource(
@@ -569,8 +575,8 @@ def test_managed_ost_registration_settings_and_ordered_cluster_shutdown(
             location.return_value.objects.return_value = iter([])
             node_api.delete(node.uuid)
         cluster = cluster_api.get(uuid=cluster.uuid)
-        removed = models.Cluster.restore_from_simple_view(
-            **cluster.dump_to_simple_view()
+        removed = state.load_agent_cluster(
+            models.Cluster.restore_from_simple_view(**cluster.dump_to_simple_view())
         ).to_ua_resource()
         mds_target.value = removed.value
         mds_target.hash = removed.hash
@@ -600,7 +606,7 @@ def test_managed_ost_registration_settings_and_ordered_cluster_shutdown(
         assert not state.finish_cluster_deletion(cluster)
         service.actualize_outdated_instance(
             models.Cluster.restore_from_simple_view(**cluster.dump_to_simple_view()),
-            models.Cluster.from_ua_resource(mds_actual),
+            models.AgentStorageCluster.from_ua_resource(mds_actual),
         )
         assert cluster_api.get(uuid=cluster.uuid).status == "DELETING"
         backing = tmp_path / "data"
@@ -643,8 +649,8 @@ def test_cluster_metadata_update_does_not_request_an_mds_reconcile(database):
             name="cluster",
             driver_spec={"kind": "rawstor", "endpoint": "mds://core:7776/"},
         )
-        target = models.Cluster.restore_from_simple_view(
-            **cluster.dump_to_simple_view()
+        target = state.load_agent_cluster(
+            models.Cluster.restore_from_simple_view(**cluster.dump_to_simple_view())
         ).to_ua_resource()
         target.insert()
         cluster.status = "ACTIVE"
@@ -703,7 +709,7 @@ def test_ready_ost_membership_survives_a_capacity_report(database):
         current = models.Cluster.restore_from_simple_view(
             **cluster.dump_to_simple_view()
         )
-        target = current.to_ua_resource()
+        target = state.load_agent_cluster(current).to_ua_resource()
         target.insert()
         actual = ua_models.Resource(
             uuid=target.uuid,
@@ -728,6 +734,7 @@ def test_ready_ost_membership_survives_a_capacity_report(database):
         assert str(node.uuid) in target.value["driver_spec"]["nodes"]
         assert target.hash != actual.hash
         service = StorageClusterBuilderService.__new__(StorageClusterBuilderService)
+        service._agent_clusters = state.load_agent_clusters([current])
         service._instance_model = models.Cluster
         current = models.Cluster.objects.get_one(
             filters={"uuid": dm_filters.EQ(cluster.uuid)}
@@ -769,6 +776,7 @@ def test_cluster_error_status_roundtrips(database):
 
 def test_idle_assignment_savepoint_rolls_back_partial_writes(database, monkeypatch):
     from types import SimpleNamespace
+
     from exordos_core.compute.scheduler import service
     from exordos_core.compute.scheduler.driver import base
 
@@ -844,6 +852,7 @@ def test_new_vm_assignment_savepoint_rolls_back_partial_writes(
     database, monkeypatch, failed_save
 ):
     from types import SimpleNamespace
+
     from exordos_core.compute.scheduler import service
     from exordos_core.compute.scheduler.driver import base
 
@@ -984,3 +993,80 @@ def test_object_jobs_wait_for_hypervisor_detach_acknowledgement(database):
         assert not ua_models.TargetResource.objects.get_all(
             filters={"uuid": disk.uuid, "kind": "storage_volume"}
         )
+
+
+def test_cluster_builder_uses_explicit_agent_payload_through_lifecycle(database):
+    from exordos_core.storage.builders.cluster import StorageClusterBuilderService
+
+    builder = StorageClusterBuilderService(uuid=uuid.uuid4(), orch_client=MagicMock())
+    builder._instance_model = models.Cluster
+    builder._iteration_context = {
+        "clause_filters": {"builder": builder.ua_service_spec.uuid}
+    }
+    with contexts.Context().session_manager():
+        cluster = controller(controllers.StorageClustersController).create(
+            name="storage",
+            driver_spec={"kind": "rawstor", "endpoint": "mds://core:7776/"},
+        )
+        cluster.builder = builder.ua_service_spec.uuid
+        agent = ua_models.UniversalAgent(
+            uuid=uuid.uuid4(),
+            node=uuid.uuid4(),
+            name="core-storage-agent",
+            capabilities={"capabilities": ["storage_cluster"]},
+            facts={"facts": []},
+        )
+        agent.insert()
+        cluster.agent = agent.uuid
+        cluster.update()
+        with patch.object(
+            models.Cluster,
+            "to_ua_resource",
+            side_effect=AssertionError("SQL model must not serialize an agent payload"),
+        ):
+            builder._model_iteration()
+            target = ua_models.TargetResource.objects.get_one(
+                filters={"uuid": dm_filters.EQ(cluster.uuid)}
+            )
+            assert target.agent == cluster.agent
+            assert len(target.value["driver_spec"]["pools"]) == 2
+            policy = models.StoragePool.objects.get_all(
+                filters={"cluster": dm_filters.EQ(cluster.uuid)}
+            )[0]
+            policy.driver_spec = rawstor_specs.RawstorPoolDriverSpec(
+                mirrors=3, failure_domain=policy.driver_spec.failure_domain
+            )
+            policy.update()
+            cluster.status = "IN_PROGRESS"
+            cluster.update()
+            builder._model_iteration()
+            target = ua_models.TargetResource.objects.get_one(
+                filters={"uuid": dm_filters.EQ(cluster.uuid)}
+            )
+            assert (
+                target.value["driver_spec"]["pools"][str(policy.uuid)]["mirrors"] == 3
+            )
+            actual = ua_models.Resource(
+                uuid=target.uuid,
+                kind=target.kind,
+                hash=target.hash,
+                value={
+                    **target.value,
+                    "status": "ACTIVE",
+                    "capacity_info": {"total": 10 << 30},
+                },
+                status="ACTIVE",
+            )
+            current = models.Cluster.objects.get_one(
+                filters={"uuid": dm_filters.EQ(cluster.uuid)}
+            )
+            builder._actualize_outdated_instance(current, target, actual)
+        saved = models.StorageCluster.objects.get_one(
+            filters={"uuid": dm_filters.EQ(cluster.uuid)}
+        )
+        assert saved.status == "ACTIVE"
+        assert saved.capacity_info == {"total": 10 << 30}
+        assert saved.driver_spec.dump_to_simple_view() == {
+            "kind": "rawstor",
+            "endpoint": "mds://core:7776/",
+        }

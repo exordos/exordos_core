@@ -77,6 +77,36 @@ class StorageCluster(
     )
 
 
+class AgentStorageCluster(
+    ra_models.ModelWithUUID, ua_models.TargetResourceKindAwareMixin
+):
+    """The aggregate agent contract, independent of the persisted cluster."""
+
+    driver_spec = properties.property(
+        types_dynamic.KindModelSelectorType(
+            types_dynamic.KindModelType(ua_pool.RawstorStorageClusterAgentSpec),
+        ),
+        required=True,
+    )
+    status = properties.property(types.String(), default="IN_PROGRESS")
+    capacity_info = properties.property(types.Dict(), default=dict)
+    storage_pools = properties.property(
+        types.TypedList(
+            types_dynamic.KindModelSelectorType(
+                types_dynamic.KindModelType(ua_pool.ThinStoragePool),
+            )
+        ),
+        default=list,
+    )
+
+    @classmethod
+    def get_resource_kind(cls):
+        return "storage_cluster"
+
+    def get_resource_target_fields(self):
+        return frozenset(("uuid", "driver_spec"))
+
+
 class Cluster(
     StorageCluster,
     ua_models.InstanceMixin,
@@ -99,28 +129,6 @@ class Cluster(
         It depends on the service implementation.
         """
         return {"builder": dm_filters.EQ(str(builder))}
-
-    def get_ua_all_and_target_values(self):
-        from exordos_core.storage import state
-
-        value, target = super().get_ua_all_and_target_values()
-        snapshot = state.agent_driver_spec(self).dump_to_simple_view()
-        if self.status == sc.CLUSTER_DELETING:
-            value["status"] = ua_pool.MachinePoolStatus.IN_PROGRESS.value
-        value["driver_spec"] = snapshot
-        target["driver_spec"] = snapshot
-        return value, target
-
-    @classmethod
-    def from_ua_resource(cls, resource):
-        # The agent reports its enriched snapshot; the SQL/API model contains
-        # only the public cluster configuration.
-        value = dict(resource.value)
-        spec = value["driver_spec"]
-        value["driver_spec"] = {"kind": spec["kind"], "endpoint": spec["endpoint"]}
-        instance = cls.restore_from_simple_view(skip_unknown_fields=True, **value)
-        instance._reported_driver_spec = spec
-        return instance
 
     def get_resource_target_fields(self) -> tp.Collection[str]:
         """Return the collection of target fields.
