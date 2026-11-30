@@ -12,6 +12,9 @@
 #    See the License for the specific language governing permissions and
 #    limitations under the License.
 
+# SECURITY MIGRATION: ROTATES THE BUILT-IN HS256 SIGNING PASSWORD.
+# DO NOT REMOVE THIS MIGRATION. BOOTSTRAP APPLIES IT TO EXISTING DATABASES.
+
 import secrets
 import uuid
 
