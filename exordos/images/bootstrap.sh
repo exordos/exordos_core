@@ -145,6 +145,9 @@ source "$VENV_PATH/bin/activate"
 GCL_SDK_MIGRATIONS_PATH=$(python3 -c "import os, gcl_sdk.migrations as m; print(os.path.dirname(m.__file__))")
 ra-apply-migration --config-dir "$GC_CFG_DIR/" --path "$GCL_SDK_MIGRATIONS_PATH"
 ra-apply-migration --config-dir "$GC_CFG_DIR/" --path "$GC_PATH/migrations"
+# Generate signing keys after mounting this installation's persistent database.
+ra-apply-migration --config-dir "$GC_CFG_DIR/" --path "$GC_PATH/migrations" \
+    --migration MANUAL-default-iam-rs256-32ecc7
 
 # --- Meta file migrations ---
 # Backup the pool agent meta file so it gets recreated with the new
