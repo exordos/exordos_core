@@ -90,3 +90,11 @@ def test_volume_policy_is_writable_at_creation_and_readonly_on_update():
         while "$ref" in update:
             update = schemas[update["$ref"].rsplit("/", 1)[-1]]
         assert update["properties"][field]["readOnly"] is True
+
+
+def test_rsa_key_create_can_generate_key_material():
+    schemas = openapi.build(openapi.USER_API)["components"]["schemas"]
+    create = element_utils.resolve_schema(schemas, "RSAKey_Create")
+
+    assert {"private_key", "public_key"} <= create["properties"].keys()
+    assert not {"private_key", "public_key"} & set(create.get("required", []))

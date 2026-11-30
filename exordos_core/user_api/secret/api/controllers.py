@@ -130,16 +130,6 @@ class RSAKeysController(iam_controllers.PolicyBasedController):
         ),
     )
 
-    def update(self, uuid, **kwargs):
-        # NOTE: Do not enforce model state transitions from controller layer.
-        #   This approach can update the status even if the model update fails.
-        # TODO: Move this logic into RSAKey model update method.
-        # Force config to be NEW
-        # In order to regenerate renders
-        kwargs["status"] = sc.SecretStatus.NEW.value
-
-        return super().update(uuid, **kwargs)
-
 
 class CertificatesController(iam_controllers.PolicyBasedController):
     """Controller for /v1/secret/certificates/ endpoint"""

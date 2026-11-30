@@ -324,6 +324,12 @@ class Certificate(
         )
 
 
+class _PrivateKey(str):
+    def __repr__(self):
+        # SQL debug logs include the bound parameter values.
+        return "[REDACTED]"
+
+
 class RSAKey(
     AbstractSecret,
     ra_models.ModelWithTags,
@@ -335,11 +341,9 @@ class RSAKey(
 
     private_key = properties.property(
         types.String(min_length=1, max_length=32768),
-        required=True,
     )
     public_key = properties.property(
         types.String(min_length=1, max_length=16384),
-        required=True,
     )
     bitness = properties.property(
         types.Enum([2048, 3072, 4096]),
@@ -380,8 +384,10 @@ class RSAKey(
                     private_key_pem=private_key
                 )
 
+        # The key is ready as soon as it is generated or imported in Core.
+        kwargs.setdefault("status", sc.SecretStatus.ACTIVE.value)
         super().__init__(
-            private_key=private_key,
+            private_key=_PrivateKey(private_key),
             public_key=public_key,
             bitness=bitness,
             **kwargs,
