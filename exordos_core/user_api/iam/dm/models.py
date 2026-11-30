@@ -30,6 +30,7 @@ from gcl_iam import enforcers
 from gcl_iam import exceptions as iam_e
 from gcl_iam import tokens
 from gcl_sdk.agents.universal.dm import models as ua_models
+import jwt
 import pyotp
 from restalchemy.common import contexts
 from restalchemy.dm import filters as ra_filters
@@ -1406,12 +1407,15 @@ class IamClient(
 
     def get_token_by_refresh_token(self, refresh_token, scope=None):
         algorithm = self.get_token_algorithm()
-        refresh_token_info = tokens.RefreshToken(
-            token=refresh_token,
-            algorithm=algorithm,
-            ignore_audience=True,
-            ignore_expiration=True,
-        )
+        try:
+            refresh_token_info = tokens.RefreshToken(
+                token=refresh_token,
+                algorithm=algorithm,
+                ignore_audience=True,
+                ignore_expiration=True,
+            )
+        except jwt.exceptions.InvalidAlgorithmError as error:
+            raise iam_e.InvalidRefreshTokenError() from error
         for token in Token.objects.get_all(
             filters={"refresh_token_uuid": ra_filters.EQ(refresh_token_info.uuid)}
         ):
