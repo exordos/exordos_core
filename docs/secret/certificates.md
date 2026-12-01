@@ -185,5 +185,16 @@ application permissions or accept arbitrary caller-supplied extensions.
 
 The SPIFFE migration refuses to downgrade while signing authorities exist.
 This prevents rollback and subsequent upgrade from silently replacing already
-distributed trust roots. Downgrade is permitted only after an operator has
-explicitly removed the authority records; deleting leaf resources does not do so.
+distributed trust roots. Before downgrading:
+
+1. Stop workloads that rely on SPIFFE certificates and remove their references
+   to those certificate resources.
+2. Delete all SPIFFE certificate resources through the API while the current
+   version is still running, and wait for their data-plane resources to be removed.
+   The older version cannot parse certificates with `method.kind = spiffe`.
+3. Explicitly remove the signing authority records only after their certificates
+   are no longer needed. Deleting leaf resources does not remove their CA.
+4. Run the database downgrade, then deploy the older version.
+
+The migration checks for remaining authorities, not for remaining SPIFFE
+certificate resources; their removal is an operator prerequisite for rollback.
