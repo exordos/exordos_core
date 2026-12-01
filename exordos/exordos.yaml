@@ -74,6 +74,7 @@ build:
     - manifest: manifests/core_api_https.yaml.j2
     - manifest: manifests/core_notification_email.yaml.j2
     - manifest: manifests/core_audit.yaml.j2
+    - manifest: manifests/core_security_rules.yaml.j2
     # eco manifest must be after core manifest!
     - manifest: manifests/ecosystem_realm.yaml.j2
     - manifest: manifests/exordos_docs.yaml.j2

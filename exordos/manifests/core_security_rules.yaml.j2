@@ -1,0 +1,51 @@
+# Copyright 2026 Genesis Corporation.
+# Licensed under the Apache License, Version 2.0 (the "License");
+#
+# Captured from orion.core on 2026-12-01. Preserve UUIDs to adopt existing rules.
+# Core 0.6.2 adds universal-agent support for security rules:
+# exordos/exordos_core@0ee7d8bff10a84073a3c64c3d6af78504d188924,
+# exordos_core/cmd/bootstrap.py:542 and
+# exordos_core/user_api/security/dm/models.py:306.
+# These global rules allow public registration and password-reset requests.
+
+name: "core_security_rules"
+description: "Public IAM registration and password reset security rules"
+schema_version: 1
+version: "{{ version }}"
+api_version: "v1"
+
+requirements:
+  core:
+    from_version: "0.6.2"
+
+resources:
+  $core.security.rules:
+    anonymous_registration:
+      uuid: "a5c457b6-95c0-4d65-b98a-4c0860a190e5"
+      name: "anonymous-registration"
+      description: ""
+      project_id: null
+      status: "ACTIVE"
+      operator: "OR"
+      condition:
+        kind: "uri_regex"
+        method: "POST"
+        uri_regex: "^/v1/iam/users/"
+      action:
+        kind: "grant_permission"
+        permission: "iam.user.create"
+
+    send_reset_password_code:
+      uuid: "ad212e26-c0a0-40ca-b4a7-c0b0327ccbb0"
+      name: "Allow IAM client reset password code"
+      description: ""
+      project_id: null
+      status: "ACTIVE"
+      operator: "OR"
+      condition:
+        kind: "uri_regex"
+        method: "POST"
+        uri_regex: "^/v1/iam/clients/[0-9a-fA-F-]+/actions/send_reset_password_code/invoke$"
+      action:
+        kind: "grant_permission"
+        permission: "iam.iam_client.send_reset_password_code"
