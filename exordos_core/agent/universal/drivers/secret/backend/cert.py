@@ -53,13 +53,15 @@ class CertBotBackendClient(base.AbstractBackendClient):
         self._dns_client = dns_client
         self._admin_email = admin_email
         self._client_acme: tp.Optional[acme_lib_client.ClientV2] = None
-        self._private_key = acme.get_or_create_client_private_key(private_key_path)
+        self._private_key_path = private_key_path
         self._directory_url = directory_url
 
     def _get_or_create_acme_client(self) -> acme_lib_client.ClientV2:
         if self._client_acme is None:
             self._client_acme = acme.get_acme_client(
-                private_client_key=self._private_key,
+                private_client_key=acme.get_or_create_client_private_key(
+                    self._private_key_path
+                ),
                 email=self._admin_email,
                 directory_url=self._directory_url,
             )

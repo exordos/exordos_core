@@ -153,16 +153,16 @@ def test_reject_invalid_identity(identity):
 
 
 @pytest.mark.parametrize(
-    "identity",
+    "identity, expected_domain",
     [
-        IDENTITY,
-        "spiffe://example.org/tenant/UUID_1",
-        "spiffe://" + "a" * 255 + "/x",
-        "spiffe://example.org/" + "a" * (2048 - 21),
+        (IDENTITY, "example.org"),
+        ("spiffe://example.org/tenant/UUID_1", "example.org"),
+        ("spiffe://" + "a" * 255 + "/x", "a" * 255),
+        ("spiffe://example.org/" + "a" * (2048 - 21), "example.org"),
     ],
 )
-def test_accept_identity(identity):
-    assert spiffe.trust_domain(identity)
+def test_accept_identity(identity, expected_domain):
+    assert spiffe.trust_domain(identity) == expected_domain
 
 
 def test_reject_foreign_or_expiring_authority():
@@ -236,7 +236,11 @@ def test_backend_renews_only_near_expiry_and_does_not_revoke_ca(issuer):
     target = resource()
     stored = backend.CertBotBackendClient._spiffe_certificate(target)
     with (
-        patch.object(backend.acme, "get_or_create_client_private_key"),
+        patch.object(
+            backend.acme,
+            "get_or_create_client_private_key",
+            side_effect=PermissionError("ACME key is inaccessible"),
+        ) as acme_key,
         patch.object(backend.acme, "create_cert") as acme_issue,
         patch.object(backend.acme, "renew_cert") as acme_renew,
         patch.object(backend.acme, "revoke_cert") as acme_revoke,
@@ -277,6 +281,7 @@ def test_backend_renews_only_near_expiry_and_does_not_revoke_ca(issuer):
         ]
         client.delete(changed)
         assert len(issuer) == 1
+        acme_key.assert_not_called()
         acme_issue.assert_not_called()
         acme_renew.assert_not_called()
         acme_revoke.assert_not_called()
