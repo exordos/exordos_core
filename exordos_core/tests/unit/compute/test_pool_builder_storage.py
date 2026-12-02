@@ -193,3 +193,28 @@ def test_admission_uses_one_capacity_snapshot(resizing):
             assert service._can_create_volume(volume)
     select.assert_called_once()
     assert pool.capacity_provisioned == (1 if resizing else 2)
+
+
+@pytest.mark.parametrize("updating", [False, True])
+def test_disabled_rawstor_preserves_assigned_volume(updating):
+    service = builder.PoolBuilderService(uuid.uuid4(), Mock())
+    volume = Mock(storage_backend="rawstor", index=0, size=8, status="IN_PROGRESS")
+    volume.node_volume.status = "IN_PROGRESS"
+    with (
+        patch.object(builder.features, "rawstor_enabled", return_value=False),
+        patch.object(service, "_select_storage_pool", return_value=None) as select,
+        patch.object(
+            models.MachineVolume, "from_ua_resource", return_value=Mock(size=4)
+        ),
+    ):
+        if updating:
+            assert not service._can_update_volume(volume, Mock())
+        else:
+            assert not service._can_create_volume(volume)
+        select.assert_not_called()
+
+    volume.delete.assert_not_called()
+    volume.machine.delete.assert_not_called()
+    volume.save.assert_not_called()
+    volume.node_volume.save.assert_not_called()
+    assert volume.status == volume.node_volume.status == "IN_PROGRESS"

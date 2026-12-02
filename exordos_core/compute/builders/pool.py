@@ -26,6 +26,7 @@ from gcl_sdk.agents.universal.services import builder as sdk_builder
 from gcl_sdk.agents.universal.services import common as sdk_svc_common
 from restalchemy.dm import filters as dm_filters
 
+from exordos_core.common import features
 from exordos_core.compute import constants as nc
 from exordos_core.compute.dm import models
 from exordos_core.compute.pool.dm import models as pool_models
@@ -574,6 +575,11 @@ class PoolBuilderService(sdk_builder.CollectionUniversalBuilderService):
         volume: pool_models.MachineVolume,
     ) -> bool:
         """Check if the volume can be created."""
+        if (
+            getattr(volume, "storage_backend", None) == "rawstor"
+            and not features.rawstor_enabled()
+        ):
+            return False
 
         # Check pool has enough space
         selected = self._select_storage_pool(volume.pool, volume, volume.size)
@@ -609,6 +615,12 @@ class PoolBuilderService(sdk_builder.CollectionUniversalBuilderService):
         resource: ua_models.TargetResource,
     ) -> bool:
         """Check if the volume can be updated."""
+        if (
+            getattr(volume, "storage_backend", None) == "rawstor"
+            and not features.rawstor_enabled()
+        ):
+            return False
+
         target_volume = volume
         actual_volume = pool_models.MachineVolume.from_ua_resource(resource)
 
