@@ -516,6 +516,8 @@ class PoolBuilderService(sdk_builder.CollectionUniversalBuilderService):
         pool: pool_models.Pool,
         volume: pool_models.MachineVolume,
         size: int,
+        *,
+        defer_stale_assignment: bool = False,
     ) -> tp.Optional[storage_select.PoolCandidate]:
         """Select the storage pool to use for `volume`.
 
@@ -545,6 +547,7 @@ class PoolBuilderService(sdk_builder.CollectionUniversalBuilderService):
             # This check admits the volume itself; other reservations still count.
             exclude_volume=volume.uuid,
             target_size=volume.size,
+            defer_stale_assignment=defer_stale_assignment,
             allow_remote=isinstance(
                 getattr(pool, "driver_spec", None), ua_pool.ExordosLocalHyperDriverSpec
             ),
@@ -583,7 +586,12 @@ class PoolBuilderService(sdk_builder.CollectionUniversalBuilderService):
             return False
 
         # Check pool has enough space
-        selected = self._select_storage_pool(volume.pool, volume, volume.size)
+        try:
+            selected = self._select_storage_pool(
+                volume.pool, volume, volume.size, defer_stale_assignment=True
+            )
+        except storage_select.StaleCapacityReport:
+            return False
         if selected is None:
             LOG.warning("Pool %s has not enough space", volume.pool)
 
@@ -626,9 +634,15 @@ class PoolBuilderService(sdk_builder.CollectionUniversalBuilderService):
         actual_volume = pool_models.MachineVolume.from_ua_resource(resource)
 
         # Check pool has enough space
-        selected = self._select_storage_pool(
-            volume.pool, target_volume, target_volume.size - actual_volume.size
-        )
+        try:
+            selected = self._select_storage_pool(
+                volume.pool,
+                target_volume,
+                target_volume.size - actual_volume.size,
+                defer_stale_assignment=True,
+            )
+        except storage_select.StaleCapacityReport:
+            return False
         if selected is None:
             LOG.warning("Pool %s has not enough space", volume.pool)
 

@@ -223,3 +223,57 @@ def test_disabled_rawstor_preserves_assigned_volume(updating):
     volume.save.assert_not_called()
     volume.node_volume.save.assert_not_called()
     assert volume.status == volume.node_volume.status == "IN_PROGRESS"
+
+
+@pytest.mark.usefixtures("enable_rawstor")
+@pytest.mark.parametrize("updating", [False, True])
+def test_stale_rawstor_assignment_waits_for_fresh_capacity(updating):
+    import time
+
+    from exordos_core.tests.unit.compute.test_scheduler_volume_placement import (
+        _storage_cluster,
+    )
+
+    service = builder.PoolBuilderService(uuid.uuid4(), Mock())
+    cluster = _storage_cluster("remote", "COLD", False, capacity_usable=16)
+    pool = cluster.storage_pools[0]
+    volume = Mock(
+        uuid=uuid.uuid4(),
+        storage_backend="rawstor",
+        storage_pool=str(pool.uuid),
+        index=0,
+        size=8,
+        status="IN_PROGRESS",
+    )
+    volume.pool.storage_pools = []
+    volume.pool.driver_spec = Mock(spec=ua_pool.ExordosLocalHyperDriverSpec)
+    volume.node_volume.status = "IN_PROGRESS"
+    cluster.capacity_info["reported_at"] = 0
+
+    def reconcile():
+        if updating:
+            return service._can_update_volume(volume, Mock())
+        return service._can_create_volume(volume)
+
+    with (
+        patch.object(
+            builder.storage_select, "_active_clusters", return_value=[cluster]
+        ),
+        patch.object(
+            builder.storage_select.compute_models.MachineVolume,
+            "objects",
+            Mock(get_all=Mock(return_value=[volume])),
+        ),
+        patch.object(
+            models.MachineVolume, "from_ua_resource", return_value=Mock(size=4)
+        ),
+    ):
+        assert not reconcile()
+        volume.delete.assert_not_called()
+        volume.machine.delete.assert_not_called()
+        volume.save.assert_not_called()
+        volume.node_volume.save.assert_not_called()
+        assert volume.status == volume.node_volume.status == "IN_PROGRESS"
+
+        cluster.capacity_info["reported_at"] = time.time()
+        assert reconcile()

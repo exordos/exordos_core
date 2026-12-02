@@ -44,6 +44,10 @@ def _active_clusters() -> tp.List[storage_models.StorageCluster]:
     )
 
 
+class StaleCapacityReport(Exception):
+    """An assigned RawStor pool needs a fresh capacity report."""
+
+
 def capacity_is_fresh(cluster):
     return 0 <= time.time() - cluster.capacity_info.get("reported_at", 0) <= 60
 
@@ -56,6 +60,7 @@ def collect_storage_pool_candidates(
     assigned_name=None,
     allow_remote=True,
     require_fresh=True,
+    defer_stale_assignment=False,
 ) -> tp.List[PoolCandidate]:
     """Pair every candidate pool with the StorageCluster that owns it.
 
@@ -97,10 +102,16 @@ def collect_storage_pool_candidates(
     for cluster in clusters:
         if cluster.storage_pools:
             info = cluster.capacity_info
-            if require_fresh and (
-                cluster.status != "ACTIVE" or not capacity_is_fresh(cluster)
-            ):
-                continue
+            if require_fresh:
+                if cluster.status != "ACTIVE":
+                    continue
+                if not capacity_is_fresh(cluster):
+                    if defer_stale_assignment and any(
+                        str(pool.uuid) == assigned_name
+                        for pool in cluster.storage_pools
+                    ):
+                        raise StaleCapacityReport(assigned_name)
+                    continue
             volumes = compute_models.MachineVolume.objects.get_all(
                 filters={
                     "storage_pool": dm_filters.In(
@@ -171,6 +182,7 @@ def select_storage_pool_with_clusters(
     allow_remote=True,
     assigned_backend=None,
     target_size: tp.Optional[int] = None,
+    defer_stale_assignment=False,
 ) -> tp.Optional[PoolCandidate]:
     """Like `ua_pool.select_storage_pool`, but drawing from local pools
     and active StorageClusters' pools together (see
@@ -188,6 +200,7 @@ def select_storage_pool_with_clusters(
         assigned_name=assigned_name,
         allow_remote=allow_remote,
         require_fresh=size > 0,
+        defer_stale_assignment=defer_stale_assignment and assigned_backend == "rawstor",
     )
 
     if assigned_name is not None:
