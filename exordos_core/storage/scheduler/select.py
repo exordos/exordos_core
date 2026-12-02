@@ -170,6 +170,7 @@ def select_storage_pool_with_clusters(
     exclude_volume=None,
     allow_remote=True,
     assigned_backend=None,
+    target_size: tp.Optional[int] = None,
 ) -> tp.Optional[PoolCandidate]:
     """Like `ua_pool.select_storage_pool`, but drawing from local pools
     and active StorageClusters' pools together (see
@@ -200,9 +201,20 @@ def select_storage_pool_with_clusters(
             for p, c in candidates
             if (str(p.uuid) if c else p.name) == assigned_name
         ]
-        if len(assigned) != 1 or not assigned[0][0].has_capacity(size):
+        if len(assigned) != 1:
             return None
-        return assigned[0]
+        pool, cluster = assigned[0]
+        if (
+            cluster is not None
+            and target_size is not None
+            and exclude_volume is not None
+        ):
+            # MDS can finish growth before the hypervisor reports the new size.
+            observed = cluster.capacity_info.get("objects", {}).get(
+                str(exclude_volume), 0
+            )
+            size = min(size, max(0, target_size - (observed >> 30)))
+        return assigned[0] if pool.has_capacity(size) else None
 
     # Local pools are addressed by name; cluster pools are addressed by UUID.
     # Identical names in distinct clusters therefore remain valid candidates.

@@ -85,10 +85,13 @@ def no_storage_clusters(monkeypatch):
         monkeypatch.setattr(model, "objects", Mock(get_all=Mock(return_value=[])))
 
 
-@pytest.mark.parametrize("actual_size,target_size,available", [(0, 5, 9), (4, 8, 5)])
+@pytest.mark.parametrize(
+    "actual_size,target_size,available,observed_size",
+    [(0, 5, 9, 0), (4, 8, 5, 4), (4, 8, 0, 8), (4, 8, 1, 7)],
+)
 @pytest.mark.parametrize("other_size,allowed", [(0, True), (5, False)])
 def test_builder_does_not_charge_own_cluster_reservation_twice(
-    other_size, allowed, actual_size, target_size, available
+    other_size, allowed, actual_size, target_size, available, observed_size
 ):
     import time
 
@@ -138,7 +141,9 @@ def test_builder_does_not_charge_own_cluster_reservation_twice(
             ),
         ),
     )
-    cluster.capacity_info["objects"][str(volume.uuid)] = actual_size << 30
+    cluster.capacity_info["objects"][str(volume.uuid)] = observed_size << 30
+    if observed_size == target_size:
+        allowed = True
     reservations = [volume]
     if other_size:
         reservations.append(

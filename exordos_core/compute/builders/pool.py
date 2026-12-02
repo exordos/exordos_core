@@ -544,6 +544,7 @@ class PoolBuilderService(sdk_builder.CollectionUniversalBuilderService):
             else None,
             # This check admits the volume itself; other reservations still count.
             exclude_volume=volume.uuid,
+            target_size=volume.size,
             allow_remote=isinstance(
                 getattr(pool, "driver_spec", None), ua_pool.ExordosLocalHyperDriverSpec
             ),
