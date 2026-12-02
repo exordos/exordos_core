@@ -145,11 +145,18 @@ class Cluster(StorageCluster, StorageInstanceMixin):
 class ClusterChildMixin:
     """Signal aggregate changes through the parent instance, never its target."""
 
-    def touch_parent(self, session=None):
+    admission_fields: tuple[str, ...]
+
+    def touch_parent(self, session=None, *, affects_admission=True):
         parent = StorageCluster.objects.get_one_or_none(
             filters={"uuid": self.cluster}, session=session, locked=True
         )
         if parent is not None:
+            if (
+                affects_admission
+                and parent.status == ua_pool.MachinePoolStatus.ACTIVE.value
+            ):
+                parent.status = ua_pool.MachinePoolStatus.IN_PROGRESS.value
             parent.update(session=session, force=True)
 
     def insert(self, session=None):
@@ -160,8 +167,11 @@ class ClusterChildMixin:
     def update(self, session=None, force=False):
         if self.is_dirty() or force:
             with self._get_engine().session_manager(session=session) as session:
+                affects_admission = any(
+                    self.properties[field].is_dirty() for field in self.admission_fields
+                )
                 super().update(session=session, force=force)
-                self.touch_parent(session=session)
+                self.touch_parent(session=session, affects_admission=affects_admission)
 
     def delete(self, session=None):
         with self._get_engine().session_manager(session=session) as session:
@@ -180,6 +190,7 @@ class StorageNode(
 ):
     """An OST endpoint belonging to exactly one storage cluster."""
 
+    admission_fields = ("agent", "status", "driver_spec")
     __tablename__ = "storage_nodes"
     cluster = properties.property(types.UUID(), required=True)
     driver_spec = properties.property(
@@ -243,6 +254,7 @@ class StoragePool(
 ):
     """A disk creation policy sharing the cluster's physical OST capacity."""
 
+    admission_fields = ("name", "tier", "ephemeral", "driver_spec")
     __tablename__ = "storage_pools"
     cluster = properties.property(types.UUID(), required=True)
     tier = properties.property(types.Enum(["COLD", "WARM", "HOT"]), default="WARM")

@@ -1024,14 +1024,22 @@ def test_cluster_builder_uses_explicit_agent_payload_through_lifecycle(
     assert parent.value["driver_spec"] == cluster.driver_spec.dump_to_simple_view()
     assert target.agent == cluster.agent and target.master == cluster.uuid
     assert len(target.value["driver_spec"]["pools"]) == 2
+    previous_report = agent_report(target)
+    previous_report.insert()
+    builder._iteration()
+    assert api.get(uuid=cluster.uuid).status == "ACTIVE"
     policy = models.StoragePool.objects.get_all(filters={"cluster": cluster.uuid})[0]
     policy.driver_spec = rawstor_specs.RawstorPoolDriverSpec(
         mirrors=3, failure_domain=policy.driver_spec.failure_domain
     )
     policy.update()
+    assert api.get(uuid=cluster.uuid).status == "IN_PROGRESS"
+
     builder._iteration()
     target = target_for(cluster, "storage_cluster")
     assert target.value["driver_spec"]["pools"][str(policy.uuid)]["mirrors"] == 3
+    assert api.get(uuid=cluster.uuid).status == "IN_PROGRESS"
+    previous_report.delete()
     reported_pool = sdk_pool.ThinStoragePool(
         uuid=policy.uuid, name=policy.name, pool_type="rawstor", capacity_usable=10
     ).dump_to_simple_view()
