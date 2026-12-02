@@ -1036,3 +1036,52 @@ def test_new_vm_persistence_failure_restores_allocations(
         )
     else:
         assert local.capacity_provisioned == 7
+
+
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize("failed_save", ["machine_volume", "volume"])
+def test_failed_standalone_volume_assignment_restores_state(
+    scheduler, monkeypatch, cached, failed_save
+):
+    from types import SimpleNamespace
+
+    storage_pool = _storage_pool("local", "COLD", False, 10)
+    disk = _machine_volume("image", 2, "COLD", False, "local")
+    pool = _machine_pool_bundle([storage_pool], [] if cached else [disk])
+    request = _requested_volume("image", 4, "COLD", False)
+    request.node = sys_uuid.uuid4()
+    machine = SimpleNamespace(
+        node=request.node, uuid=sys_uuid.uuid4(), pool=pool.pool.uuid
+    )
+    key = str(request.uuid)
+    scheduler._idle_volume_allocations = {key: disk} if cached else {}
+    scheduler._storage_reservations = {"existing": {"disk": 1}}
+
+    def place(volume, bundle):
+        bundle.volumes.remove(disk)
+        storage_pool.allocate_capacity(2)
+        scheduler._storage_reservations["new"] = {key: 4 << 30}
+        disk.node_volume = volume.uuid
+        return disk
+
+    monkeypatch.setattr(scheduler, "_place_volume_into_pool", place)
+    monkeypatch.setattr(
+        scheduler, "_get_unscheduled_volumes", lambda: [SimpleNamespace(volume=request)]
+    )
+    monkeypatch.setattr(scheduler, "_get_machines_for_nodes", lambda nodes: [machine])
+    before = (disk.node_volume, disk.pool, disk.machine, request.pool)
+    fail = RuntimeError("save failed")
+    disk_save = MagicMock(side_effect=fail if failed_save == "machine_volume" else None)
+    request_save = MagicMock(side_effect=fail if failed_save == "volume" else None)
+    monkeypatch.setattr(models.MachineVolume, "save", disk_save)
+    monkeypatch.setattr(models.Volume, "save", request_save)
+
+    scheduler._schedule_volume_on_pools([pool])
+
+    disk_save.assert_called_once()
+    assert request_save.call_count == (failed_save == "volume")
+    assert (disk.node_volume, disk.pool, disk.machine, request.pool) == before
+    assert pool.volumes == ([] if cached else [disk])
+    assert storage_pool.capacity_provisioned == 0
+    assert scheduler._storage_reservations == {"existing": {"disk": 1}}
+    assert scheduler._idle_volume_allocations == ({key: disk} if cached else {})

@@ -837,24 +837,47 @@ class SchedulerService(basic.BasicService):
                 )
                 continue
 
-            # Place the volume into the same pool as the machine
+            # Place the volume into the same pool as the machine.
+            key = str(volume.uuid)
+            allocations = getattr(self, "_idle_volume_allocations", {})
+            cached = allocations.get(key)
+            reservations = copy.deepcopy(getattr(self, "_storage_reservations", {}))
+            capacities = [
+                (sp, sp.capacity_provisioned) for sp in pool.pool.storage_pools
+            ]
+            idle_volumes = list(pool.volumes)
+            reusable = idle_volumes if cached is None else [cached]
+            volume_state = [
+                (disk, disk.node_volume, disk.pool, disk.machine) for disk in reusable
+            ]
+            previous_pool = volume.pool
             try:
-                machine_volume = getattr(self, "_idle_volume_allocations", {}).pop(
-                    str(volume.uuid), None
-                )
-                if machine_volume is None:
-                    machine_volume = self._place_volume_into_pool(volume, pool)
-                machine_volume.pool = pool.pool.uuid
-                machine_volume.machine = node_map[volume.node].uuid
-                machine_volume.save()
+                with sql_utils.savepoint(name="volume_assignment"):
+                    machine_volume = allocations.pop(key, None)
+                    if machine_volume is None:
+                        machine_volume = self._place_volume_into_pool(volume, pool)
+                    machine_volume.pool = pool.pool.uuid
+                    machine_volume.machine = node_map[volume.node].uuid
+                    machine_volume.save()
 
-                volume.pool = pool.pool.uuid
-                volume.save()
+                    volume.pool = pool.pool.uuid
+                    volume.save()
             except Exception:
+                self._storage_reservations = reservations
+                for storage_pool, capacity in capacities:
+                    storage_pool.capacity_provisioned = capacity
+                pool.volumes[:] = idle_volumes
+                for disk, owner, original_pool, original_machine in volume_state:
+                    disk.node_volume = owner
+                    disk.pool = original_pool
+                    disk.machine = original_machine
+                if cached is not None:
+                    allocations[key] = cached
+                volume.pool = previous_pool
                 LOG.exception(
                     "Error placing volume %s into pool %s",
                     volume.uuid,
-                    pool.uuid,
+                    pool.pool.uuid,
                 )
                 continue
 
