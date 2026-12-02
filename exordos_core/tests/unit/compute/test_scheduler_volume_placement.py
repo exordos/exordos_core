@@ -1085,3 +1085,22 @@ def test_failed_standalone_volume_assignment_restores_state(
     assert storage_pool.capacity_provisioned == 0
     assert scheduler._storage_reservations == {"existing": {"disk": 1}}
     assert scheduler._idle_volume_allocations == ({key: disk} if cached else {})
+
+
+@pytest.mark.parametrize("has_local_pool", [False, True])
+def test_nil_project_cannot_select_rawstor(scheduler, monkeypatch, has_local_pool):
+    cluster = _storage_cluster("rawstor", "COLD", False, capacity_usable=100)
+    monkeypatch.setattr(storage_select, "_active_clusters", lambda: [cluster])
+    local = _storage_pool("local", "COLD", False, capacity_usable=10)
+    bundle = _machine_pool_bundle([local] if has_local_pool else [], [])
+    volume = models.Volume(
+        project_id=sys_uuid.UUID(int=0), size=8, tier="COLD", ephemeral=False
+    )
+
+    if has_local_pool:
+        selected, owner = scheduler._select_storage_pool(bundle, volume)
+        assert selected.name == "local"
+        assert owner is None
+    else:
+        with pytest.raises(ValueError, match="No storage pool"):
+            scheduler._select_storage_pool(bundle, volume)
