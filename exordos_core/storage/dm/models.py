@@ -15,7 +15,6 @@
 #    under the License.
 
 import typing as tp
-import uuid as sys_uuid
 
 from gcl_sdk.agents.universal.dm import models as ua_models
 from gcl_sdk.agents.universal.drivers import pool as ua_pool
@@ -78,7 +77,9 @@ class StorageCluster(
 
 
 class AgentStorageCluster(
-    ra_models.ModelWithUUID, ua_models.TargetResourceKindAwareMixin
+    ra_models.ModelWithUUID,
+    ua_models.TargetResourceKindAwareMixin,
+    pool_models.SchedulableToAgentFromAgentFieldMixin,
 ):
     """The aggregate agent contract, independent of the persisted cluster."""
 
@@ -88,6 +89,7 @@ class AgentStorageCluster(
         ),
         required=True,
     )
+    agent = properties.property(types.AllowNone(types.UUID()), default=None)
     status = properties.property(types.String(), default="IN_PROGRESS")
     capacity_info = properties.property(types.Dict(), default=dict)
     storage_pools = properties.property(
@@ -107,28 +109,30 @@ class AgentStorageCluster(
         return frozenset(("uuid", "driver_spec"))
 
 
-class Cluster(
-    StorageCluster,
-    ua_models.InstanceMixin,
-    pool_models.SchedulableToAgentFromAgentFieldMixin,
+class StorageInstanceMixin(
+    ua_models.InstanceWithDerivativesMixin, ua_models.ReadinessMixin
 ):
     @classmethod
-    def get_resource_kind(cls) -> str:
-        return "storage_cluster"
+    def get_filter_clause(cls, builder, **kwargs):
+        return {"builder": dm_filters.EQ(str(builder))}
+
+    def is_ready_to_actualize(self):
+        # API edits and member touches may commit after the SDK selects this
+        # instance. Only reconcile that revision while holding its row lock.
+        return (
+            type(self).objects.get_one_or_none(
+                filters={"uuid": self.uuid, "updated_at": self.updated_at}, locked=True
+            )
+            is not None
+        )
+
+
+class Cluster(StorageCluster, StorageInstanceMixin):
+    __derivative_model_map__ = {"storage_cluster": AgentStorageCluster}
 
     @classmethod
-    def get_filter_clause(
-        cls, builder: sys_uuid.UUID
-    ) -> tp.Optional[tp.Dict[str, dm_filters.AbstractClause]]:
-        """Get filter clause for the instance model.
-
-        The clause is returned back to the service to take a chance for
-        the service enrich the clause. After that the clause is used in
-        the database queries. The service haven't must call method
-        `get_new_instances` and other with the clause if it was returned.
-        It depends on the service implementation.
-        """
-        return {"builder": dm_filters.EQ(str(builder))}
+    def get_resource_kind(cls) -> str:
+        return "storage_cluster_instance"
 
     def get_resource_target_fields(self) -> tp.Collection[str]:
         """Return the collection of target fields.
@@ -138,7 +142,36 @@ class Cluster(
         return frozenset(("uuid", "driver_spec"))
 
 
+class ClusterChildMixin:
+    """Signal aggregate changes through the parent instance, never its target."""
+
+    def touch_parent(self, session=None):
+        parent = StorageCluster.objects.get_one_or_none(
+            filters={"uuid": self.cluster}, session=session, locked=True
+        )
+        if parent is not None:
+            parent.update(session=session, force=True)
+
+    def insert(self, session=None):
+        with self._get_engine().session_manager(session=session) as session:
+            super().insert(session=session)
+            self.touch_parent(session=session)
+
+    def update(self, session=None, force=False):
+        if self.is_dirty() or force:
+            with self._get_engine().session_manager(session=session) as session:
+                super().update(session=session, force=force)
+                self.touch_parent(session=session)
+
+    def delete(self, session=None):
+        with self._get_engine().session_manager(session=session) as session:
+            result = super().delete(session=session)
+            self.touch_parent(session=session)
+            return result
+
+
 class StorageNode(
+    ClusterChildMixin,
     ra_models.ModelWithUUID,
     ra_models.ModelWithNameDesc,
     ra_models.ModelWithTimestamp,
@@ -162,49 +195,46 @@ class StorageNode(
     )
 
 
-class Node(
-    StorageNode,
-    ua_models.InstanceMixin,
+class AgentStorageNode(
+    ra_models.ModelWithUUID,
+    ua_models.TargetResourceKindAwareMixin,
     pool_models.SchedulableToAgentFromAgentFieldMixin,
 ):
+    """The OST payload: public node settings plus the owning MDS endpoint."""
+
+    cluster = properties.property(types.UUID(), required=True)
+    agent = properties.property(types.AllowNone(types.UUID()), default=None)
+    driver_spec = properties.property(
+        types_dynamic.KindModelSelectorType(
+            types_dynamic.KindModelType(rawstor_specs.RawstorNodeAgentSpec),
+        ),
+        required=True,
+    )
+    status = properties.property(
+        types.Enum(["NEW", "IN_PROGRESS", "ACTIVE", "ERROR"]), default="NEW"
+    )
+
     @classmethod
-    def get_resource_kind(cls) -> str:
+    def get_resource_kind(cls):
         return "storage_node"
 
-    @classmethod
-    def get_filter_clause(cls, builder, **kwargs):
-        return {"builder": dm_filters.EQ(str(builder))}
+    def get_resource_target_fields(self):
+        return frozenset(("uuid", "cluster", "agent", "driver_spec"))
 
-    def get_ua_all_and_target_values(self):
-        value, target = super().get_ua_all_and_target_values()
-        cluster = StorageCluster.objects.get_one(filters={"uuid": self.cluster})
-        spec = {
-            **self.driver_spec.dump_to_simple_view(),
-            "mds": cluster.driver_spec.endpoint,
-        }
-        value["driver_spec"] = target["driver_spec"] = spec
-        return value, target
+
+class Node(StorageNode, StorageInstanceMixin):
+    __derivative_model_map__ = {"storage_node": AgentStorageNode}
 
     @classmethod
-    def from_ua_resource(cls, resource):
-        value = dict(resource.value)
-        value["driver_spec"] = {
-            k: v for k, v in value["driver_spec"].items() if k != "mds"
-        }
-        return cls.restore_from_simple_view(skip_unknown_fields=True, **value)
+    def get_resource_kind(cls):
+        return "storage_node_instance"
 
     def get_resource_target_fields(self):
-        return frozenset(
-            (
-                "uuid",
-                "cluster",
-                "agent",
-                "driver_spec",
-            )
-        )
+        return frozenset(("uuid", "cluster", "agent", "driver_spec"))
 
 
 class StoragePool(
+    ClusterChildMixin,
     ra_models.ModelWithUUID,
     ra_models.ModelWithNameDesc,
     ra_models.ModelWithTimestamp,

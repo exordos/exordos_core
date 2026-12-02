@@ -18,10 +18,11 @@ import typing as tp
 import uuid as sys_uuid
 
 from gcl_sdk.agents.universal.clients.orch import base as orch_base
+from gcl_sdk.agents.universal.drivers import rawstor_specs
 from gcl_sdk.agents.universal.services import builder as sdk_builder
 from gcl_sdk.agents.universal.services import common as sdk_svc_common
+from gcl_sdk.paas.services import builder as sdk_paas_builder
 from restalchemy.dm import filters
-from restalchemy.storage.sql import utils as sql_utils
 
 from exordos_core.storage import constants as sc
 from exordos_core.storage import state
@@ -29,12 +30,13 @@ from exordos_core.storage import volumes
 from exordos_core.storage.dm import models as storage_models
 
 
-class StorageClusterBuilderService(sdk_builder.CollectionUniversalBuilderService):
+class StorageClusterBuilderService(
+    sdk_paas_builder.PaaSBuilder, sdk_builder.CollectionUniversalBuilderService
+):
     """Reconcile MDS clusters and OST nodes on their assigned agents.
 
     OSTs register themselves with MDS; ready agent reports admit their capacity.
-    Storage operations share the same
-    transaction lock as disk admission.
+    Unassigned control-plane instances own the agent-facing derivatives.
     """
 
     def __init__(
@@ -59,106 +61,86 @@ class StorageClusterBuilderService(sdk_builder.CollectionUniversalBuilderService
         )
 
     def prepare_iteration(self) -> tp.Dict[str, tp.Any]:
-        """Perform actions before iteration and return the iteration context.
-
-        The result is a dictionary that is passed to the iteration context.
-        """
-        with storage_models.StorageCluster._get_engine().session_manager() as session:
-            state.lock(session)
+        """Reconcile object jobs and select instances assigned to this builder."""
+        with storage_models.StorageCluster._get_engine().session_manager():
             volumes.sync_targets(self.ua_service_spec.uuid)
         return {"clause_filters": {"builder": self.ua_service_spec.uuid}}
 
-    def actualize_outdated_instance(
-        self,
-        current_instance: storage_models.Cluster | storage_models.Node,
-        actual_instance: storage_models.AgentStorageCluster | storage_models.Node,
-    ) -> None:
-        """Sync cluster capacity or admit an OST with matching ready configuration."""
-        if isinstance(current_instance, storage_models.Node):
-            matches = all(
-                getattr(current_instance, field) == getattr(actual_instance, field)
-                for field in current_instance.get_resource_target_fields()
-            )
-            current_instance.status = (
-                actual_instance.status if matches else "IN_PROGRESS"
-            )
-            current_instance.update()
-            cluster = storage_models.StorageCluster.objects.get_one(
-                filters={"uuid": current_instance.cluster}
-            )
-            state.sync_cluster(cluster)
-            return
-        current_instance.storage_pools = actual_instance.storage_pools
-        current_instance.capacity_info = actual_instance.capacity_info
-        if current_instance.status != sc.CLUSTER_DELETING:
-            matches = (
-                self._agent_clusters[
-                    current_instance.uuid
-                ].driver_spec.dump_to_simple_view()
-                == actual_instance.driver_spec.dump_to_simple_view()
-            )
-            current_instance.status = (
-                actual_instance.status if matches else "IN_PROGRESS"
-            )
+    def enable_schedule_paas_objects(self):
+        # Derivatives use the SDK's SchedulableToAgentMixin helper directly.
+        return False
 
-    @sql_utils.savepoint()
-    def _actualize_new_instance(self, instance):
-        if not isinstance(instance, storage_models.Cluster):
-            return super()._actualize_new_instance(instance)
-        self.pre_create_instance_resource(instance)
-        resource = self._agent_clusters[instance.uuid].to_ua_resource()
-        resource.insert()
-        self._schedule_to_ua_agent(instance, resource)
-        self.post_create_instance_resource(instance, resource, ())
-        instance.save()
-        resource.tracked_at = instance.updated_at
-        resource.status = instance.status
-        resource.update()
+    def post_create_instance_resource(self, instance, resource, derivatives=()):
+        # The SDK marks new instances in progress, including ones already deleting.
+        if instance.status != sc.CLUSTER_DELETING:
+            super().post_create_instance_resource(instance, resource, derivatives)
 
-    @sql_utils.savepoint()
-    def _actualize_updated_instance(
-        self, instance, resource, derivatives=(), tracked_resources=()
-    ):
-        if not isinstance(instance, storage_models.Cluster):
-            return super()._actualize_updated_instance(
-                instance, resource, derivatives, tracked_resources
+    def create_paas_objects(self, instance):
+        """Assemble derivatives from SQL inputs without changing domain state."""
+        if isinstance(instance, storage_models.Cluster):
+            nodes = storage_models.StorageNode.objects.get_all(
+                filters={"cluster": filters.EQ(instance.uuid)}
             )
-        self.pre_update_instance_resource(instance, resource)
-        resource.update_value(self._agent_clusters[instance.uuid].to_ua_resource())
-        self.post_update_instance_resource(instance, resource, ())
-        instance.save()
-        resource.tracked_at = instance.updated_at
-        resource.status = instance.status
-        resource.update()
-
-    @sql_utils.savepoint()
-    def _actualize_outdated_instance(
-        self, instance, target_resource, actual_resource, active_status="ACTIVE"
-    ):
-        if not isinstance(instance, storage_models.Cluster):
-            return super()._actualize_outdated_instance(
-                instance, target_resource, actual_resource, active_status
+            policies = storage_models.StoragePool.objects.get_all(
+                filters={"cluster": filters.EQ(instance.uuid)}
             )
-        actual = storage_models.AgentStorageCluster.from_ua_resource(actual_resource)
-        self.actualize_outdated_instance(instance, actual)
-        self._actualize_resource_hash_status(
-            target_resource, actual_resource, active_status
-        )
-        instance.save()
-        target_resource.tracked_at = instance.updated_at
-        target_resource.status = actual_resource.status
-        target_resource.update()
-
-    def prepare_agent_clusters(self, clusters):
-        return state.load_agent_clusters(clusters)
-
-    def _model_iteration(self):
-        # Collection builders open a separate transaction for each model.
-        with storage_models.StorageCluster._get_engine().session_manager() as session:
-            state.lock(session)
-            if self._instance_model is storage_models.Cluster:
-                clusters = storage_models.Cluster.objects.get_all(
-                    filters={"builder": filters.EQ(self.ua_service_spec.uuid)}
+            return [
+                storage_models.AgentStorageCluster(
+                    uuid=instance.uuid,
+                    agent=instance.agent,
+                    driver_spec=state.agent_driver_spec(instance, nodes, policies),
                 )
-                self._agent_clusters = self.prepare_agent_clusters(clusters)
-            super()._model_iteration()
+            ]
+        cluster = storage_models.StorageCluster.objects.get_one(
+            filters={"uuid": filters.EQ(instance.cluster)}
+        )
+        return [
+            storage_models.AgentStorageNode(
+                uuid=instance.uuid,
+                cluster=instance.cluster,
+                agent=instance.agent,
+                driver_spec=rawstor_specs.RawstorNodeAgentSpec.restore_from_simple_view(
+                    **instance.driver_spec.dump_to_simple_view(),
+                    mds=cluster.driver_spec.endpoint,
+                ),
+                status=instance.status,
+            )
+        ]
+
+    def update_instance_derivatives(self, instance, resource, derivative_pairs):
+        derivatives = super().update_instance_derivatives(
+            instance, resource, derivative_pairs
+        )
+        if (
+            isinstance(instance, storage_models.Cluster)
+            and instance.status != sc.CLUSTER_DELETING
+        ):
+            # A metadata-only edit will not trigger a new MDS report.
+            (desired,) = derivatives
+            actual = next((actual for _, actual in derivative_pairs), None)
+            instance.status = self._reported_status(desired, actual)
+            desired.status = instance.status
+        return derivatives
+
+    @staticmethod
+    def _reported_status(desired, actual):
+        if actual is None:
+            return "IN_PROGRESS"
+        _, desired_spec = desired.get_ua_all_and_target_values()
+        _, reported_spec = actual.get_ua_all_and_target_values()
+        return actual.status if desired_spec == reported_spec else "IN_PROGRESS"
+
+    def actualize_paas_objects_source_data_plane(self, instance, paas_collection):
+        derivatives = super().actualize_paas_objects_source_data_plane(
+            instance, paas_collection
+        )
+        (desired,) = derivatives
+        (pair,) = paas_collection.paas_objects
+        if pair.actual is not None:
+            if isinstance(instance, storage_models.Cluster):
+                instance.storage_pools = pair.actual.storage_pools
+                instance.capacity_info = pair.actual.capacity_info
+            if instance.status != sc.CLUSTER_DELETING:
+                instance.status = self._reported_status(desired, pair.actual)
+                desired.status = instance.status
+        return derivatives

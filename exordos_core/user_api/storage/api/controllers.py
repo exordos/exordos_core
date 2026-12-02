@@ -191,7 +191,6 @@ class StorageClustersController(
                         **{k: policy[k] for k in ("mirrors", "failure_domain")}
                     ),
                 ).insert()
-            state.sync_cluster(cluster)
             return cluster
 
     def update(self, uuid, **kwargs):
@@ -211,9 +210,7 @@ class StorageClustersController(
                             **kwargs["driver_spec"]
                         )
                     )
-            cluster = super().update(uuid, **kwargs)
-            state.sync_cluster(cluster)
-            return cluster
+            return super().update(uuid, **kwargs)
 
     def delete(self, uuid):
         with models.StorageCluster._get_engine().session_manager() as session:
@@ -230,8 +227,7 @@ class StorageClustersController(
             cluster.update()
             for member in members:
                 member.delete()
-            if not state.finish_cluster_deletion(cluster):
-                state.sync_cluster(cluster)
+            state.finish_cluster_deletion(cluster)
 
     def _validate_driver_spec_uniqueness(self, kwargs: dict, exclude_uuid=None) -> None:
         """Validate the public cluster configuration and unique MDS port."""
@@ -450,9 +446,7 @@ class ClusterMemberController(
             kwargs["driver_spec"] = self.driver_spec_model.restore_from_simple_view(
                 **kwargs["driver_spec"]
             )
-            member = super().create(**kwargs)
-            state.sync_cluster(cluster)
-            return member
+            return super().create(**kwargs)
 
     def update(self, uuid, **kwargs):
         with self.model._get_engine().session_manager() as session:
@@ -479,9 +473,7 @@ class ClusterMemberController(
                 kwargs["driver_spec"] = self.driver_spec_model.restore_from_simple_view(
                     **kwargs["driver_spec"]
                 )
-            member = super().update(uuid, **kwargs)
-            state.sync_cluster(cluster)
-            return member
+            return super().update(uuid, **kwargs)
 
     def delete(self, uuid):
         with self.model._get_engine().session_manager() as session:
@@ -492,7 +484,6 @@ class ClusterMemberController(
             )
             self.validate_delete(member, cluster)
             super().delete(uuid)
-            state.sync_cluster(cluster)
 
 
 class StorageNodesController(ClusterMemberController):

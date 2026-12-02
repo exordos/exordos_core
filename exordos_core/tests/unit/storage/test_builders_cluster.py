@@ -14,279 +14,147 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 from unittest.mock import patch
-import uuid as sys_uuid
+import uuid
 
-from gcl_sdk.agents.universal.drivers import pool as ua_pool
+from gcl_sdk.agents.universal.drivers import pool
 from gcl_sdk.agents.universal.drivers import rawstor_specs
+from gcl_sdk.paas.services import builder as paas_builder
+import pytest
 
-from exordos_core.storage.builders import cluster as cluster_builder
+from exordos_core.storage.builders import cluster as builder_module
 from exordos_core.storage.dm import models
 
 
-def _cluster(**overrides):
-    kwargs = dict(
-        uuid=sys_uuid.uuid4(),
-        name="cluster1",
-        driver_spec=ua_pool.RawstorStorageClusterDriverSpec(
-            endpoint="mds://core:7776/",
-        ),
-        status=ua_pool.MachinePoolStatus.DISABLED.value,
+def cluster():
+    return models.Cluster(
+        uuid=uuid.uuid4(),
+        name="storage",
+        agent=uuid.uuid4(),
+        driver_spec=pool.RawstorStorageClusterDriverSpec(endpoint="mds://core:7776/"),
     )
-    kwargs.update(overrides)
-    return models.Cluster(**kwargs)
 
 
-class TestStorageClusterBuilderService:
-    def test_prepare_iteration_filters_by_this_builder(self):
-        builder_uuid = sys_uuid.uuid4()
-        service = cluster_builder.StorageClusterBuilderService.__new__(
-            cluster_builder.StorageClusterBuilderService
-        )
-        service._service_spec = type("Spec", (), {"uuid": builder_uuid})()
-
-        with (
-            patch.object(models.StorageCluster, "_get_engine"),
-            patch.object(cluster_builder.volumes, "sync_targets") as sync,
-        ):
-            context = service.prepare_iteration()
-
-        assert context == {"clause_filters": {"builder": builder_uuid}}
-        sync.assert_called_once_with(builder_uuid)
-
-    def test_actualize_outdated_instance_syncs_capacity_and_status(self):
-        service = cluster_builder.StorageClusterBuilderService.__new__(
-            cluster_builder.StorageClusterBuilderService
-        )
-
-        pool = ua_pool.ThinStoragePool(
-            name="default", pool_type="rawstor", capacity_usable=50
-        )
-        current = _cluster(status=ua_pool.MachinePoolStatus.DISABLED.value)
-        actual = models.AgentStorageCluster(
-            uuid=current.uuid,
-            driver_spec=ua_pool.RawstorStorageClusterAgentSpec(
-                endpoint="mds://core:7776/"
-            ),
-            status="ACTIVE",
-            storage_pools=[pool],
-        )
-        service._agent_clusters = {current.uuid: actual}
-        service.actualize_outdated_instance(current, actual)
-
-        assert current.status == ua_pool.MachinePoolStatus.ACTIVE.value
-        assert current.storage_pools == [pool]
-
-
-def test_ready_ost_is_added_to_topology_only_for_its_current_configuration():
-    service = cluster_builder.StorageClusterBuilderService.__new__(
-        cluster_builder.StorageClusterBuilderService
+def service():
+    return builder_module.StorageClusterBuilderService(
+        uuid=uuid.uuid4(), orch_client=MagicMock()
     )
-    current = models.Node(
-        uuid=sys_uuid.uuid4(),
-        name="ost",
-        cluster=sys_uuid.uuid4(),
-        driver_spec=rawstor_specs.RawstorNodeDriverSpec(
-            endpoint="ost://host:7778",
-            failure_domain_path="server",
-            location="file:///data/ost",
-            bind_address="0.0.0.0:7778",
-        ),
-        agent=sys_uuid.uuid4(),
-    )
-    actual = models.Node.restore_from_simple_view(**current.dump_to_simple_view())
-    actual.status = "ACTIVE"
-    actual.driver_spec.endpoint = "ost://host:7777"
+
+
+def test_prepare_iteration_has_no_admission_lock():
+    builder = service()
     with (
-        patch.object(models.Node, "update"),
-        patch.object(models.StorageCluster, "objects"),
-        patch.object(cluster_builder.state, "sync_cluster") as sync,
+        patch.object(models.StorageCluster, "_get_engine"),
+        patch.object(builder_module.state, "lock") as lock,
+        patch.object(builder_module.volumes, "sync_targets") as sync,
     ):
-        service.actualize_outdated_instance(current, actual)
-        assert current.status == "IN_PROGRESS"
-        actual.driver_spec.endpoint = current.driver_spec.endpoint
-        service.actualize_outdated_instance(current, actual)
-        assert current.status == "ACTIVE"
-        assert sync.call_count == 2
-
-
-def test_cluster_stays_in_progress_until_agent_applies_current_spec():
-    service = cluster_builder.StorageClusterBuilderService.__new__(
-        cluster_builder.StorageClusterBuilderService
-    )
-    current = _cluster(status="IN_PROGRESS")
-    actual = models.AgentStorageCluster(
-        uuid=current.uuid,
-        driver_spec=ua_pool.RawstorStorageClusterAgentSpec(endpoint="mds://core:7776/"),
-        status="ACTIVE",
-    )
-    service._agent_clusters = {
-        current.uuid: models.AgentStorageCluster(
-            uuid=current.uuid,
-            driver_spec=ua_pool.RawstorStorageClusterAgentSpec(
-                endpoint="mds://different:7776/"
-            ),
-        )
-    }
-    service.actualize_outdated_instance(current, actual)
-    assert current.status == "IN_PROGRESS"
-
-
-def test_cluster_status_compares_enriched_agent_snapshot():
-    service = cluster_builder.StorageClusterBuilderService.__new__(
-        cluster_builder.StorageClusterBuilderService
-    )
-    current = _cluster(status="IN_PROGRESS")
-    spec = ua_pool.RawstorStorageClusterAgentSpec(endpoint="mds://core:7776/")
-    value = current.dump_to_simple_view()
-    value.update(status="ACTIVE", driver_spec=spec.dump_to_simple_view())
-    actual = models.AgentStorageCluster.from_ua_resource(SimpleNamespace(value=value))
-    service._agent_clusters = {
-        current.uuid: models.AgentStorageCluster(uuid=current.uuid, driver_spec=spec)
-    }
-    service.actualize_outdated_instance(current, actual)
-    assert current.status == "ACTIVE"
-    spec.nodes = {
-        str(sys_uuid.uuid4()): {
-            "endpoint": "ost://host:7777",
-            "failure_domain_path": "server",
+        assert builder.prepare_iteration() == {
+            "clause_filters": {"builder": builder.ua_service_spec.uuid}
         }
-    }
-    service.actualize_outdated_instance(current, actual)
-    assert current.status == "IN_PROGRESS"
+    lock.assert_not_called()
+    sync.assert_called_once_with(builder.ua_service_spec.uuid)
 
 
-def test_domain_change_waits_for_ost_to_apply_registration_settings():
-    identifier, cluster, agent = sys_uuid.uuid4(), sys_uuid.uuid4(), sys_uuid.uuid4()
+def test_deleting_cluster_keeps_its_status_when_first_published():
+    instance = cluster()
+    instance.status = "DELETING"
+    service().post_create_instance_resource(instance, instance.to_ua_resource())
+    assert instance.status == "DELETING"
 
-    def node(path):
-        return models.Node(
-            uuid=identifier,
-            name="ost",
-            cluster=cluster,
-            agent=agent,
-            status="ACTIVE",
-            driver_spec=ua_pool.rawstor_specs.RawstorNodeDriverSpec(
-                endpoint="ost://host:7777",
-                bind_address="host:7777",
-                location="file:///data/ost",
-                failure_domain_path=path,
-            ),
-        )
 
-    current, actual = node("rack/host"), node("rack/old-host")
-    service = cluster_builder.StorageClusterBuilderService.__new__(
-        cluster_builder.StorageClusterBuilderService
-    )
+def test_cluster_payload_is_pure_and_separate():
+    instance = cluster()
+    initial_status = instance.status
     with (
-        patch.object(current, "update"),
-        patch.object(
-            models.StorageCluster,
-            "objects",
-            MagicMock(get_one=MagicMock(return_value=MagicMock())),
-        ),
-        patch.object(cluster_builder.state, "sync_cluster"),
+        patch.object(models.StorageNode, "objects", MagicMock()) as nodes,
+        patch.object(models.StoragePool, "objects", MagicMock()) as policies,
+        patch.object(instance, "update") as update,
     ):
-        service.actualize_outdated_instance(current, actual)
-    assert current.status == "IN_PROGRESS"
-
-
-def test_ost_deletion_does_not_depend_on_mds_topology():
-    service = cluster_builder.StorageClusterBuilderService.__new__(
-        cluster_builder.StorageClusterBuilderService
-    )
-    service._instance_model = models.Node
-    resource = SimpleNamespace(kind="storage_node", uuid=sys_uuid.uuid4(), value={})
-    assert service.can_delete_instance_resource(resource)
-
-
-def test_core_cluster_serialization_keeps_public_spec_without_database_reads():
-    cluster = _cluster()
-    with (
-        patch.object(models.StorageNode, "objects") as nodes,
-        patch.object(models.StoragePool, "objects") as policies,
-    ):
-        resource = cluster.to_ua_resource()
-    assert resource.value["driver_spec"] == {
+        nodes.get_all.return_value = []
+        policies.get_all.return_value = []
+        (payload,) = service().create_paas_objects(instance)
+    assert payload.get_resource_kind() == "storage_cluster"
+    assert payload.uuid == instance.uuid
+    assert payload.schedule_to_ua_agent() == instance.agent
+    assert payload.driver_spec.nodes == {}
+    assert instance.status == initial_status
+    update.assert_not_called()
+    assert instance.driver_spec.dump_to_simple_view() == {
         "kind": "rawstor",
         "endpoint": "mds://core:7776/",
     }
-    assert cluster.driver_spec.dump_to_simple_view() == resource.value["driver_spec"]
-    nodes.get_all.assert_not_called()
-    policies.get_all.assert_not_called()
 
 
-def test_agent_payloads_are_batched_and_do_not_query_during_serialization():
-    clusters = [_cluster(), _cluster()]
-    nodes = [
-        models.StorageNode(
-            uuid=sys_uuid.uuid4(),
-            name=f"ost-{i}",
-            cluster=cluster.uuid,
-            driver_spec=rawstor_specs.RawstorNodeDriverSpec(
-                endpoint=f"ost://10.0.0.{i + 1}:7777",
-                failure_domain_path=f"server-{i}",
-            ),
-        )
-        for i, cluster in enumerate(clusters)
-    ]
-    policies = [
-        models.StoragePool(
-            uuid=sys_uuid.uuid4(),
-            name=f"policy-{i}",
-            cluster=cluster.uuid,
-            driver_spec=rawstor_specs.RawstorPoolDriverSpec(),
-        )
-        for i, cluster in enumerate(clusters)
-    ]
-    with (
-        patch.object(models.StorageNode, "objects", MagicMock()) as node_collection,
-        patch.object(models.StoragePool, "objects", MagicMock()) as policy_collection,
-    ):
-        node_collection.get_all.return_value = nodes
-        policy_collection.get_all.return_value = policies
-        payloads = cluster_builder.state.load_agent_clusters(clusters)
-        for i, cluster in enumerate(clusters):
-            payload = payloads[cluster.uuid]
-            assert isinstance(payload, models.AgentStorageCluster)
-            assert set(payload.driver_spec.nodes) == {str(nodes[i].uuid)}
-            assert set(payload.driver_spec.pools) == {str(policies[i].uuid)}
-            assert payload.to_ua_resource().hash == payload.to_ua_resource().hash
-            assert "nodes" not in cluster.driver_spec.dump_to_simple_view()
-        node_collection.get_all.assert_called_once()
-        policy_collection.get_all.assert_called_once()
-
-
-def test_builder_loads_one_snapshot_for_repeated_resource_creation():
-    service = cluster_builder.StorageClusterBuilderService.__new__(
-        cluster_builder.StorageClusterBuilderService
-    )
-    service._instance_model = models.Cluster
-    service._service_spec = SimpleNamespace(uuid=sys_uuid.uuid4())
-    clusters = [_cluster(), _cluster()]
-
-    def reconcile():
-        for cluster in clusters:
-            service._agent_clusters[cluster.uuid].to_ua_resource()
-            service._agent_clusters[cluster.uuid].to_ua_resource()
-
-    with (
-        patch.object(models.StorageCluster, "_get_engine"),
-        patch.object(models.Cluster, "objects", MagicMock()) as cluster_collection,
-        patch.object(models.StorageNode, "objects", MagicMock()) as node_collection,
-        patch.object(models.StoragePool, "objects", MagicMock()) as policy_collection,
-        patch.object(
-            cluster_builder.sdk_builder.CollectionUniversalBuilderService,
-            "_model_iteration",
-            side_effect=reconcile,
+def test_node_payload_contains_mds_without_changing_public_spec():
+    owner = cluster()
+    node = models.Node(
+        uuid=uuid.uuid4(),
+        name="ost",
+        cluster=owner.uuid,
+        agent=uuid.uuid4(),
+        driver_spec=rawstor_specs.RawstorNodeDriverSpec(
+            endpoint="ost://host:7777", failure_domain_path="server"
         ),
-    ):
-        cluster_collection.get_all.return_value = clusters
-        node_collection.get_all.return_value = []
-        policy_collection.get_all.return_value = []
-        service._model_iteration()
-        cluster_collection.get_all.assert_called_once()
-        node_collection.get_all.assert_called_once()
-        policy_collection.get_all.assert_called_once()
+    )
+    with patch.object(models.StorageCluster, "objects", MagicMock()) as objects:
+        objects.get_one.return_value = owner
+        (payload,) = service().create_paas_objects(node)
+    assert isinstance(payload, models.AgentStorageNode)
+    assert payload.driver_spec.mds == owner.driver_spec.endpoint
+    assert payload.schedule_to_ua_agent() == node.agent
+    assert "mds" not in node.driver_spec.dump_to_simple_view()
+    assert "mds" not in node.to_ua_resource().value["driver_spec"]
+
+
+@pytest.mark.parametrize("deleting", [False, True])
+@pytest.mark.parametrize("same", [False, True])
+def test_reports_preserve_desired_input_and_deleting_status(deleting, same):
+    instance = cluster()
+    instance.status = "DELETING" if deleting else "IN_PROGRESS"
+    target = models.AgentStorageCluster(
+        uuid=instance.uuid,
+        driver_spec=pool.RawstorStorageClusterAgentSpec(endpoint="mds://core:7776/"),
+    )
+    actual = models.AgentStorageCluster(
+        uuid=instance.uuid,
+        status="ACTIVE",
+        capacity_info={"total": 42},
+        storage_pools=[
+            pool.ThinStoragePool(name="pool", pool_type="rawstor", capacity_usable=42)
+        ],
+        driver_spec=pool.RawstorStorageClusterAgentSpec(
+            endpoint="mds://core:7776/" if same else "mds://old:7776/"
+        ),
+    )
+    collection = paas_builder.PaaSCollection(
+        paas_objects=(paas_builder.PaaSResourcePair(target, actual),)
+    )
+    builder = service()
+    with patch.object(
+        builder, "actualize_paas_objects", return_value=[target]
+    ) as rebuild:
+        builder.actualize_paas_objects_source_data_plane(instance, collection)
+    assert instance.status == (
+        "DELETING" if deleting else "ACTIVE" if same else "IN_PROGRESS"
+    )
+    assert instance.capacity_info == actual.capacity_info
+    assert instance.storage_pools == actual.storage_pools
+    assert instance.driver_spec.endpoint == "mds://core:7776/"
+    rebuild.assert_called_once_with(instance, collection)
+
+
+def test_missing_report_preserves_status():
+    instance = cluster()
+    instance.status = "ERROR"
+    builder = service()
+    desired = models.AgentStorageCluster(
+        uuid=instance.uuid,
+        driver_spec=pool.RawstorStorageClusterAgentSpec(endpoint="mds://core:7776/"),
+    )
+    collection = paas_builder.PaaSCollection(
+        paas_objects=(paas_builder.PaaSResourcePair(desired, None),)
+    )
+    with patch.object(builder, "actualize_paas_objects", return_value=[desired]):
+        builder.actualize_paas_objects_source_data_plane(instance, collection)
+    assert instance.status == "ERROR"

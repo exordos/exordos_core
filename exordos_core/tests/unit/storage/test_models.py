@@ -55,7 +55,7 @@ class TestStorageCluster:
 
 class TestCluster:
     def test_get_resource_kind(self):
-        assert models.Cluster.get_resource_kind() == "storage_cluster"
+        assert models.Cluster.get_resource_kind() == "storage_cluster_instance"
 
     def test_get_resource_target_fields_is_minimal(self):
         cluster = _cluster()
@@ -74,6 +74,11 @@ class TestCluster:
 
     def test_schedule_to_ua_agent_returns_the_agent_field(self):
         agent = sys_uuid.uuid4()
-        cluster = _cluster(agent=agent)
+        cluster = models.AgentStorageCluster(
+            agent=agent,
+            driver_spec=ua_pool.RawstorStorageClusterAgentSpec(
+                endpoint="mds://core:7776/"
+            ),
+        )
 
         assert cluster.schedule_to_ua_agent() == agent

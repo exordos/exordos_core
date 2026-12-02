@@ -64,12 +64,8 @@ class StorageClusterSchedulerService(basic.BasicService):
         with contexts.Context().session_manager() as session:
             state.lock(session)
             for cluster in storage_models.StorageCluster.objects.get_all():
-                if (
-                    cluster.status == sc.CLUSTER_DELETING
-                    and state.finish_cluster_deletion(cluster)
-                ):
-                    continue
-                state.sync_cluster(cluster)
+                if cluster.status == sc.CLUSTER_DELETING:
+                    state.finish_cluster_deletion(cluster)
             unscheduled = self._get_unscheduled_clusters()
             nodes = storage_models.StorageNode.objects.get_all(
                 filters={
