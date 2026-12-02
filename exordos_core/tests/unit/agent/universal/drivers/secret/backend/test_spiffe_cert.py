@@ -18,6 +18,7 @@ from exordos_core.agent.universal.drivers.secret.backend import cert as backend
 from exordos_core.agent.universal.drivers.secret.dm import models as storage
 from exordos_core.common import exceptions
 from exordos_core.common import spiffe
+from exordos_core.secret.builders import service
 from exordos_core.secret.dm import models as secrets
 from exordos_core.user_api.secret.api.controllers import CertificatesController
 
@@ -101,6 +102,65 @@ def test_issue_svid_and_renew_with_same_authority(issuer):
     value = first.to_resource_value()
     assert "ca_key" not in value and "key" in value
     assert next(iter(issuer.values())).key != value["key"]
+
+
+@pytest.mark.parametrize(
+    "change", ["identity", "lifetime", "project", "to_dns", "from_dns"]
+)
+def test_builder_waits_for_current_issuance_request(change):
+    requested = dict(
+        uuid=uuid.uuid4(),
+        project_id=uuid.uuid4(),
+        method=secrets.SPIFFECertificateMethod(spiffe_id=IDENTITY),
+        domains=[],
+        email="admin@example.org",
+    )
+    previous = requested.copy()
+    if change == "identity":
+        previous["method"] = secrets.SPIFFECertificateMethod(
+            spiffe_id="spiffe://example.org/previous"
+        )
+    elif change == "lifetime":
+        previous["method"] = secrets.SPIFFECertificateMethod(
+            spiffe_id=IDENTITY, validity_days=7
+        )
+    elif change == "project":
+        previous["project_id"] = uuid.uuid4()
+    else:
+        dns = requested if change == "to_dns" else previous
+        dns.update(method=secrets.DNSCoreCertificateMethod(), domains=["example.org"])
+
+    current = service.Certificate(**requested, status="NEW")
+    expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=30)
+    stale = service.Certificate(
+        **previous,
+        status="ACTIVE",
+        key="old-key",
+        cert="old-cert",
+        expiration_at=expires,
+    )
+    issued = service.Certificate(
+        **requested,
+        status="ACTIVE",
+        key="new-key",
+        cert="new-cert",
+        expiration_at=expires,
+        overcome_threshold=True,
+    )
+    builder = service.CertificateBuilder()
+    with patch.object(service.Certificate, "save"):
+        builder.actualize_outdated_instance(current, stale)
+        assert current.status == "IN_PROGRESS"
+        assert (current.key, current.cert, current.expiration_at) == (None, None, None)
+        assert current.domains == requested["domains"]
+
+        builder.actualize_outdated_instance(current, issued)
+        assert current.status == "ACTIVE"
+        assert (current.key, current.cert, current.expiration_at) == (
+            issued.key,
+            issued.cert,
+            issued.expiration_at,
+        )
 
 
 def test_authorities_are_shared_only_within_project_and_domain(issuer):

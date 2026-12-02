@@ -739,6 +739,62 @@ class TestCertificateServiceBuilder:
         response = client.delete(url)
         assert response.status_code == 204
 
+    def test_spiffe_edit_between_publication_and_report(
+        self,
+        cert_factory,
+        certificate_builder,
+        cert_agent_service,
+        universal_scheduler,
+        monkeypatch,
+    ):
+        original_id = "spiffe://example.org/original"
+        requested_id = "spiffe://example.org/replacement"
+        certificate = stubs.Certificate.restore_from_simple_view(
+            **cert_factory(
+                domains=[],
+                method=secret_models.SPIFFECertificateMethod(spiffe_id=original_id),
+            )
+        )
+        certificate.insert()
+        certificate_builder._iteration()
+        universal_scheduler._iteration()
+        cert_agent_service._iteration()
+
+        # Commit the edit after the builder's publication pass and before it reads
+        # the issuer's report for the original identity.
+        publish = certificate_builder._actualize_updated_instances
+
+        def publish_then_edit():
+            publish()
+            row = stubs.Certificate.objects.get_one()
+            row.method = secret_models.SPIFFECertificateMethod(spiffe_id=requested_id)
+            row.status = "NEW"
+            row.update()
+
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                certificate_builder, "_actualize_updated_instances", publish_then_edit
+            )
+            certificate_builder._iteration()
+
+        pending = stubs.Certificate.objects.get_one()
+        assert pending.status != "ACTIVE"
+        assert pending.cert is None and pending.key is None
+
+        certificate_builder._iteration()
+        assert (
+            stubs.TargetResource.objects.get_one().value["method"]["spiffe_id"]
+            == requested_id
+        )
+        cert_agent_service._iteration()
+        certificate_builder._iteration()
+        issued = stubs.Certificate.objects.get_one()
+        assert issued.status == "ACTIVE"
+        stored = stubs.StorageCertificate.objects.get_one()
+        assert stored.meta["method"]["spiffe_id"] == requested_id
+        assert issued.cert == stored.fullchain
+        assert issued.key == stored.pkey
+
     def test_update_certificate(
         self,
         default_node: tp.Dict[str, tp.Any],

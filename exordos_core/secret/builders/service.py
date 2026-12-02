@@ -164,11 +164,43 @@ class CertificateBuilder(sdk_builder.UniversalBuilderService):
             iter_pause=iter_pause,
         )
 
+    def can_actualize_outdated_instance_resource(self, instance: Certificate) -> bool:
+        # An issuer report advances tracked_at. Let the publication pass send
+        # pending API edits first, and hold the revision stable while applying it.
+        revision = Certificate.objects.get_one_or_none(
+            filters={"uuid": instance.uuid, "updated_at": instance.updated_at},
+            locked=True,
+        )
+        if revision is None:
+            return False
+        return (
+            ua_models.TargetResource.objects.get_one_or_none(
+                filters={
+                    "uuid": instance.uuid,
+                    "kind": instance.get_resource_kind(),
+                    "tracked_at": instance.updated_at,
+                }
+            )
+            is not None
+        )
+
     def actualize_outdated_instance(
         self,
         current_instance: Certificate,
         actual_instance: Certificate,
     ) -> None:
+        if isinstance(
+            current_instance.method, models.SPIFFECertificateMethod
+        ) or isinstance(actual_instance.method, models.SPIFFECertificateMethod):
+            # The issuer can report a previous request while its replacement is pending.
+            if (
+                current_instance.project_id != actual_instance.project_id
+                or current_instance.method.dump_to_simple_view()
+                != actual_instance.method.dump_to_simple_view()
+            ):
+                current_instance.status = sc.SecretStatus.IN_PROGRESS.value
+                return
+
         status_updated = current_instance.status != actual_instance.status
         if status_updated:
             current_instance.status = actual_instance.status
