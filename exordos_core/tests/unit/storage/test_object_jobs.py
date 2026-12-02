@@ -101,7 +101,7 @@ def test_object_is_retained_until_hypervisor_confirms_detach(inventory, attachme
     volumes.sync_targets(uuid.uuid4())
     data.desired = []
     references = data.attachments if attachment == "target" else data.actual
-    references.append(SimpleNamespace(uuid=data.volume.uuid))
+    references.append(SimpleNamespace(uuid=data.volume.uuid, value={}))
     volumes.sync_targets(uuid.uuid4())
     assert data.volume.uuid in data.jobs
     references.clear()
@@ -127,3 +127,26 @@ def test_other_builders_object_jobs_are_untouched(inventory):
     data.desired = []
     volumes.sync_targets(uuid.uuid4())
     assert data.jobs == {foreign.uuid: foreign}
+
+
+@pytest.mark.parametrize("attachment", ["target", "actual"])
+@pytest.mark.parametrize("same_location", [False, True])
+def test_only_matching_rawstor_attachment_retains_object_job(
+    inventory, attachment, same_location
+):
+    data = inventory
+    volumes.sync_targets(uuid.uuid4())
+    data.desired = []
+    value = {
+        "storage_backend": "rawstor" if same_location else "local",
+        "storage_pool": data.volume.storage_pool,
+        "storage_location": data.cluster.driver_spec.endpoint
+        if same_location
+        else None,
+    }
+    references = data.attachments if attachment == "target" else data.actual
+    references.append(SimpleNamespace(uuid=data.volume.uuid, value=value))
+
+    volumes.sync_targets(uuid.uuid4())
+
+    assert (data.volume.uuid in data.jobs) == same_location

@@ -8,6 +8,7 @@ from restalchemy.dm import filters
 
 from exordos_core.compute.dm import models as compute
 from exordos_core.storage.dm import models
+from exordos_core.storage.placement import references_remote_pool
 
 
 def sync_targets(builder):
@@ -74,13 +75,40 @@ def sync_targets(builder):
                 current.update_value(target)
                 current.agent = target.agent
                 current.update()
-    # A removed SQL row does not mean the disk is detached. Both the desired
-    # attachment and the hypervisor's last actual report must have disappeared.
-    attached = {
-        r.uuid
-        for model in (ua.TargetResource, ua.Resource)
-        for r in model.objects.get_all(filters={"kind": filters.EQ("pool_volume")})
+    # Both desired and actual attachments can still reference the old object
+    # after its SQL assignment disappears or moves to another backend.
+    obsolete = {
+        identifier: target
+        for identifier, target in targets.items()
+        if identifier not in desired
     }
-    for identifier, target in targets.items():
-        if identifier not in desired and identifier not in attached:
+    if not obsolete:
+        return
+
+    local_pools = {}
+    attached = set()
+    for model in (ua.TargetResource, ua.Resource):
+        for resource in model.objects.get_all(
+            filters={"kind": filters.EQ("pool_volume")}
+        ):
+            target = obsolete.get(resource.uuid)
+            if target is not None and _references_object(
+                resource.value, target.value, local_pools
+            ):
+                attached.add(resource.uuid)
+
+    for identifier, target in obsolete.items():
+        if identifier not in attached:
             target.delete()
+
+
+def _references_object(attachment, job, local_pools):
+    location = attachment.get("storage_location")
+    if location:
+        return location == job["storage_location"]
+    if attachment.get("storage_backend") == "local":
+        return False
+    if not attachment.get("storage_pool"):
+        # An incomplete report cannot prove the hypervisor has detached.
+        return True
+    return references_remote_pool(attachment, {job["storage_pool"]}, local_pools)
