@@ -517,7 +517,7 @@ class PoolBuilderService(sdk_builder.CollectionUniversalBuilderService):
         volume: pool_models.MachineVolume,
         size: int,
         *,
-        defer_stale_assignment: bool = False,
+        defer_pending_assignment: bool = False,
     ) -> tp.Optional[storage_select.PoolCandidate]:
         """Select the storage pool to use for `volume`.
 
@@ -547,7 +547,7 @@ class PoolBuilderService(sdk_builder.CollectionUniversalBuilderService):
             # This check admits the volume itself; other reservations still count.
             exclude_volume=volume.uuid,
             target_size=volume.size,
-            defer_stale_assignment=defer_stale_assignment,
+            defer_pending_assignment=defer_pending_assignment,
             allow_remote=isinstance(
                 getattr(pool, "driver_spec", None), ua_pool.ExordosLocalHyperDriverSpec
             ),
@@ -588,9 +588,9 @@ class PoolBuilderService(sdk_builder.CollectionUniversalBuilderService):
         # Check pool has enough space
         try:
             selected = self._select_storage_pool(
-                volume.pool, volume, volume.size, defer_stale_assignment=True
+                volume.pool, volume, volume.size, defer_pending_assignment=True
             )
-        except storage_select.StaleCapacityReport:
+        except storage_select.CapacityReportPending:
             return False
         if selected is None:
             LOG.warning("Pool %s has not enough space", volume.pool)
@@ -639,9 +639,9 @@ class PoolBuilderService(sdk_builder.CollectionUniversalBuilderService):
                 volume.pool,
                 target_volume,
                 target_volume.size - actual_volume.size,
-                defer_stale_assignment=True,
+                defer_pending_assignment=True,
             )
-        except storage_select.StaleCapacityReport:
+        except storage_select.CapacityReportPending:
             return False
         if selected is None:
             LOG.warning("Pool %s has not enough space", volume.pool)

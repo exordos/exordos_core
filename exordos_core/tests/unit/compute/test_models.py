@@ -206,3 +206,24 @@ def test_invalid_nested_resize_does_not_change_other_fields(model, size):
         )
     assert node.name == "original"
     assert node.disk_spec.disks[0]["size"] == 10
+
+
+@pytest.mark.parametrize("model", [models.Node, models.NodeSet])
+@pytest.mark.parametrize(
+    "disk_spec",
+    [None, [], {"kind": "disks", "disks": None}, {"kind": "disks", "disks": {}}],
+)
+def test_invalid_disk_spec_container_is_validation_error(model, disk_spec):
+    node = model.restore_from_simple_view(
+        name="original",
+        project_id=sys_uuid.uuid4(),
+        cores=1,
+        ram=512,
+        disk_spec={
+            "kind": "disks",
+            "disks": [{"image": "https://example.com/root.raw", "size": 10}],
+        },
+    )
+    with pytest.raises(models.InvalidDiskSpecError):
+        node.update_dm({"name": "changed", "disk_spec": disk_spec})
+    assert node.name == "original"

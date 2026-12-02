@@ -185,18 +185,28 @@ class ImmutableDiskPolicyError(ra_e.ValidationErrorException):
     message = "Changing tier or ephemeral of an existing disk is unsupported"
 
 
+class InvalidDiskSpecError(ra_e.ValidationErrorException):
+    message = "Disk specification must be an object and its disks must be a list"
+
+
 def validate_disk_policy_update(old_spec, new_spec):
     def disks(spec):
         value = spec.as_simple_view() if hasattr(spec, "as_simple_view") else spec
+        if not isinstance(value, Mapping):
+            raise InvalidDiskSpecError()
         if value.get("kind") == "root_disk":
             return [value]
-        return value.get("disks", [])
+        entries = value.get("disks", [])
+        if not isinstance(entries, (list, tuple)):
+            raise InvalidDiskSpecError()
+        return entries
 
-    for disk in disks(new_spec):
+    new_disks = disks(new_spec)
+    for disk in new_disks:
         if not isinstance(disk, Mapping):
             raise InvalidDiskSizeError()
         validate_volume_growth(0, disk.get("size"))
-    for old, new in zip(disks(old_spec), disks(new_spec)):
+    for old, new in zip(disks(old_spec), new_disks):
         validate_volume_growth(old["size"], new["size"])
         if any(
             old.get(field, default) != new.get(field, default)

@@ -227,7 +227,8 @@ def test_disabled_rawstor_preserves_assigned_volume(updating):
 
 @pytest.mark.usefixtures("enable_rawstor")
 @pytest.mark.parametrize("updating", [False, True])
-def test_stale_rawstor_assignment_waits_for_fresh_capacity(updating):
+@pytest.mark.parametrize("cluster_status", ["ACTIVE", "IN_PROGRESS"])
+def test_rawstor_assignment_waits_for_usable_capacity(updating, cluster_status):
     import time
 
     from exordos_core.tests.unit.compute.test_scheduler_volume_placement import (
@@ -248,7 +249,9 @@ def test_stale_rawstor_assignment_waits_for_fresh_capacity(updating):
     volume.pool.storage_pools = []
     volume.pool.driver_spec = Mock(spec=ua_pool.ExordosLocalHyperDriverSpec)
     volume.node_volume.status = "IN_PROGRESS"
-    cluster.capacity_info["reported_at"] = 0
+    cluster.status = cluster_status
+    if cluster_status == "ACTIVE":
+        cluster.capacity_info["reported_at"] = 0
 
     def reconcile():
         if updating:
@@ -275,5 +278,6 @@ def test_stale_rawstor_assignment_waits_for_fresh_capacity(updating):
         volume.node_volume.save.assert_not_called()
         assert volume.status == volume.node_volume.status == "IN_PROGRESS"
 
+        cluster.status = "ACTIVE"
         cluster.capacity_info["reported_at"] = time.time()
         assert reconcile()
