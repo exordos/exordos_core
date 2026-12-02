@@ -676,6 +676,18 @@ class TestPasswordServiceBuilder:
         assert len(storage_passwords) == 0
 
 
+@pytest.fixture
+def spiffe_trust_domain(user_api):
+    domain = f"{sys_uuid.uuid4()}.example.org"
+    yield domain
+    # An issuer retains its CA after issuing or deleting a leaf certificate.
+    authority = driver_models.SPIFFEAuthority.objects.get_one_or_none(
+        filters={"trust_domain": domain, "project_id": c.ZERO_UUID}
+    )
+    if authority is not None:
+        authority.delete()
+
+
 class TestCertificateServiceBuilder:
     def test_no_certs(
         self,
@@ -746,9 +758,10 @@ class TestCertificateServiceBuilder:
         cert_agent_service,
         universal_scheduler,
         monkeypatch,
+        spiffe_trust_domain,
     ):
-        original_id = "spiffe://example.org/original"
-        requested_id = "spiffe://example.org/replacement"
+        original_id = f"spiffe://{spiffe_trust_domain}/original"
+        requested_id = f"spiffe://{spiffe_trust_domain}/replacement"
         certificate = stubs.Certificate.restore_from_simple_view(
             **cert_factory(
                 domains=[],
