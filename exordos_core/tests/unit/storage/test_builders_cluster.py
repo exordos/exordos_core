@@ -27,6 +27,13 @@ from exordos_core.storage.builders import cluster as builder_module
 from exordos_core.storage.dm import models
 
 
+@pytest.fixture(autouse=True)
+def pending_workload_credentials(monkeypatch):
+    monkeypatch.setattr(
+        builder_module.tls, "bundle", lambda *args: {"service": {}, "control": {}}
+    )
+
+
 def cluster():
     return models.Cluster(
         uuid=uuid.uuid4(),
@@ -47,11 +54,14 @@ def test_prepare_iteration_has_no_admission_lock():
     with (
         patch.object(models.StorageCluster, "_get_engine"),
         patch.object(builder_module.state, "lock") as lock,
+        patch.object(builder_module.tls, "refresh_storage_credentials") as refresh,
+        patch.object(builder_module.tls, "prune_unused_certificates"),
         patch.object(builder_module.volumes, "sync_targets") as sync,
     ):
         assert builder.prepare_iteration() == {
             "clause_filters": {"builder": builder.ua_service_spec.uuid}
         }
+    refresh.assert_called_once_with(builder.ua_service_spec.uuid)
     lock.assert_not_called()
     sync.assert_called_once_with(builder.ua_service_spec.uuid)
 

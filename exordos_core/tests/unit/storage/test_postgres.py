@@ -21,6 +21,7 @@ Each run creates and drops its own database, leaving other databases untouched.
 """
 
 import importlib.util
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -61,6 +62,24 @@ def migration(filename):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.fixture(autouse=True)
+def storage_control_credentials(monkeypatch):
+    """Keep storage SQL tests independent of certificate issuance and delivery."""
+    from exordos_core.storage import tls
+    from gcl_sdk.agents.universal.drivers import rawstor_tls
+
+    @contextlib.contextmanager
+    def bindings(_):
+        import rawstor
+
+        yield rawstor
+
+    monkeypatch.setattr(tls, "credential", lambda *args: {})
+    monkeypatch.setattr(tls, "bundle", lambda *args: {"service": {}, "control": {}})
+    monkeypatch.setattr(tls, "prune_unused_certificates", lambda *args: None)
+    monkeypatch.setattr(rawstor_tls, "temporary_bindings", bindings)
 
 
 @pytest.fixture
@@ -516,6 +535,13 @@ def test_managed_ost_registration_settings_and_ordered_cluster_shutdown(
         "_prepare_file_backing",
         lambda path: Path(path).mkdir(exist_ok=True),
     )
+
+    from gcl_sdk.agents.universal.drivers import rawstor_tls
+
+    monkeypatch.setattr(rawstor_tls, "install", lambda *args: (tmp_path / "tls", False))
+    monkeypatch.setattr(rawstor_tls, "service_environment", lambda _: "")
+    monkeypatch.setattr(rawstor_tls, "reload_if_changed", lambda *args: None)
+    monkeypatch.setattr(rawstor_tls, "remove", lambda *args: None)
 
     cluster_api = controller(controllers.StorageClustersController)
     node_api = controller(controllers.StorageNodesController)
@@ -1125,6 +1151,41 @@ def test_cluster_builder_uses_explicit_agent_payload_through_lifecycle(
     assert saved.driver_spec.dump_to_simple_view() == parent.value["driver_spec"]
     builder._iteration()
     assert api.get(uuid=cluster.uuid).updated_at == saved.updated_at
+
+
+def test_storage_credentials_renew_without_topology_edits(
+    database, builder, monkeypatch
+):
+    from exordos_core.storage import tls
+
+    api = controller(controllers.StorageClustersController)
+    cluster = api.create(
+        name="storage", driver_spec={"kind": "rawstor", "endpoint": "mds://core:7776/"}
+    )
+    assign_cluster(cluster, builder)
+    node = models.StorageNode(
+        cluster=cluster.uuid,
+        agent=cluster.agent,
+        builder=cluster.builder,
+        driver_spec=rawstor_specs.RawstorNodeDriverSpec(
+            endpoint="ost://node:7777", failure_domain_path="host"
+        ),
+    )
+    node.insert()
+    builder._iteration()
+    before = [target_for(cluster, "storage_cluster"), target_for(node, "storage_node")]
+
+    def renewed(kind, uuid, agent):
+        return {"service": {"generation": "renewed", "workload": kind}}
+
+    monkeypatch.setattr(tls, "bundle", renewed)
+    builder._iteration()
+    for old, workload in zip(before, ("mds", "ost")):
+        new = target_for(old, old.kind)
+        assert (
+            new.hash != old.hash and new.master == old.uuid and new.agent == old.agent
+        )
+        assert new.value["driver_spec"]["tls"] == renewed(workload, old.uuid, old.agent)
 
 
 @pytest.mark.parametrize("member_type", ["node", "pool"])
