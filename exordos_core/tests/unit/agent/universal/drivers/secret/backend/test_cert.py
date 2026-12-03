@@ -128,6 +128,19 @@ class TestCertBotBackendClient:
         ) as m:
             yield m
 
+    def test_acme_key_is_loaded_only_for_first_acme_operation(
+        self, mock_acme_get_or_create_key, mock_acme_get_client
+    ):
+        mock_acme_get_or_create_key.assert_not_called()
+        first = self.client._get_or_create_acme_client()
+        assert self.client._get_or_create_acme_client() is first
+        mock_acme_get_or_create_key.assert_called_once_with("/fake/path")
+        mock_acme_get_client.assert_called_once_with(
+            private_client_key=mock_acme_get_or_create_key.return_value,
+            email="admin@example.com",
+            directory_url=self.client._directory_url,
+        )
+
     # --- get ---
 
     def test_get_success(self, mock_cert_objects):
@@ -256,6 +269,10 @@ class TestCertBotBackendClient:
             "status": "ACTIVE",
         }
         mock_from_cert_resource.return_value = driver_cert_mock
+        cert_mock.to_resource_value.return_value = {
+            "key": "new_val",
+            "status": "ACTIVE",
+        }
 
         result = self.client.update(resource)
 
@@ -267,9 +284,12 @@ class TestCertBotBackendClient:
             resource.value["domains"],
         )
         mock_x509_load.assert_called_once()
-        # Old cert should be deleted and new one saved
-        cert_mock.delete.assert_called_once()
-        driver_cert_mock.save.assert_called_once()
+        for field in ("pkey", "csr", "fullchain", "expiration_at", "meta", "status"):
+            assert getattr(cert_mock, field) == getattr(driver_cert_mock, field)
+        # Replacement updates the existing row without deleting the previous pair
+        cert_mock.delete.assert_not_called()
+        driver_cert_mock.save.assert_not_called()
+        cert_mock.update.assert_called_once()
 
     def test_update_domains_changed_create_cert_failure(
         self,
