@@ -422,6 +422,7 @@ class OrganizationController(
     __resource__ = resources.ResourceByRAModel(
         models.Organization,
         convert_underscore=False,
+        process_filters=True,
     )
     __policy_service_name__ = "iam"
     __policy_name__ = "organization"
@@ -469,6 +470,7 @@ class OrganizationMemberController(
     __resource__ = resources.ResourceByRAModel(
         models.OrganizationMember,
         convert_underscore=False,
+        process_filters=True,
     )
 
     def create(self, parent_resource: models.Organization, **kwargs):
@@ -499,6 +501,7 @@ class ProjectController(controllers.BaseResourceControllerPaginated, EnforceMixi
     __resource__ = resources.ResourceByRAModel(
         models.Project,
         convert_underscore=False,
+        process_filters=True,
     )
 
     def create(self, organization, **kwargs):
@@ -694,6 +697,7 @@ class RoleController(
     __resource__ = resources.ResourceByRAModel(
         models.Role,
         convert_underscore=False,
+        process_filters=True,
     )
 
     __policy_service_name__ = "iam"
@@ -717,6 +721,7 @@ class RoleBindingController(
     __resource__ = resources.ResourceByRAModel(
         models.RoleBinding,
         convert_underscore=False,
+        process_filters=True,
     )
 
     __policy_service_name__ = "iam"
@@ -748,6 +753,7 @@ class TokenController(
     __resource__ = resources.ResourceByModelWithCustomProps(
         models.ManagedToken,
         convert_underscore=False,
+        process_filters=True,
         fields_permissions=field_p.FieldsPermissions(
             default=field_p.Permissions.RW,
             fields={
@@ -875,6 +881,7 @@ class PermissionController(
     __resource__ = resources.ResourceByRAModel(
         models.Permission,
         convert_underscore=False,
+        process_filters=True,
     )
 
     __policy_service_name__ = "iam"
@@ -888,6 +895,7 @@ class PermissionBindingController(
     __resource__ = resources.ResourceByRAModel(
         models.PermissionBinding,
         convert_underscore=False,
+        process_filters=True,
     )
 
     __policy_service_name__ = "iam"
@@ -954,6 +962,7 @@ class IdpController(
     __resource__ = resources.ResourceByRAModel(
         models.Idp,
         convert_underscore=False,
+        process_filters=True,
     )
 
     def create(self, **kwargs):
@@ -1070,6 +1079,7 @@ class ClientsController(controllers.BaseResourceControllerPaginated, EnforceMixi
     __resource__ = resources.ResourceByModelWithCustomProps(
         models.IamClient,
         convert_underscore=False,
+        process_filters=True,
         hidden_fields=resources.HiddenFieldMap(
             get=["salt", "secret_hash", "secret"],
             create=["salt", "secret_hash"],
@@ -1387,6 +1397,7 @@ class AuthorizationInfoController(controllers.BaseResourceControllerPaginated):
     __resource__ = resources.ResourceByRAModel(
         models.IdpAuthorizationInfo,
         convert_underscore=False,
+        process_filters=True,
         hidden_fields=[
             "idp",
             "state",
