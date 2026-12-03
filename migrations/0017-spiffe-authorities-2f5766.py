@@ -6,7 +6,7 @@ from restalchemy.storage.sql import migrations
 
 class MigrationStep(migrations.AbstractMigrationStep):
     def __init__(self):
-        self._depends = ["0015-element-manifest-tags-324ac8.py"]
+        self._depends = ["0016-iam-email-change-132dfbf1.py"]
 
     @property
     def migration_id(self):
