@@ -14,6 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+from contextlib import nullcontext
 from unittest import mock
 import uuid
 
@@ -76,6 +77,8 @@ def test_manifest_tags_survive_repository_installation(monkeypatch, tags, operat
     client = driver.RepoEmBackendClient(tf_storage=mock.MagicMock())
     manifest = client._make_em_manifest(installed)
     old_element = em.Element(name="app", version="1.0.0", tags=["old"])
+    monkeypatch.setattr(em, "_element_session", nullcontext)
+    monkeypatch.setattr(em.sql_utils, "savepoint", nullcontext)
     monkeypatch.setattr(
         orm.ObjectCollection,
         "get_one_or_none",

@@ -37,6 +37,8 @@ ELEMENT_NAMESPACE = sys_uuid.UUID("f277e88a-cd58-4c33-a0c3-23a1086a53b7")
 SCHEMA_REF_PREFIX = "#/components/schemas/"
 UUID_PREFIX = "12345678"
 REGEXP = re.compile(r"\$(.+?)(?:\:(.+))?$")
+INLINE_LINK = re.compile(r"[\\]{0,1}\{(.*?)}")
+LINK_METHOD = re.compile(r"^(\w+)(?:\s*\(([^)]*)\))?$")
 
 
 @dataclasses.dataclass
