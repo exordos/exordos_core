@@ -14,6 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+from contextlib import nullcontext
 from unittest import mock
 import uuid as sys_uuid
 
@@ -798,6 +799,13 @@ class TestManifestTags:
         manifest = Manifest(name="test-element", version="2.0.0", tags=tags)
         old_element = Element(name=manifest.name, version="1.0.0", tags=["old"])
         monkeypatch.setattr(
+            "exordos_core.elements.dm.models._element_session",
+            nullcontext,
+        )
+        monkeypatch.setattr(
+            "exordos_core.elements.dm.models.sql_utils.savepoint", nullcontext
+        )
+        monkeypatch.setattr(
             orm.ObjectCollection,
             "get_one_or_none",
             lambda *args, **kwargs: old_element if operation == "upgrade" else None,
@@ -873,6 +881,13 @@ class TestManifestUpgrade:
         )
         monkeypatch.setattr(element_engine, "load_from_database", lambda: None)
         monkeypatch.setattr(Element, "save", lambda *args, **kwargs: None)
+        monkeypatch.setattr(
+            "exordos_core.elements.dm.models._element_session",
+            nullcontext,
+        )
+        monkeypatch.setattr(
+            "exordos_core.elements.dm.models.sql_utils.savepoint", nullcontext
+        )
         monkeypatch.setattr(
             Manifest, "apply_element", lambda self, element: (self, element)
         )

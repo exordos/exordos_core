@@ -14,6 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+from contextlib import contextmanager
 import enum
 from functools import partial
 import logging
@@ -33,6 +34,8 @@ from restalchemy.dm import types as ra_types
 from restalchemy.dm import types_dynamic as ra_types_dyn
 from restalchemy.storage.sql import engines
 from restalchemy.storage.sql import orm
+from restalchemy.storage.sql import sessions
+from restalchemy.storage.sql import utils as sql_utils
 
 from exordos_core.common import audit as audit_models
 from exordos_core.common import exceptions
@@ -109,6 +112,24 @@ class LinkResolver:
         return self._resource.link + self._discarded_part
 
 
+@contextmanager
+def _element_session(session=None):
+    engine = engines.engine_factory.get_engine()
+    storage = engine.get_session_storage()
+    with engine.session_manager(session=session) as active:
+        try:
+            storage.get_session()
+        except sessions.SessionNotFound:
+            storage.store_session(active)
+        else:
+            yield active
+            return
+        try:
+            yield active
+        finally:
+            storage.remove_session()
+
+
 class Manifest(
     models.ModelWithUUID,
     models.ModelWithRequiredNameDesc,
@@ -172,52 +193,54 @@ class Manifest(
     )
 
     def install(self, session: tp.Any | None = None) -> tuple["Manifest", "Element"]:
-        """
-        Create an element from the manifest if it does not exist.
-
-        """
-        if Element.objects.get_one_or_none(filters={"name": ra_filters.EQ(self.name)}):
-            raise exceptions.ValidateException(
-                err=f"Element '{self.name}' already exists."
-            )
-
-        element_engine.load_from_database()
-
-        element = Element(
-            uuid=self.uuid,
-            name=self.name,
-            version=self.version,
-            api_version=self.api_version,
-            description=self.description,
-            tags=list(self.tags),
-            project_id=utils.get_project_id(),
-            manifest=self,
-        )
-        element.save(session=session)
-        element_engine.add_element(element)
-
-        return self.apply_element(element)
+        """Create an element from the manifest if it does not exist."""
+        return self._apply_manifest(session, upgrade=False)
 
     def upgrade(self, session: tp.Any | None = None) -> tuple["Manifest", "Element"]:
-        element = Element.objects.get_one_or_none(
-            filters={"name": ra_filters.EQ(self.name)},
-            session=session,
-        )
-        if not element:
-            raise exceptions.ValidateException(
-                err=f"Element '{self.name}' does not exist, please install it first."
+        return self._apply_manifest(session, upgrade=True)
+
+    def _apply_manifest(self, session, *, upgrade):
+        with (
+            element_engine.restore_on_error(),
+            _element_session(session) as session,
+            sql_utils.savepoint("apply_manifest"),
+        ):
+            element = Element.objects.get_one_or_none(
+                filters={"name": ra_filters.EQ(self.name)},
+                session=session,
             )
+            if upgrade and element is None:
+                raise exceptions.ValidateException(
+                    err=f"Element '{self.name}' does not exist, please install it first."
+                )
+            if not upgrade and element is not None:
+                raise exceptions.ValidateException(
+                    err=f"Element '{self.name}' already exists."
+                )
 
-        element_engine.load_from_database()
-
-        element.version = self.version
-        element.api_version = self.api_version
-        element.description = self.description
-        element.tags = list(self.tags)
-        element.manifest = self
-        element.status = Status.IN_PROGRESS.value
-        element.save(session=session)
-        return self.apply_element(element)
+            element_engine.load_from_database()
+            if element is None:
+                element = Element(
+                    uuid=self.uuid,
+                    name=self.name,
+                    version=self.version,
+                    api_version=self.api_version,
+                    description=self.description,
+                    tags=list(self.tags),
+                    project_id=utils.get_project_id(),
+                    manifest=self,
+                )
+            else:
+                element.version = self.version
+                element.api_version = self.api_version
+                element.description = self.description
+                element.tags = list(self.tags)
+                element.manifest = self
+                element.status = Status.IN_PROGRESS.value
+            element.save(session=session)
+            if not upgrade:
+                element_engine.add_element(element)
+            return self.apply_element(element)
 
     def apply_requirements(self, element: "Element"):
         element.requirements = self.requirements
@@ -250,23 +273,18 @@ class Manifest(
             if "kind" in import_data:
                 import_kwargs["kind"] = import_data["kind"]
 
+            resource = ImportedResource(element, from_resource, import_name)
             if import_model := existing_imports.pop(import_name, None):
                 for k, v in import_kwargs.items():
                     setattr(import_model, k, v)
                 import_model.save()
+                element_engine.delete_resource(resource)
             else:
-                import_model = Import(
+                Import(
                     uuid=cm_utils.get_or_create_uuid_from_dict(import_data),
                     **import_kwargs,
-                )
-
-                import_model.insert()
-                resource = ImportedResource(
-                    element=import_model.element,
-                    resource=import_model.from_resource,
-                    import_name=import_model.name,
-                )
-                element_engine.add_resource(resource)
+                ).insert()
+            element_engine.add_resource(resource)
 
         for imp in existing_imports.values():
             resource = ImportedResource(
@@ -643,8 +661,6 @@ class Resource(
         default="",
     )
 
-    __inline_vars_regex__ = re.compile(r"[\\]{0,1}\{(.*?)}")
-
     def get_uri(self):
         version_prefix = ""
         if self.element.api_version:
@@ -682,10 +698,7 @@ class Resource(
         if len(resource_parameter_path) == 0:
             return self.actual_resource.value
         elif len(resource_parameter_path) == 1:
-            if match := re.match(
-                r"^(\w+)(?:\s*\(([^)]*)\))?$",
-                resource_parameter_path[0],
-            ):
+            if match := utils.LINK_METHOD.match(resource_parameter_path[0]):
                 func_name = match.group(1)
                 if func_name in self.__allowed_methods_from_manifest__:
                     func = getattr(self, func_name)
@@ -736,92 +749,42 @@ class Resource(
             )
         return str(getattr(self.element, field))
 
-    # Support inplace vars with f"" syntax
-    def _fstring_replacement_callback(self, match, engine):
-        # Just remove escape syntax
-        if match.group(0).startswith("\\{") and match.group(0)[-1] == "}":
-            return match.group(0)[1:]
-        var = match.group(1)
-        if self._is_self_link(var):
-            return self._render_self_value(var)
-        link = utils.ResourceLink(var)
+    def _get_link_value(self, value, engine):
+        if self._is_self_link(value):
+            return self._render_self_value(value)
+        link = utils.ResourceLink(value)
         try:
             resource = engine.get_resource_by_link(
-                element=self.element,
-                link=link.location,
+                element=self.element, link=link.location
             )
-            value = resource.get_parameter_value(
-                parameter=link.parameter,
-            )
-            return str(value)
+            return resource.get_parameter_value(parameter=link.parameter)
         except ValueError as e:
             raise exceptions.ValidateException(
-                err=f"Can't render value `{var}` for resource `{repr(self)}` by reason: {e}"
-            )
+                err=f"Can't render value `{value}` for resource `{repr(self)}` by reason: {e}"
+            ) from e
 
-    def _render_value(self, value, engine):
-        if value.startswith("$"):
-            if self._is_self_link(value):
-                return self._render_self_value(value)
-            link = utils.ResourceLink(value)
-            try:
-                resource = engine.get_resource_by_link(
-                    element=self.element,
-                    link=link.location,
-                )
-                return resource.get_parameter_value(
-                    parameter=link.parameter,
-                )
-            except ValueError as e:
-                raise exceptions.ValidateException(
-                    err=f"Can't render value `{value}` for resource"
-                    f" `{repr(self)}` by reason: {e}"
-                )
-        elif value.startswith('f"'):
-            return re.sub(
-                self.__inline_vars_regex__,
-                partial(self._fstring_replacement_callback, engine=engine),
-                value[2 : value.rfind('"')],
-            )
+    def _recursive_render(self, data, engine, *, resolve_link=None):
+        if resolve_link is None:
+            resolve_link = partial(self._get_link_value, engine=engine)
 
-        return value
+        def replace(match):
+            if match[0].startswith("\\"):
+                return match[0][1:]
+            return str(resolve_link(match[1]))
 
-    def _recursive_render(self, data, engine):
-        if isinstance(data, dict):
-            result = {}
-            for key, value in data.items():
-                if isinstance(
-                    value,
-                    (
-                        dict,
-                        list,
-                    ),
-                ):
-                    value = self._recursive_render(value, engine)
-                    result[key] = value
-                elif isinstance(value, str):
-                    result[key] = self._render_value(value, engine)
-                else:
-                    result[key] = value
-        elif isinstance(data, list):
-            result = []
-            for item in data:
-                if isinstance(
-                    item,
-                    (
-                        dict,
-                        list,
-                    ),
-                ):
-                    item = self._recursive_render(item, engine)
-                    result.append(item)
-                elif isinstance(item, str):
-                    result.append(self._render_value(item, engine))
-                else:
-                    result.append(item)
-        else:
-            result = data
-        return result
+        def render(value):
+            if isinstance(value, dict):
+                return {key: render(item) for key, item in value.items()}
+            if isinstance(value, list):
+                return [render(item) for item in value]
+            if isinstance(value, str):
+                if value.startswith("$"):
+                    return resolve_link(value)
+                if value.startswith('f"'):
+                    return utils.INLINE_LINK.sub(replace, value[2 : value.rfind('"')])
+            return value
+
+        return render(data)
 
     def validate_value_update(self, value):
         # Reject an immutable disk policy before persisting a new EM target.
@@ -904,6 +867,29 @@ class Resource(
         self.actual_resource = self._find_actual_resource()
         hash = sdk_utils.calculate_hash(target_state)
         self.full_hash = self.calculate_full_hash(target_state)
+        if self.target_resource is not None and (
+            self.target_resource.hash == hash
+            and self.target_resource.full_hash == self.full_hash
+            and self.target_resource.tracked_at == self.updated_at
+        ):
+            LOG.debug("Target resource %s is actual state.", self.target_resource)
+            return
+        with _element_session() as session:
+            if self._lock_current_declaration(session):
+                self._publish_target_state(target_state, hash)
+
+    def _lock_current_declaration(self, session):
+        # A manifest upgrade can replace this declaration while it is being rendered.
+        return (
+            session.execute(
+                "SELECT 1 FROM em_resources WHERE uuid = %s AND updated_at = %s "
+                "FOR NO KEY UPDATE SKIP LOCKED",
+                (str(self.uuid), self.updated_at.replace(tzinfo=None)),
+            ).fetchone()
+            is not None
+        )
+
+    def _publish_target_state(self, target_state, hash):
         if self.target_resource is None:
             res_uuid = sdk_models.TargetResource.gen_res_uuid(self.uuid, self.kind)
             target_resource = sdk_models.TargetResource(
@@ -946,23 +932,12 @@ class Resource(
                 "Target resource %s has been updated.",
                 self.target_resource,
             )
-        elif self.target_resource.full_hash != self.full_hash:
+        else:
             self.target_resource.full_hash = self.full_hash
-            self.target_resource.update()
-            LOG.debug(
-                "Target resource %s full hash has been updated.",
-                self.target_resource,
-            )
-        elif self.target_resource.tracked_at != self.updated_at:
             self.target_resource.tracked_at = self.updated_at
             self.target_resource.update()
             LOG.debug(
-                "Target resource %s tracked_at has been updated.",
-                self.target_resource,
-            )
-        else:
-            LOG.debug(
-                "Target resource %s is actual state.",
+                "Target resource %s metadata has been updated.",
                 self.target_resource,
             )
         self.update()
@@ -1187,7 +1162,7 @@ class Namespace:
         clear_link = utils.clear_parameters(link)
         if clear_link not in self._namespace_resources:
             raise exceptions.ValidateException(
-                err=f"Resource with link string '{clear_link}' does not exist. _namespace_resources: {self._namespace_resources}"
+                err=f"Resource with link string '{clear_link}' does not exist."
             )
         return self._namespace_resources[clear_link]
 
@@ -1198,6 +1173,16 @@ class ElementEngine:
         self._namespaces: tp.Dict[str, Namespace] = {}
         self._resource_exports: tp.Dict[str, Resource] = {}
         self.base_schema: tp.Dict[str, tp.Any] = {}
+
+    @contextmanager
+    def restore_on_error(self):
+        # Manifest application reloads the engine before mutating its maps.
+        previous = self._namespaces, self._resource_exports
+        try:
+            yield
+        except Exception:
+            self._namespaces, self._resource_exports = previous
+            raise
 
     def load_schemas(self) -> None:
         if not self.base_schema:
