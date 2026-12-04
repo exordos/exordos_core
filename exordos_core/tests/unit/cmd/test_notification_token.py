@@ -73,8 +73,11 @@ def test_sender_loads_managed_token_for_submission_and_polling(
         thread.start()
         try:
             endpoint = f"http://127.0.0.1:{server.server_port}"
-            settings = configs["core_events_conf"]["body"]["content"].replace(
-                "http://notification-cp.local.genesis-core.tech:8080", endpoint
+            settings = configs["core_events_conf"]["body"]["content"].removeprefix('f"\n').removesuffix('"\n')
+            settings = settings.replace(
+                "{$core_notification_email.imports.$notification_delivery_endpoint:value}", endpoint
+            ).replace(
+                "{$core_notification_email.imports.$notification_delivery_enabled:value}", "true"
             )
             settings = settings.replace("/etc/exordos_core/", f"{tmp_path}/")
             (dropins / "90-notification-events.conf").write_text(settings)

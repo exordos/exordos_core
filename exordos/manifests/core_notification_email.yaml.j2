@@ -12,12 +12,13 @@ requirements:
     from_version: "{{ version }}"
   notification_email:
     from_version: "2.1.2"
+  notification_delivery:
+    from_version: "0.0.0"
 
 resources:
   $core.config.configs:
     # Wire core's IAM user-api to push events to this notification service.
-    # Instead of coupling core to a VS variable, we deliver the stock gcl_sdk
-    # HTTP event client configuration directly onto the core node(s) as config
+    # Deliver the stock gcl_sdk HTTP event client configuration as config
     # drop-ins:
     #   * event_type_mapping.yaml  — maps core event KINDs to our event_type UUIDs
     #   * exordos_core.d/90-notification-events.conf — enables the [events]
@@ -72,12 +73,14 @@ resources:
       body:
         kind: text
         content: |
+          f"
           [events]
-          enabled = true
+          enabled = {$core_notification_email.imports.$notification_delivery_enabled:value}
           client_type = async
           event_type_mapping_filepath = /etc/exordos_core/event_type_mapping.yaml
           project_id = 12345678-c625-4fee-81d5-f691897b8142
-          exordos_notification_endpoint = http://notification-cp.local.genesis-core.tech:8080
+          exordos_notification_endpoint = {$core_notification_email.imports.$notification_delivery_endpoint:value}
+          "
     core_events_token:
       mode: "0600"
       project_id: "12345678-c625-4fee-81d5-f691897b8142"
@@ -253,6 +256,14 @@ resources:
 
 
 imports:
+  notification_delivery_enabled:
+    element: "$notification_delivery"
+    kind: resource
+    link: "$core.vs.variables.$notification_delivery_enabled"
+  notification_delivery_endpoint:
+    element: "$notification_delivery"
+    kind: resource
+    link: "$core.vs.variables.$notification_delivery_endpoint"
   core_set:
     element: "$core"
     kind: resource

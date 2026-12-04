@@ -83,9 +83,10 @@ def test_email_change_requires_recipient_support_and_internal_http():
     configs = manifest["resources"]["$core.config.configs"]
     settings = configs["core_events_conf"]["body"]["content"]
     assert (
-        "exordos_notification_endpoint = http://notification-cp.local.genesis-core.tech:8080"
+        "exordos_notification_endpoint = {$core_notification_email.imports.$notification_delivery_endpoint:value}"
         in settings
     )
+    assert "enabled = {$core_notification_email.imports.$notification_delivery_enabled:value}" in settings
     core = yaml.safe_load(
         environment.get_template("core.yaml.j2").render(version="test")
     )
