@@ -20,8 +20,15 @@ def test_email_change_manifest_and_outbox_payload():
         .render(version="test")
     )
     resources = manifest["resources"]
+    sender = yaml.safe_load(
+        jinja2.Environment(loader=jinja2.FileSystemLoader(source))
+        .get_template("core_notification_sender.yaml.j2")
+        .render(version="test")
+    )
     mapping = yaml.safe_load(
-        resources["$core.config.configs"]["core_event_type_mapping"]["body"]["content"]
+        sender["resources"]["$core.config.configs"]["core_event_type_mapping"]["body"][
+            "content"
+        ]
     )
     payload = payloads.EmailChangeEventPayload(
         recipient="next@example.com", code="one-time-code"
@@ -80,13 +87,21 @@ def test_email_change_requires_recipient_support_and_internal_http():
     )
     assert manifest["requirements"]["notification_email"]["from_version"] == "2.1.2"
     assert "notification_api_https" not in manifest["requirements"]
-    configs = manifest["resources"]["$core.config.configs"]
+    sender = yaml.safe_load(
+        environment.get_template("core_notification_sender.yaml.j2").render(
+            version="test"
+        )
+    )
+    configs = sender["resources"]["$core.config.configs"]
     settings = configs["core_events_conf"]["body"]["content"]
     assert (
-        "exordos_notification_endpoint = {$core_notification_email.imports.$notification_delivery_endpoint:value}"
+        "exordos_notification_endpoint = {$core_notification_sender.imports.$notification_delivery_endpoint:value}"
         in settings
     )
-    assert "enabled = {$core_notification_email.imports.$notification_delivery_enabled:value}" in settings
+    assert (
+        "enabled = {$core_notification_sender.imports.$notification_delivery_enabled:value}"
+        in settings
+    )
     core = yaml.safe_load(
         environment.get_template("core.yaml.j2").render(version="test")
     )

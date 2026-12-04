@@ -12,75 +12,11 @@ requirements:
     from_version: "{{ version }}"
   notification_email:
     from_version: "2.1.2"
-  notification_delivery:
-    from_version: "0.0.0"
+  core_notification_sender:
+    from_version: "{{ version }}"
 
 resources:
   $core.config.configs:
-    # Wire core's IAM user-api to push events to this notification service.
-    # Deliver the stock gcl_sdk HTTP event client configuration as config
-    # drop-ins:
-    #   * event_type_mapping.yaml  — maps core event KINDs to our event_type UUIDs
-    #   * exordos_core.d/90-notification-events.conf — enables the [events]
-    #     section (client_type=async + our endpoint), loaded via the
-    #     `--config-dir /etc/exordos_core/exordos_core.d` of ec-user-api.
-    # ec-user-api is restarted on change so the new client takes effect.
-    # Core uses a dedicated IAM identity restricted to confirmation events.
-    # Keep its rotating token separate: only the async sender needs the token,
-    # so renewal must not restart the user API and interrupt requests.
-    core_event_type_mapping:
-      project_id: "12345678-c625-4fee-81d5-f691897b8142"
-      path: /etc/exordos_core/event_type_mapping.yaml
-      target:
-        kind: node_set
-        node_set: $core_notification_email.imports.$core_set:uuid
-      on_change:
-        kind: shell
-        # Restart only once BOTH drop-ins are in place. The mapping and the
-        # [events] conf are two independent config renders applied in arbitrary
-        # order; guarding both on_change hooks on the presence of both files
-        # ensures ec-user-api is restarted exactly once (when the second file
-        # arrives) and never starts with [events] enabled but no mapping
-        # (which would crash build_client).
-        command: >-
-          if test -f /etc/exordos_core/event_type_mapping.yaml &&
-          test -f /etc/exordos_core/exordos_core.d/90-notification-events.conf; then
-          systemctl restart ec-user-api && systemctl restart ec-gservice;
-          fi
-      body:
-        kind: text
-        content: |
-          EventTypeMapping:
-              # exordos_core RegistrationEventPayload.KIND ->
-              # notification email_confirmation event_type UUID
-              IamUserRegistration: e0fe8070-e59c-4347-8df1-b3f638c06565
-              IamUserResetPassword: b7ac18fa-3935-4f52-848f-e64bbd19abfb
-              IamUserEmailChange: 57136d71-5f69-4d8d-bd3c-92a5915c52ef
-    core_events_conf:
-      mode: "0600"
-      project_id: "12345678-c625-4fee-81d5-f691897b8142"
-      path: /etc/exordos_core/exordos_core.d/90-notification-events.conf
-      target:
-        kind: node_set
-        node_set: $core_notification_email.imports.$core_set:uuid
-      on_change:
-        kind: shell
-        command: >-
-          if test -f /etc/exordos_core/event_type_mapping.yaml &&
-          test -f /etc/exordos_core/exordos_core.d/90-notification-events.conf; then
-          systemctl restart ec-user-api && systemctl restart ec-gservice;
-          fi
-      body:
-        kind: text
-        content: |
-          f"
-          [events]
-          enabled = {$core_notification_email.imports.$notification_delivery_enabled:value}
-          client_type = async
-          event_type_mapping_filepath = /etc/exordos_core/event_type_mapping.yaml
-          project_id = 12345678-c625-4fee-81d5-f691897b8142
-          exordos_notification_endpoint = {$core_notification_email.imports.$notification_delivery_endpoint:value}
-          "
     core_events_token:
       mode: "0600"
       project_id: "12345678-c625-4fee-81d5-f691897b8142"
@@ -256,14 +192,6 @@ resources:
 
 
 imports:
-  notification_delivery_enabled:
-    element: "$notification_delivery"
-    kind: resource
-    link: "$core.vs.variables.$notification_delivery_enabled"
-  notification_delivery_endpoint:
-    element: "$notification_delivery"
-    kind: resource
-    link: "$core.vs.variables.$notification_delivery_endpoint"
   core_set:
     element: "$core"
     kind: resource

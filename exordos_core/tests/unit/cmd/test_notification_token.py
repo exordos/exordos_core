@@ -36,7 +36,7 @@ def test_sender_loads_managed_token_for_submission_and_polling(
     source = pathlib.Path(__file__).parents[4] / "exordos/manifests"
     manifest = yaml.safe_load(
         jinja2.Environment(loader=jinja2.FileSystemLoader(source))
-        .get_template("core_notification_email.yaml.j2")
+        .get_template("core_notification_sender.yaml.j2")
         .render(version="3.1.2-dev")
     )
 
@@ -73,11 +73,17 @@ def test_sender_loads_managed_token_for_submission_and_polling(
         thread.start()
         try:
             endpoint = f"http://127.0.0.1:{server.server_port}"
-            settings = configs["core_events_conf"]["body"]["content"].removeprefix('f"\n').removesuffix('"\n')
+            settings = (
+                configs["core_events_conf"]["body"]["content"]
+                .removeprefix('f"\n')
+                .removesuffix('"\n')
+            )
             settings = settings.replace(
-                "{$core_notification_email.imports.$notification_delivery_endpoint:value}", endpoint
+                "{$core_notification_sender.imports.$notification_delivery_endpoint:value}",
+                endpoint,
             ).replace(
-                "{$core_notification_email.imports.$notification_delivery_enabled:value}", "true"
+                "{$core_notification_sender.imports.$notification_delivery_enabled:value}",
+                "true",
             )
             settings = settings.replace("/etc/exordos_core/", f"{tmp_path}/")
             (dropins / "90-notification-events.conf").write_text(settings)

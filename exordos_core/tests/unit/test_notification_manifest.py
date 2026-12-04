@@ -25,7 +25,7 @@ def test_email_configs_follow_exported_core_node_set(node_set_uuid):
         environment.get_template("core.yaml.j2").render(version="3.1.2-dev")
     )
     email = yaml.safe_load(
-        environment.get_template("core_notification_email.yaml.j2").render(
+        environment.get_template("core_notification_sender.yaml.j2").render(
             version="3.1.2-dev"
         )
     )
@@ -33,7 +33,7 @@ def test_email_configs_follow_exported_core_node_set(node_set_uuid):
     engine = models.ElementEngine()
     core_element = models.Element(name="core", version=core["version"], link="$core")
     email_element = models.Element(
-        name=email["name"], version=email["version"], link="$core_notification_email"
+        name=email["name"], version=email["version"], link="$core_notification_sender"
     )
     for element in (core_element, email_element):
         engine.add_element(element)
@@ -122,7 +122,7 @@ def test_core_email_depends_on_transport_and_supplies_its_own_template(trim_bloc
     assert set(manifest["requirements"]) == {
         "core",
         "notification_email",
-        "notification_delivery",
+        "core_notification_sender",
     }
     resources = manifest["resources"]
     assert "$mailaas.types.mail.instances" not in resources
@@ -160,7 +160,12 @@ def test_email_sender_uses_platform_managed_token_and_minimal_permissions():
         )
     )
     resources = manifest["resources"]
-    config = resources["$core.config.configs"]["core_events_conf"]
+    sender = yaml.safe_load(
+        environment.get_template("core_notification_sender.yaml.j2").render(
+            version="1.2.8-dev"
+        )
+    )
+    config = sender["resources"]["$core.config.configs"]["core_events_conf"]
     assert config["mode"] == "0600"
     settings = config["body"]["content"]
     token_config = resources["$core.config.configs"]["core_events_token"]
@@ -196,7 +201,7 @@ def test_initial_config_hook_reports_restart_failures(
 ):
     manifest = yaml.safe_load(
         jinja2.Environment(loader=jinja2.FileSystemLoader(ROOT))
-        .get_template("core_notification_email.yaml.j2")
+        .get_template("core_notification_sender.yaml.j2")
         .render(version="3.1.2-dev")
     )
     configs = manifest["resources"]["$core.config.configs"]
@@ -230,7 +235,15 @@ def test_email_token_rotation_restarts_sender_without_interrupting_core_api(
         .get_template("core_notification_email.yaml.j2")
         .render(version="1.2.11-dev")
     )
-    configs = manifest["resources"]["$core.config.configs"]
+    sender = yaml.safe_load(
+        jinja2.Environment(loader=jinja2.FileSystemLoader(ROOT))
+        .get_template("core_notification_sender.yaml.j2")
+        .render(version="1.2.11-dev")
+    )
+    configs = {
+        **sender["resources"]["$core.config.configs"],
+        **manifest["resources"]["$core.config.configs"],
+    }
     for name, config in configs.items():
         if name == missing:
             continue
@@ -259,3 +272,28 @@ def test_email_token_rotation_restarts_sender_without_interrupting_core_api(
     actual = calls.read_text().splitlines() if calls.exists() else []
     assert actual == ([] if missing else ["restart ec-gservice"])
     assert result.returncode == (0 if missing else restart_code)
+
+
+def test_sender_is_independent_of_local_notification():
+    environment = jinja2.Environment(loader=jinja2.FileSystemLoader(ROOT))
+    sender = yaml.safe_load(
+        environment.get_template("core_notification_sender.yaml.j2").render(
+            version="1.2.11-dev"
+        )
+    )
+    assert set(sender["requirements"]) == {"core", "notification_delivery"}
+    assert set(sender["resources"]) == {"$core.config.configs"}
+    assert set(sender["resources"]["$core.config.configs"]) == {
+        "core_event_type_mapping",
+        "core_events_conf",
+    }
+    assert all(
+        value["element"] in {"$core", "$notification_delivery"}
+        for value in sender["imports"].values()
+    )
+    build = yaml.safe_load((ROOT.parent / "exordos.yaml").read_text())
+    assert {"manifest": "manifests/core_notification_sender.yaml.j2"} in build["build"][
+        "elements"
+    ]
+    schema = yaml.safe_load((ROOT / "specification/base_spec.yaml").read_text())
+    utils.validate_manifest(sender, schema)
