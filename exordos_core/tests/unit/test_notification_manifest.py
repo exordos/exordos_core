@@ -297,3 +297,15 @@ def test_sender_is_independent_of_local_notification():
     ]
     schema = yaml.safe_load((ROOT / "specification/base_spec.yaml").read_text())
     utils.validate_manifest(sender, schema)
+
+
+def test_email_permissions_are_exported_for_realm_senders():
+    manifest = yaml.safe_load(
+        jinja2.Environment(loader=jinja2.FileSystemLoader(ROOT))
+        .get_template("core_notification_email.yaml.j2")
+        .render(version="1.2.11-dev")
+    )
+    permissions = manifest["resources"]["$core.iam.permissions"]
+    assert set(manifest["exports"]) == set(permissions)
+    for name in permissions:
+        assert manifest["exports"][name]["link"] == f"$core.iam.permissions.${name}"

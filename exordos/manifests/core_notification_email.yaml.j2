@@ -212,3 +212,17 @@ imports:
     element: "$notification_email"
     kind: resource
     link: "$exordos_notification.types.email.providers.$smtp_via_mailaas"
+
+exports:
+  core_confirmation_create:
+    link: "$core.iam.permissions.$core_confirmation_create"
+  core_confirmation_read:
+    link: "$core.iam.permissions.$core_confirmation_read"
+  core_reset_password_create:
+    link: "$core.iam.permissions.$core_reset_password_create"
+  core_reset_password_read:
+    link: "$core.iam.permissions.$core_reset_password_read"
+  core_email_change_create:
+    link: "$core.iam.permissions.$core_email_change_create"
+  core_email_change_read:
+    link: "$core.iam.permissions.$core_email_change_read"
