@@ -56,13 +56,15 @@ class ElementManagerBuilder(basic.BasicService):
             models.ResourceIncorrectStatusesView.objects.get_all()
         )
         for em_status_model in incorrect_resource_statuses:
+            new_status = em_status_model.actualize_status(session)
+            if new_status is None:
+                continue
             LOG.info(
                 "Actualizing status for resource (%s): %s -> %s...",
                 em_status_model.uuid,
                 em_status_model.current_status,
-                em_status_model.actual_status,
+                new_status.value,
             )
-            em_status_model.actualize_status(session)
 
         incorrect_element_statuses = (
             models.ElementIncorrectStatusesView.objects.get_all()
