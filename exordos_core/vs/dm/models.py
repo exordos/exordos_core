@@ -252,6 +252,7 @@ class AnySimpleTypeValueFieldSQLMixin(audit_models.AuditLogSQLStorableMixin):
 
 class Variable(
     infra_models.Variable,
+    models.ModelWithTags,
     AnySimpleTypeValueFieldSQLMixin,
 ):
     __tablename__ = "vs_variables"
