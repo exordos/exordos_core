@@ -19,6 +19,7 @@ import enum
 from functools import partial
 import logging
 import re
+import threading
 import typing as tp
 import uuid as sys_uuid
 
@@ -1173,16 +1174,18 @@ class ElementEngine:
         self._namespaces: tp.Dict[str, Namespace] = {}
         self._resource_exports: tp.Dict[str, Resource] = {}
         self.base_schema: tp.Dict[str, tp.Any] = {}
+        self._lock = threading.RLock()
 
     @contextmanager
     def restore_on_error(self):
-        # Manifest application reloads the engine before mutating its maps.
-        previous = self._namespaces, self._resource_exports
-        try:
-            yield
-        except Exception:
-            self._namespaces, self._resource_exports = previous
-            raise
+        # Serialize in-process manifest applications mutating shared engine maps.
+        with self._lock:
+            previous = self._namespaces, self._resource_exports
+            try:
+                yield
+            except Exception:
+                self._namespaces, self._resource_exports = previous
+                raise
 
     def load_schemas(self) -> None:
         if not self.base_schema:

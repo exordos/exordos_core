@@ -897,6 +897,52 @@ class TestManifestUpgrade:
         assert element.status == Status.IN_PROGRESS.value
 
 
+class TestDeclarationLockAndRollback:
+    def test_stale_actualize_skips_publish_when_declaration_lock_missed(
+        self, monkeypatch
+    ):
+        element = Element(name="app", version="1.0.0", api_version="v1")
+        resource = Resource(
+            uuid=sys_uuid.uuid4(),
+            name="cfg",
+            element=element,
+            resource_link_prefix="$core.config.configs",
+            value={"name": "cfg"},
+        )
+        published = []
+        monkeypatch.setattr(
+            resource, "render_target_state", lambda *args, **kwargs: {"name": "cfg"}
+        )
+        monkeypatch.setattr(resource, "_find_actual_resource", lambda: None)
+        monkeypatch.setattr(
+            "exordos_core.elements.dm.models._element_session", nullcontext
+        )
+        monkeypatch.setattr(
+            resource, "_publish_target_state", lambda state, h: published.append(state)
+        )
+
+        monkeypatch.setattr(resource, "_lock_current_declaration", lambda session: False)
+        resource.actualize()
+        assert published == []
+
+        monkeypatch.setattr(resource, "_lock_current_declaration", lambda session: True)
+        resource.actualize()
+        assert published == [{"name": "cfg"}]
+
+    def test_restore_on_error_reverts_engine_maps(self):
+        engine = ElementEngine()
+        element = Element(name="keep", version="1.0.0", api_version="v1")
+        engine.add_element(element)
+        original_namespaces = engine._namespaces
+
+        with pytest.raises(RuntimeError, match="boom"):
+            with engine.restore_on_error():
+                engine._namespaces = {}
+                raise RuntimeError("boom")
+
+        assert engine._namespaces is original_namespaces
+
+
 class TestManifestApplyResources:
     def test_reuses_element_when_updating_and_removing_resources(self, monkeypatch):
         from restalchemy.storage.sql import orm

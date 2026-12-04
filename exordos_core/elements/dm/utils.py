@@ -80,22 +80,6 @@ class ResourceLink:
         return self._link_string.split(".")[-1]
 
 
-def iter_link_references(value):
-    if isinstance(value, dict):
-        for item in value.values():
-            yield from iter_link_references(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from iter_link_references(item)
-    elif isinstance(value, str):
-        if value.startswith("$"):
-            yield value
-        elif value.startswith('f"'):
-            for match in INLINE_LINK.finditer(value[2 : value.rfind('"')]):
-                if not match[0].startswith("\\"):
-                    yield match[1]
-
-
 def get_element_uuid(element_name, element_version):
     tmp = str(
         sys_uuid.uuid5(
