@@ -27,6 +27,7 @@ from exordos_core.common import audit as audit_models
 from exordos_core.common import constants as c
 from exordos_core.common.dm import models as cm
 from exordos_core.common.dm import targets as ct
+from exordos_core.compute.dm import models as compute_models
 from exordos_core.config import constants as cc
 
 
@@ -75,14 +76,71 @@ class OnChangeShell(types_dynamic.AbstractKindModel, models.SimpleViewMixin):
         return cls(command=command)
 
 
+class Render(
+    models.ModelWithUUID,
+    ua_models.TargetResourceKindAwareMixin,
+    ua_models.SchedulableToAgentFromAgentUUIDMixin,
+):
+    __init_resource_status__ = cc.ConfigStatus.IN_PROGRESS.value
+
+    content = properties.property(types.String(), required=True)
+    path = properties.property(
+        types.String(min_length=1, max_length=512),
+        required=True,
+    )
+    mode = properties.property(
+        cc.FileModeType(),
+        default="0644",
+    )
+    owner = properties.property(
+        types.String(max_length=128),
+        default="root",
+    )
+    group = properties.property(
+        types.String(max_length=128),
+        default="root",
+    )
+    on_change = properties.property(
+        types_dynamic.KindModelSelectorType(
+            types_dynamic.KindModelType(OnChangeNoAction),
+            types_dynamic.KindModelType(OnChangeShell),
+        ),
+        default=OnChangeNoAction,
+    )
+    status = properties.property(
+        types.Enum([s.value for s in cc.ConfigStatus]),
+        default=cc.ConfigStatus.IN_PROGRESS.value,
+    )
+
+    @classmethod
+    def get_resource_kind(cls) -> str:
+        return cc.RENDER_KIND
+
+    def get_resource_target_fields(self) -> tp.Collection[str]:
+        return frozenset(
+            ("uuid", "content", "path", "mode", "owner", "group", "on_change")
+        )
+
+    @classmethod
+    def from_ua_resource(cls, resource: ua_models.Resource) -> "Render":
+        render = super().from_ua_resource(resource)
+        render.status = resource.status
+        return render
+
+
 class Config(
     cm.ModelWithFullAsset,
     models.ModelWithTags,
     audit_models.AuditLogSQLStorableMixin,
-    ua_models.TargetResourceMixin,
-    ua_models.TargetResourceSQLStorableMixin,
+    ua_models.InstanceWithDerivativesMixin,
 ):
     __tablename__ = "config_configs"
+    __derivative_model_map__ = {
+        cc.RENDER_KIND: Render,
+    }
+    __tracked_instances_model_map__ = {
+        "node_set": compute_models.NodeSet,
+    }
 
     path = properties.property(
         types.String(min_length=1, max_length=255),
@@ -126,23 +184,26 @@ class Config(
         default="root",
     )
 
+    @classmethod
+    def get_resource_kind(cls) -> str:
+        return cc.CONFIG_KIND
+
+    def get_tracked_resources(self) -> tp.Collection[ua_models.RI]:
+        return self.target.tracked_resources()
+
     def target_nodes(self) -> tp.List[sys_uuid.UUID]:
         return self.target.target_nodes()
 
     def target_owners(self) -> tp.List[sys_uuid.UUID]:
         return self.target.owners()
 
-    def render(self, node: sys_uuid.UUID) -> ua_models.TargetResource:
-        # FIXME(akremenetsky): The `node` parameter will
-        # be used in the future for node sets to make a
-        # particular rendering for each node.
-        # `content = self.body.render(node=node)`
+    def build_render(self, node: sys_uuid.UUID) -> Render:
         content = self.body.render()
         render_uuid = sys_uuid.uuid5(node, self.path)
-
-        config_view = self.dump_to_simple_view(skip=("uuid",))
-        render = Render.restore_from_simple_view(
+        config_view = self.dump_to_simple_view(skip=("uuid", "status"))
+        return Render.restore_from_simple_view(
             uuid=render_uuid,
+            agent_uuid=node,
             content=content,
             **{
                 k: v
@@ -151,9 +212,8 @@ class Config(
             },
         )
 
-        resource = render.to_ua_resource("render", master=self.uuid)
-        resource.status = cc.ConfigStatus.IN_PROGRESS.value
-        return resource
+    def render(self, node: sys_uuid.UUID) -> ua_models.TargetResource:
+        return self.build_render(node).to_ua_resource(master=self.uuid)
 
     @classmethod
     def get_new_configs(cls, limit: int = c.DEFAULT_SQL_LIMIT) -> tp.List["Config"]:
@@ -170,33 +230,3 @@ class Config(
         return cls.get_deleted_target_resources(
             cls.__tablename__, cc.CONFIG_KIND, limit=limit
         )
-
-
-class Render(
-    models.ModelWithUUID,
-    ua_models.TargetResourceMixin,
-):
-    content = properties.property(types.String(), required=True)
-    path = properties.property(
-        types.String(min_length=1, max_length=512),
-        required=True,
-    )
-    mode = properties.property(
-        cc.FileModeType(),
-        default="0644",
-    )
-    owner = properties.property(
-        types.String(max_length=128),
-        default="root",
-    )
-    group = properties.property(
-        types.String(max_length=128),
-        default="root",
-    )
-    on_change = properties.property(
-        types_dynamic.KindModelSelectorType(
-            types_dynamic.KindModelType(OnChangeNoAction),
-            types_dynamic.KindModelType(OnChangeShell),
-        ),
-        default=OnChangeNoAction,
-    )

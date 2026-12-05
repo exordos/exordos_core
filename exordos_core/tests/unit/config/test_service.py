@@ -13,58 +13,25 @@
 #    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
 #    License for the specific language governing permissions and limitations
 #    under the License.
-import contextlib
 import uuid
 from unittest import mock
 
 from exordos_core.config import service
 
 
-def test_config_delivery_does_not_query_agents():
+def test_config_waits_when_no_registered_agents():
     builder = service.ConfigServiceBuilder()
-    node = mock.Mock(uuid=uuid.uuid4())
     config = mock.Mock()
     config.target.are_owners_alive.return_value = True
-    with mock.patch.object(service.ua_models.UniversalAgent, "objects") as agents:
-        builder._actualize_new_config(config, [node])
-        agents.get_all.assert_not_called()
-    config.to_ua_resource.return_value.insert.assert_called_once()
-    config.render.return_value.insert.assert_called_once()
-    config.save.assert_called_once()
+    config.target.is_tracked_ready.return_value = True
+    config.target_nodes.return_value = [uuid.uuid4()]
+    with mock.patch.object(service.targets, "registered_agents", return_value=set()):
+        assert not builder.can_create_instance_resource(config)
 
 
-def test_failed_config_rolls_back_before_next_row():
+def test_config_deletes_when_owners_are_dead():
     builder = service.ConfigServiceBuilder()
-    nodes = [mock.Mock(uuid=uuid.uuid4())]
-    configs = [mock.Mock(), mock.Mock()]
-    for config in configs:
-        config.target_nodes.return_value = [nodes[0].uuid]
-    poisoned = False
-    applied = []
-
-    @contextlib.contextmanager
-    def savepoint():
-        nonlocal poisoned
-        try:
-            yield
-        except Exception:
-            poisoned = False
-            raise
-
-    def actualize(config, target_nodes):
-        nonlocal poisoned
-        assert not poisoned, "Previous config left an aborted transaction"
-        if config is configs[0]:
-            poisoned = True
-            raise RuntimeError("Foreign key violation")
-        applied.append(config)
-
-    with (
-        mock.patch.object(service.node_models.Node, "objects") as objects,
-        mock.patch.object(service.sql_utils, "savepoint", savepoint),
-        mock.patch.object(builder, "_actualize_new_config", actualize),
-    ):
-        objects.get_all.return_value = nodes
-        builder._actualize_new_configs(configs)
-    assert applied == [configs[1]]
-    assert not poisoned
+    config = mock.Mock()
+    config.target.are_owners_alive.return_value = False
+    assert not builder.can_create_instance_resource(config)
+    config.delete.assert_called_once()
