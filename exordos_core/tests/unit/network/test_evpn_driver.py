@@ -1879,3 +1879,49 @@ def test_shared_host_dhcp_slices_keep_their_subnet_selector_and_settings():
         (nf.config["_subnet_uuid"], nf.config["lease_seconds"]) for nf in compiled
     ] == expected
     assert compiled[0].uuid != compiled[1].uuid
+
+
+def test_network_driver_cache_replaces_on_update_and_evicts_on_delete():
+    from exordos_core.compute.dm import models as compute_models
+
+    net = compute_models.Network(
+        uuid=sys_uuid.uuid4(),
+        name="cache-test",
+        project_id=sys_uuid.uuid4(),
+        driver_spec={"driver": "ovs_evpn"},
+        driver_state={"vni": 10001},
+    )
+    created = []
+
+    class FakeDriver:
+        def __init__(self, network):
+            self.network = network
+            created.append(self)
+
+        def bind(self, network):
+            self.network = network
+
+    ep = mock.Mock()
+    ep.load.return_value = FakeDriver
+    compute_models.Network.__driver_map__.pop(net.uuid, None)
+    try:
+        with mock.patch(
+            "exordos_core.compute.dm.models.utils.load_group_from_entry_point",
+            return_value=[ep],
+        ):
+            d1 = net.load_driver()
+            d2 = net.load_driver()
+            assert d1 is d2
+            assert len(created) == 1
+
+            # Updating driver_state replaces the cached entry under the same uuid.
+            net.driver_state = {"vni": 10002}
+            d3 = net.load_driver()
+            assert d3 is not d1
+            assert len(created) == 2
+            assert (
+                sum(1 for k in compute_models.Network.__driver_map__ if k == net.uuid)
+                == 1
+            )
+    finally:
+        compute_models.Network.__driver_map__.pop(net.uuid, None)

@@ -727,15 +727,16 @@ class Network(
                 filters={"owner_network": dm_filters.EQ(self.uuid)}, session=s
             ):
                 nf.collect_generated(session=s)
+            self.__driver_map__.pop(self.uuid, None)
             return super().delete(session=s, **kwargs)
 
     def load_driver(self) -> tp.Type["AbstractNetworkDriver"]:
-        # Keyed by network uuid too: two networks may share a spec (a bare
-        # {"driver": "ovs_evpn"} before VNI allocation) but not a driver.
-        driver_key = "%s/%s/%s" % (self.uuid, self.driver_spec, self.driver_state)
-
-        if driver_key in self.__driver_map__:
-            driver = self.__driver_map__[driver_key]
+        # Keyed by network uuid with (spec, state) signature so updates replace
+        # the entry instead of leaking stale drivers per spec/state version.
+        spec_key = "%s/%s" % (self.driver_spec, self.driver_state)
+        cached = self.__driver_map__.get(self.uuid)
+        if cached is not None and cached[0] == spec_key:
+            driver = cached[1]
             # Rebind: fields outside the key (access) may have changed.
             driver.bind(self)
             return driver
@@ -745,7 +746,7 @@ class Network(
             try:
                 class_ = e.load()
                 driver = class_(self)
-                self.__driver_map__[driver_key] = driver
+                self.__driver_map__[self.uuid] = (spec_key, driver)
                 return driver
             except Exception:
                 # Just try another driver
