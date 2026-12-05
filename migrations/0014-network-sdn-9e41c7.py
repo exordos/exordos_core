@@ -209,7 +209,8 @@ class MigrationStep(migrations.AbstractMigrationStep):
             CREATE TABLE net_addresses (
                 uuid UUID PRIMARY KEY, project_id UUID NOT NULL,
                 created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL,
-                subnet UUID NOT NULL, address VARCHAR(45) NOT NULL,
+                subnet UUID NOT NULL REFERENCES compute_subnets(uuid),
+                address VARCHAR(45) NOT NULL,
                 kind VARCHAR(16) NOT NULL DEFAULT 'reservation',
                 port UUID REFERENCES compute_ports(uuid), owner_port UUID,
                 association UUID
@@ -224,7 +225,9 @@ class MigrationStep(migrations.AbstractMigrationStep):
                 uuid UUID PRIMARY KEY, name VARCHAR(255) NOT NULL, description TEXT,
                 project_id UUID NOT NULL, created_at TIMESTAMP NOT NULL,
                 updated_at TIMESTAMP NOT NULL, kind VARCHAR(32) NOT NULL,
-                config JSONB NOT NULL DEFAULT '{}', owner_subnet UUID, owner_network UUID
+                config JSONB NOT NULL DEFAULT '{}',
+                owner_subnet UUID REFERENCES compute_subnets(uuid),
+                owner_network UUID REFERENCES compute_networks(uuid)
             );
             CREATE INDEX ON net_nfs(project_id, name);
             CREATE UNIQUE INDEX net_nfs_owner_subnet_kind_idx ON net_nfs(owner_subnet, kind) WHERE owner_subnet IS NOT NULL;
@@ -232,7 +235,8 @@ class MigrationStep(migrations.AbstractMigrationStep):
             CREATE TABLE net_proxy_services (
                 uuid UUID PRIMARY KEY, name VARCHAR(255) NOT NULL, description TEXT,
                 project_id UUID NOT NULL, created_at TIMESTAMP NOT NULL,
-                updated_at TIMESTAMP NOT NULL, network UUID NOT NULL,
+                updated_at TIMESTAMP NOT NULL,
+                network UUID NOT NULL REFERENCES compute_networks(uuid),
                 port INTEGER NOT NULL, destination JSONB NOT NULL, domain VARCHAR(255)
             );
             CREATE INDEX ON net_proxy_services(project_id, name);
