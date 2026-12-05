@@ -136,8 +136,10 @@ def test_invalid_rule_combinations_are_rejected(kwargs):
     )
     if "direction" in kwargs:
         rule.direction = kwargs["direction"]
+    from exordos_core.user_api.network.dm import sdn as sdn_models
+
     with (
-        mock.patch.object(models, "validate_reference"),
+        mock.patch.object(sdn_models, "validate_reference"),
         pytest.raises(exceptions.ValidateException),
     ):
         rule._validate_rule()
