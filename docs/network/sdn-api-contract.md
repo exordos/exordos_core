@@ -168,7 +168,7 @@ resources; references do not transfer lifecycle ownership. EM compute and networ
 resources use the service project. DB-agent project filters supply omitted project
 IDs and scope lookups and listings; declarations must use the same project.
 
-Migration `0010-network-sdn-9e41c7.py` follows the master schema and creates the
+Migration `0014-network-sdn-9e41c7.py` follows the master schema and creates the
 final SDN tables directly. Existing flat Ports retain UUIDs, IPs, MACs and
 attachments; missing `source` is filled from the Subnet name. Existing attached
 Ports become Node-owned and receive stable indexes. Empty stored NodeSet network
