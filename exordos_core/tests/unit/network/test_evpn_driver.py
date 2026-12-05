@@ -91,7 +91,7 @@ def test_live_nf_rows_are_shared_only_after_successful_seed():
         for _ in range(2):
             with driver.reconcile():
                 for _ in range(4):
-                    assert driver._service_nfs(subnet) == []
+                    assert [nf.kind for nf in driver._service_nfs(subnet)] == ["proxy"]
         assert rows.get_all.call_count == 4
         driver._service_nfs(subnet)
         assert rows.get_all.call_count == 6
@@ -125,7 +125,7 @@ def test_subnet_maintenance_seeds_services_once_per_pass(with_guests):
             subnets = driver.list_subnets()
             for subnet in subnets:
                 driver.refresh_generated(subnet)
-        assert rows.get_one_or_none.call_count == 9
+        assert rows.get_one_or_none.call_count == 6
         assert refresh.call_count == (3 if with_guests else 0)
 
 
@@ -1128,7 +1128,9 @@ def test_comparison_shares_network_inputs_and_clears_them_after_failure():
             with driver.compare_ports(subnet):
                 for _ in range(3):
                     assert driver._find_subnet(subnet.uuid) is subnet
-                    assert driver._service_nfs(subnet, seed=False) == []
+                    assert [
+                        nf.kind for nf in driver._service_nfs(subnet, seed=False)
+                    ] == ["proxy"]
                     assert (
                         driver._security_group_identity(
                             subnet.network, sys_uuid.UUID(int=1), seed=False
@@ -1510,6 +1512,9 @@ def test_every_default_key_is_one_the_model_accepts():
     ):
         defaults = driver._nf_defaults(subnet)
     for kind, config in defaults.items():
+        if kind == "proxy":
+            assert set(config) == {"forwards", "ports", "apis", "services"}
+            continue
         assert not set(config) - set(catalog.NetworkFunction._CONFIG_SCHEMA[kind])
 
 

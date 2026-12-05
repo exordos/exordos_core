@@ -1930,7 +1930,6 @@ class NetworkFunctionKind(str, enum.Enum):
     # Services the installation runs for a network's guests.
     DHCP = "dhcp"
     DNS = "dns"
-    PROXY = "proxy"
 
 
 class NetworkFunction(
@@ -1982,16 +1981,6 @@ class NetworkFunction(
         # `platform_names` resolve to the serving hypervisor, the only
         # platform address an overlay guest can reach.
         "dns": {"forwarders": list, "zone_suffix": str, "platform_names": list},
-        # `forwards`: published static prefixes, read-only. `ports`: platform
-        # APIs that authenticate nobody, so the proxy scopes the guest.
-        # `apis`: upstreams that authenticate callers, relayed whole.
-        # `services`: ProxyService doors, told who is calling. All else 404.
-        "proxy": {
-            "forwards": list,
-            "ports": dict,
-            "apis": list,
-            "services": dict,
-        },
     }
 
     def _validate(self):
@@ -2051,32 +2040,11 @@ class NetworkFunction(
         self._validate()
         return super().insert(session=session)
 
-    def _refuse_if_the_installations(self, verb: str) -> None:
-        """Refuse a caller's write to the platform's own function.
-
-        `proxy` names the upstreams the hypervisor fetches from the
-        management network for a guest; a tenant editing it (it lives in
-        their project) would get an open relay. So it is not editable or
-        deletable via the API and is refreshed from config on every pass.
-        """
-        if self.kind == NetworkFunctionKind.PROXY.value:
-            raise ex_exceptions.ValidateException(
-                err=(
-                    f"{self.kind} functions are the installation's: they say "
-                    "which upstreams a hypervisor will reach on a guest's "
-                    f"behalf, so they come from its configuration and cannot "
-                    f"be {verb}"
-                )
-            )
-
     def update(self, session=None, force=False):
-        self._refuse_if_the_installations("edited")
         self._validate()
         return super().update(session=session, force=force)
 
     def delete(self, session=None, **kwargs):
-        # The compiler would reseed it; meanwhile guests reach nothing.
-        self._refuse_if_the_installations("deleted")
         return super().delete(session=session, **kwargs)
 
     # --- generator-side API ------------------------------------------------
