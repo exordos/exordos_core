@@ -61,10 +61,12 @@ class TestNetworkFunctionApi:
         assert exc.value.cause.response.status_code == 405
 
     def test_a_seeded_function_is_listed_and_read(
-        self, user_api_client, auth_user_admin
+        self, user_api_client, auth_user_admin, default_network
     ):
         client = user_api_client(auth_user_admin)
-        nf = _seeded("dns", {"forwarders": ["1.1.1.1"]}, owner_network=sys_uuid.uuid4())
+        nf = _seeded(
+            "dns", {"forwarders": ["1.1.1.1"]}, owner_network=default_network.uuid
+        )
         try:
             listed = client.get(self._url(client))
             assert listed.status_code == 200
@@ -73,11 +75,13 @@ class TestNetworkFunctionApi:
         finally:
             nf.collect_generated()
 
-    def test_rejects_an_unknown_config_key(self, user_api_client, auth_user_admin):
+    def test_rejects_an_unknown_config_key(
+        self, user_api_client, auth_user_admin, default_network
+    ):
         """A typo must fail loudly, not compile into a data plane that
         quietly ignores it."""
         client = user_api_client(auth_user_admin)
-        nf = _seeded("dns", {}, owner_network=sys_uuid.uuid4())
+        nf = _seeded("dns", {}, owner_network=default_network.uuid)
         try:
             with pytest.raises(bazooka_exc.BadRequestError):
                 client.put(self._res(client, nf), json={"config": {"forwarderz": []}})
@@ -85,10 +89,10 @@ class TestNetworkFunctionApi:
             nf.collect_generated()
 
     def test_rejects_a_config_value_of_the_wrong_type(
-        self, user_api_client, auth_user_admin
+        self, user_api_client, auth_user_admin, default_network
     ):
         client = user_api_client(auth_user_admin)
-        nf = _seeded("dns", {}, owner_network=sys_uuid.uuid4())
+        nf = _seeded("dns", {}, owner_network=default_network.uuid)
         try:
             with pytest.raises(bazooka_exc.BadRequestError):
                 client.put(
@@ -101,12 +105,12 @@ class TestNetworkFunctionApi:
         "forwarder", ["10.0.0.53", "169.254.169.254", "127.0.0.1", "resolver.lan"]
     )
     def test_a_forwarder_the_hypervisor_would_reach_inward_is_refused(
-        self, user_api_client, auth_user_admin, forwarder
+        self, user_api_client, auth_user_admin, default_network, forwarder
     ):
         """The responder relays from the hypervisor, past the fabric guard,
         so a private forwarder is a relay into the underlay."""
         client = user_api_client(auth_user_admin)
-        nf = _seeded("dns", {}, owner_network=sys_uuid.uuid4())
+        nf = _seeded("dns", {}, owner_network=default_network.uuid)
         try:
             with pytest.raises(bazooka_exc.BadRequestError) as exc:
                 client.put(
@@ -118,10 +122,10 @@ class TestNetworkFunctionApi:
             nf.collect_generated()
 
     def test_private_default_forwarders_are_not_stored_as_overrides(
-        self, user_api_client, auth_user_admin
+        self, user_api_client, auth_user_admin, default_network
     ):
         client = user_api_client(auth_user_admin)
-        nf = _seeded("dns", {}, owner_network=sys_uuid.uuid4())
+        nf = _seeded("dns", {}, owner_network=default_network.uuid)
         try:
             response = client.put(
                 self._res(client, nf), json={"config": {"zone_suffix": "lab"}}
@@ -138,13 +142,13 @@ class TestNetworkFunctionApi:
             nf.collect_generated()
 
     def test_config_replaces_overrides_and_empty_resets_them(
-        self, user_api_client, auth_user_admin
+        self, user_api_client, auth_user_admin, default_network
     ):
         client = user_api_client(auth_user_admin)
         nf = _seeded(
             "dns",
             {"forwarders": ["1.1.1.1"], "zone_suffix": "internal"},
-            owner_network=sys_uuid.uuid4(),
+            owner_network=default_network.uuid,
         )
         try:
             url = self._res(client, nf)
