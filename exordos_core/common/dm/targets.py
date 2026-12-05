@@ -17,6 +17,7 @@
 import typing as tp
 import uuid as sys_uuid
 
+from gcl_sdk.agents.universal.dm import models as ua_models
 from restalchemy.dm import filters as dm_filters
 from restalchemy.dm import models
 from restalchemy.dm import properties
@@ -24,6 +25,18 @@ from restalchemy.dm import types
 from restalchemy.dm import types_dynamic
 
 from exordos_core.compute.dm import models as nm
+
+
+def registered_agents(node_uuids: tp.Collection[sys_uuid.UUID]) -> set[sys_uuid.UUID]:
+    if not node_uuids:
+        return set()
+    return {
+        agent.uuid
+        for agent in ua_models.UniversalAgent.objects.get_all(
+            filters={"uuid": dm_filters.In(node_uuids)}
+        )
+        if agent.uuid == agent.node
+    }
 
 
 class AbstractTarget(types_dynamic.AbstractKindModel, models.SimpleViewMixin):
@@ -44,6 +57,12 @@ class AbstractTarget(types_dynamic.AbstractKindModel, models.SimpleViewMixin):
 
     def are_owners_alive(self) -> bool:
         raise NotImplementedError()
+
+    def tracked_resources(self) -> tp.Collection[ua_models.RI]:
+        return ()
+
+    def is_tracked_ready(self) -> bool:
+        return True
 
 
 class NodeTarget(AbstractTarget):
@@ -99,4 +118,23 @@ class NodeSetTarget(AbstractTarget):
         )
 
     def are_owners_alive(self) -> bool:
-        return bool(self._fetch_nodes())
+        return (
+            nm.NodeSet.objects.get_one_or_none(
+                filters={"uuid": dm_filters.EQ(self.node_set)}
+            )
+            is not None
+        )
+
+    def tracked_resources(self) -> tp.Collection[ua_models.RI]:
+        return (ua_models.RI(kind="node_set", uuid=self.node_set),)
+
+    def is_tracked_ready(self) -> bool:
+        return (
+            ua_models.TargetResource.objects.get_one_or_none(
+                filters={
+                    "uuid": dm_filters.EQ(self.node_set),
+                    "kind": dm_filters.EQ("node_set"),
+                }
+            )
+            is not None
+        )
