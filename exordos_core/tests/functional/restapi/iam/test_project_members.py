@@ -5,10 +5,16 @@
 from bazooka import exceptions as bazooka_exc
 from gcl_iam.tests.functional import clients as iam_clients
 import pytest
+from restalchemy.storage.sql import sessions
 
 
-def test_project_roster_requires_current_membership_and_deduplicates_bindings(
-    user_api, user_api_client, auth_user_admin, auth_test1_user, auth_test2_user
+def test_project_members_support_field_selection_and_require_current_membership(
+    user_api,
+    user_api_client,
+    auth_user_admin,
+    auth_test1_user,
+    auth_test2_user,
+    monkeypatch,
 ):
     admin = user_api_client(auth_user_admin)
     organization = admin.create_organization(name="Roster test organization")
@@ -38,16 +44,46 @@ def test_project_roster_requires_current_membership_and_deduplicates_bindings(
     endpoint = f"{user_api.get_endpoint()}v1/"
     client = iam_clients.GenesisCoreTestRESTClient(endpoint, project_auth)
     global_client = iam_clients.GenesisCoreTestRESTClient(endpoint, auth_test1_user)
-    roster = f"{endpoint}iam/projects/{project}/actions/get_member_uuids"
-    other_roster = f"{endpoint}iam/projects/{other_project}/actions/get_member_uuids"
+    members = f"{endpoint}iam/projects/{project}/members/"
+    other_members = f"{endpoint}iam/projects/{other_project}/members/"
+    uuid_fields = {"fields": "uuid"}
 
-    assert set(client.get(roster).json()["user_uuids"]) == {
-        auth_test1_user.uuid, auth_user_admin.uuid
-    }
+    projection_queries = []
+    execute = sessions.PgSQLSession.execute
+
+    def trace_query(session, statement, values=None):
+        if str(statement).startswith('SELECT DISTINCT binding."user" AS uuid'):
+            projection_queries.append(str(statement))
+        return execute(session, statement, values)
+
+    with monkeypatch.context() as trace:
+        trace.setattr(sessions.PgSQLSession, "execute", trace_query)
+        uuid_members = client.get(members, params=uuid_fields).json()
+    assert len(projection_queries) == 1
+    assert "JOIN" not in projection_queries[0]
+    assert uuid_members == [
+        {"uuid": user_uuid}
+        for user_uuid in sorted([auth_test1_user.uuid, auth_user_admin.uuid])
+    ]
+    assert {"name": auth_test1_user.username} in client.get(
+        members, params={"fields": "name"}
+    ).json()
+    assert {
+        "uuid": auth_test1_user.uuid,
+        "name": auth_test1_user.username,
+    } in client.get(
+        members, params=[("fields", "uuid"), ("fields", "name"), ("fields", "email")]
+    ).json()
+    profiles = client.get(members).json()
+    assert all({"uuid", "name"} <= set(profile) for profile in profiles)
+    assert all(
+        set(profile) <= {"uuid", "name", "first_name", "last_name"}
+        for profile in profiles
+    )
     with pytest.raises(bazooka_exc.ForbiddenError):
-        global_client.get(roster)
+        global_client.get(members, params=uuid_fields)
     with pytest.raises(bazooka_exc.ForbiddenError):
-        client.get(other_roster)
+        client.get(other_members, params=uuid_fields)
 
     peer_bindings = [
         admin.create_role_binding(
@@ -55,11 +91,12 @@ def test_project_roster_requires_current_membership_and_deduplicates_bindings(
         )["uuid"]
         for role_uuid in (role, second_role)
     ]
-    assert client.get(roster).json()["user_uuids"].count(auth_test2_user.uuid) == 1
+    peer = {"uuid": auth_test2_user.uuid}
+    assert client.get(members, params=uuid_fields).json().count(peer) == 1
     admin.delete_role_binding(peer_bindings[0])
-    assert auth_test2_user.uuid in client.get(roster).json()["user_uuids"]
+    assert peer in client.get(members, params=uuid_fields).json()
     admin.delete_role_binding(peer_bindings[1])
-    assert auth_test2_user.uuid not in client.get(roster).json()["user_uuids"]
+    assert peer not in client.get(members, params=uuid_fields).json()
     admin.delete_role_binding(actor_binding)
     with pytest.raises(bazooka_exc.ForbiddenError):
-        client.get(roster)
+        client.get(members, params=uuid_fields)

@@ -342,26 +342,23 @@ OA_SPEC_GET_TOKEN_KWARGS = dict(
     ),
 )
 
-OA_SPEC_GET_PROJECT_MEMBER_UUIDS = dict(
-    summary="List user UUIDs with a role binding in the token's project",
+OA_SPEC_LIST_PROJECT_MEMBERS = dict(
+    summary="List members with a role binding in the token's project",
     parameters=[
+        {"$ref": oa_c.build_parameter_ref("ProjectUuid")},
         oa_c.build_openapi_parameter(
-            name="ProjectUuid",
-            openapi_type="string",
-            param_type="path",
-            required=True,
+            name="fields",
+            description="Fields to return. Repeat the parameter to request multiple fields.",
+            param_type="query",
+            schema={
+                "type": "array",
+                "items": {
+                    "type": "string",
+                    "enum": ["uuid", "name", "first_name", "last_name"],
+                },
+            },
         ),
     ],
-    responses=oa_c.build_openapi_object_response(
-        properties={
-            "user_uuids": {
-                "type": "array",
-                "items": {"type": "string", "format": "uuid"},
-                "uniqueItems": True,
-            },
-        },
-        description="Project members. The caller must have a role binding in the project.",
-    ),
 )
 
 OA_SPEC_ADD_USER_TO_PROJECT = dict(

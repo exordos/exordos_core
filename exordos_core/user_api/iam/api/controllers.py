@@ -497,6 +497,36 @@ class OrganizationMemberController(
         raise iam_e.CanNotUpdateOrganization(name=parent_resource.name)
 
 
+class ProjectMemberController(controllers.Controller):
+    __resource__ = resources.ResourceByRAModel(
+        models.ProjectMember,
+        convert_underscore=False,
+        process_filters=True,
+    )
+    __filter_param__ = None
+
+    @oa_utils.extend_schema(**oa_specs.OA_SPEC_LIST_PROJECT_MEMBERS)
+    def filter(self, parent_resource, filters, order_by=None):
+        token = models.Token.my()
+        if token.project is None or token.project.uuid != parent_resource.uuid:
+            raise gcl_iam_e.Forbidden()
+        if filters or order_by:
+            raise ValidationException(
+                description="Project members are ordered by UUID and support fields only."
+            )
+
+        fields = {
+            name
+            for name, prop in self.get_resource().get_fields_by_request(self.request)
+            if prop.is_public()
+        }
+        rows = models.ProjectMember.list_for_project(parent_resource.uuid, fields)
+        # Check the caller and the returned members in the same database snapshot.
+        if not any(row["uuid"] == token.user.uuid for row in rows):
+            raise gcl_iam_e.Forbidden()
+        return [models.ProjectMember(**row) for row in rows]
+
+
 class ProjectController(controllers.BaseResourceControllerPaginated, EnforceMixin):
     __resource__ = resources.ResourceByRAModel(
         models.Project,
@@ -568,25 +598,6 @@ class ProjectController(controllers.BaseResourceControllerPaginated, EnforceMixi
             name=project.name,
             rule=c.PERMISSION_PROJECT_WRITE_ALL,
         )
-
-    @oa_utils.extend_schema(**oa_specs.OA_SPEC_GET_PROJECT_MEMBER_UUIDS)
-    @actions.get
-    def get_member_uuids(self, resource):
-        token = models.Token.my()
-        if token.project is None or token.project.uuid != resource.uuid:
-            raise gcl_iam_e.Forbidden()
-
-        # Role bindings are active while the row exists. Read the caller and
-        # the roster from the same statement, including after a revocation.
-        members = {
-            binding.user.uuid
-            for binding in models.RoleBinding.objects.get_all(
-                filters={"project": ra_filters.EQ(resource)},
-            )
-        }
-        if token.user.uuid not in members:
-            raise gcl_iam_e.Forbidden()
-        return {"user_uuids": sorted(map(str, members))}
 
     @staticmethod
     def _resolve_user(user):
