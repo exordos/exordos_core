@@ -249,6 +249,11 @@ Important:
 getting a token **without project** does not automatically grant access to all projects.
 Such token includes only permissions valid in `project = null` context (global assignments) and does not include project-scoped assignments from other projects.
 
+`GET /v1/iam/projects/{project_uuid}/actions/get_member_uuids` returns the
+distinct user UUIDs with a role binding in the project. The specified project
+must match the token scope, and the caller must still have a role binding in it.
+Global role bindings are excluded. The response exposes user UUIDs only.
+
 ### 2.6. How Services Should Check Permissions (Practical Template)
 
 Below is a recommended integration model for a business service with IAM.
