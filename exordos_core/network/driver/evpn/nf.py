@@ -16,8 +16,9 @@
 
 
 import sys
-import urllib.parse as urlparse
+import types
 import typing as tp
+import urllib.parse as urlparse
 import uuid as sys_uuid
 
 from gcl_sdk.agents.universal.dm import models as ua_models
@@ -109,6 +110,14 @@ class _NetworkFunctionsMixin:
             )
             for nf in rows:
                 found.setdefault(nf.kind, nf)
+        if subnet.network is not None and "proxy" not in found:
+            found["proxy"] = types.SimpleNamespace(
+                uuid=sys_uuid.uuid5(common.NF_SLICE_NS, f"{subnet.network}:proxy"),
+                kind="proxy",
+                owner_subnet=None,
+                owner_network=subnet.network,
+                render_config=lambda defaults: dict(defaults),
+            )
         return [found[kind] for kind in ("dhcp", "dns", "proxy") if kind in found]
 
     def refresh_generated(self, subnet: models.Subnet) -> None:
@@ -183,7 +192,6 @@ class _NetworkFunctionsMixin:
         for kind, owner_field, owner_uuid in (
             ("dhcp", "owner_subnet", subnet.uuid),
             ("dns", "owner_network", subnet.network),
-            ("proxy", "owner_network", subnet.network),
         ):
             if owner_uuid is None:
                 continue

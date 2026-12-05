@@ -467,60 +467,20 @@ class TestPlatformFunctions:
     def _url(self, client):
         return client.build_collection_uri(["network", "nfs"])
 
-    def _seeded_proxy(self, project_id):
+    def test_proxy_is_not_a_storable_function_kind(self):
+        """`proxy` is compiled directly from installation config and ProxyService
+        doors rather than seeded into `net_nfs`, so callers cannot tamper with it."""
         from exordos_core.user_api.network.dm import models as network_models
 
-        nf = network_models.NetworkFunction(
-            uuid=sys_uuid.uuid4(),
-            name="proxy-seeded",
-            project_id=project_id,
-            kind="proxy",
-            config={"forwards": ["/=http://10.30.0.2:11013"], "ports": {}},
-            owner_network=sys_uuid.uuid4(),
-        )
-        nf.insert()
-        return nf
-
-    def test_a_caller_cannot_create_one(self, user_api_client, auth_user_admin):
-        """No function is created through the API, and the reason this one
-        would be the worst to allow is that the compiler takes the function
-        of a network by lowest uuid: a created `proxy` could displace the
-        seeded one and become what the hypervisor relays to."""
-        client = user_api_client(auth_user_admin)
-        with pytest.raises(bazooka_exc.BaseHTTPException) as exc:
-            client.post(
-                self._url(client),
-                json={
-                    "uuid": str(sys_uuid.uuid4()),
-                    "name": "my-proxy",
-                    "kind": "proxy",
-                    "config": {"forwards": ["/x=http://10.20.0.2:11010/"]},
-                },
+        assert "proxy" not in [k.value for k in network_models.NetworkFunctionKind]
+        with pytest.raises(TypeError):
+            network_models.NetworkFunction(
+                uuid=sys_uuid.uuid4(),
+                name="proxy-seeded",
+                project_id=c.ZERO_UUID,
+                kind="proxy",
+                config={},
             )
-        assert exc.value.cause.response.status_code == 405
-
-    def test_a_caller_cannot_point_the_seeded_one_elsewhere(
-        self, user_api_client, auth_user_admin
-    ):
-        client = user_api_client(auth_user_admin)
-        nf = self._seeded_proxy(c.ZERO_UUID)
-        try:
-            with pytest.raises(bazooka_exc.BadRequestError) as exc:
-                client.put(
-                    client.build_resource_uri(["network", "nfs", str(nf.uuid)]),
-                    json={"config": {"forwards": ["/x=http://10.20.0.2:11010/"]}},
-                )
-            assert "installation" in exc.value.cause.response.text
-            # ... and deleting it is editing it by another route: the
-            # compiler would seed a fresh one, and the only lasting effect
-            # is the window in between, with the network's guests reaching
-            # nothing at all.
-            with pytest.raises(bazooka_exc.BadRequestError):
-                client.delete(
-                    client.build_resource_uri(["network", "nfs", str(nf.uuid)])
-                )
-        finally:
-            nf.collect_generated()
 
     def test_a_resolver_is_still_the_callers(self, user_api_client, auth_user_admin):
         """Only the platform's own kinds are closed: `dns` and `dhcp` exist
@@ -534,7 +494,6 @@ class TestPlatformFunctions:
             project_id=c.ZERO_UUID,
             kind="dns",
             config={"forwarders": ["1.1.1.1"]},
-            owner_network=sys_uuid.uuid4(),
         )
         nf.insert()
         try:
