@@ -569,6 +569,25 @@ class ProjectController(controllers.BaseResourceControllerPaginated, EnforceMixi
             rule=c.PERMISSION_PROJECT_WRITE_ALL,
         )
 
+    @oa_utils.extend_schema(**oa_specs.OA_SPEC_GET_PROJECT_MEMBER_UUIDS)
+    @actions.get
+    def get_member_uuids(self, resource):
+        token = models.Token.my()
+        if token.project is None or token.project.uuid != resource.uuid:
+            raise gcl_iam_e.Forbidden()
+
+        # Role bindings are active while the row exists. Read the caller and
+        # the roster from the same statement, including after a revocation.
+        members = {
+            binding.user.uuid
+            for binding in models.RoleBinding.objects.get_all(
+                filters={"project": ra_filters.EQ(resource)},
+            )
+        }
+        if token.user.uuid not in members:
+            raise gcl_iam_e.Forbidden()
+        return {"user_uuids": sorted(map(str, members))}
+
     @staticmethod
     def _resolve_user(user):
         value = user.strip()
