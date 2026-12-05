@@ -14,13 +14,16 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+import collections
 import logging
 import typing as tp
 import uuid as sys_uuid
 
+from gcl_sdk.agents.universal.dm import models as ua_models
 from gcl_sdk.infra.services import builder
 from restalchemy.dm import filters as dm_filters
 
+from exordos_core.common.dm import targets
 from exordos_core.compute import constants as nc
 from exordos_core.compute.dm import models as compute_models
 from exordos_core.compute.node_set.dm import models
@@ -147,6 +150,10 @@ class NodeSetBuilderService(builder.CoreInfraBuilder):
 
             nodes_status.append(actual.status)
 
+        ready_agents = {str(u) for u in targets.registered_agents(actual_nodes.keys())}
+        for uuid_str, info in actual_nodes.items():
+            info["agent_ready"] = uuid_str in ready_agents
+
         instance.nodes = actual_nodes
 
         # Set the status to active if all nodes are active.
@@ -167,3 +174,41 @@ class NodeSetBuilderService(builder.CoreInfraBuilder):
             instance.status = status
 
         return tuple(new_target_nodes.values()) + tuple(volumes)
+
+    def _sync_node_set_membership(self) -> None:
+        """Touch NodeSet target resources when member nodes or agents change."""
+        resources = ua_models.TargetResource.objects.get_all(
+            filters={"kind": dm_filters.EQ(self._instance_model.get_resource_kind())}
+        )
+        if not resources:
+            return
+
+        nodes_by_set: dict[sys_uuid.UUID, list[sys_uuid.UUID]] = (
+            collections.defaultdict(list)
+        )
+        nodes = compute_models.Node.objects.get_all(
+            filters={"node_set": dm_filters.In(r.uuid for r in resources)}
+        )
+        for node in nodes:
+            nodes_by_set[node.node_set].append(node.uuid)
+        ready_agents = targets.registered_agents([node.uuid for node in nodes])
+
+        for resource in resources:
+            prev_nodes = resource.value.get("nodes") or {}
+            next_nodes = {
+                str(uid): {
+                    **(prev_nodes.get(str(uid)) or {}),
+                    "agent_ready": uid in ready_agents,
+                }
+                for uid in nodes_by_set.get(resource.uuid, ())
+            }
+            if next_nodes != prev_nodes:
+                resource.value = {**resource.value, "nodes": next_nodes}
+                resource.update()
+
+    def _model_iteration(self) -> None:
+        super()._model_iteration()
+        try:
+            self._sync_node_set_membership()
+        except Exception:
+            LOG.exception("Error syncing NodeSet membership")

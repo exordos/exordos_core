@@ -21,6 +21,7 @@ import uuid as sys_uuid
 from gcl_sdk.agents.universal.dm import models as ua_models
 from gcl_sdk.paas.services import builder
 
+from exordos_core.common.dm import targets
 from exordos_core.elements import constants as cc
 from exordos_core.elements.dm import res_models
 
@@ -36,11 +37,21 @@ class CommonBuilder(builder.PaaSBuilder):
 
 
 class ServiceNodeBuilder(CommonBuilder):
+    should_update_on_tracked_change = staticmethod(
+        targets.should_update_on_node_set_change
+    )
+
     def __init__(
         self,
         instance_model: tp.Type[res_models.Service] = res_models.Service,
     ):
         super().__init__(instance_model)
+
+    def can_create_instance_resource(self, instance: res_models.Service) -> bool:
+        return (
+            super().can_create_instance_resource(instance)
+            and instance.target.is_tracked_ready()
+        )
 
     def create_paas_objects(
         self, instance: res_models.Service
@@ -62,35 +73,54 @@ class ServiceNodeBuilder(CommonBuilder):
     ) -> tp.Collection[ua_models.TargetResourceKindAwareMixin]:
         """Basic update, all derivatives are non-unique"""
 
-        actual_resources = []
-
         nodes = instance.target.target_nodes()
+        actuals = {
+            pair.target.uuid: pair.actual for pair in paas_collection.paas_objects
+        }
+        existing_agents = {
+            node
+            for pair in paas_collection.paas_objects
+            for node in nodes
+            if self.service_uuid_by_node_path(node, pair.target.path)
+            == pair.target.uuid
+        }
+        ready_agents = targets.registered_agents(nodes)
+        if instance.service_type.kind.startswith("monopoly"):
+            nodes = sorted(
+                nodes,
+                key=lambda node: (
+                    node not in existing_agents,
+                    node not in ready_agents,
+                    node,
+                ),
+            )[:1]
 
-        for node_uuid in nodes:
-            actual_resources.append(
-                res_models.ServiceNode(
-                    uuid=CommonBuilder.service_uuid_by_node_path(
-                        node_uuid,
-                        instance.path,
-                    ),
-                    agent_uuid=node_uuid,
-                    name=instance.name,
-                    path=instance.path,
-                    user=instance.user,
-                    group=instance.group,
-                    service_type=instance.service_type,
-                    before=[i.get_dp_obj() for i in instance.before],
-                    after=[i.get_dp_obj() for i in instance.after],
-                )
+        ready_nodes = [node for node in nodes if node in ready_agents]
+        actual_resources = [
+            res_models.ServiceNode(
+                uuid=CommonBuilder.service_uuid_by_node_path(
+                    node_uuid,
+                    instance.path,
+                ),
+                agent_uuid=node_uuid,
+                name=instance.name,
+                path=instance.path,
+                user=instance.user,
+                group=instance.group,
+                service_type=instance.service_type,
+                before=[i.get_dp_obj() for i in instance.before],
+                after=[i.get_dp_obj() for i in instance.after],
             )
+            for node_uuid in ready_nodes
+        ]
 
-            if instance.service_type.kind.startswith("monopoly"):
-                # For monopoly services we need only one node scheduled
-                break
-
-        if paas_collection.paas_objects and all(
-            (p.actual and p.actual.status == "ACTIVE")
-            for p in paas_collection.paas_objects
+        if (
+            nodes
+            and len(ready_nodes) == len(nodes)
+            and all(
+                actuals.get(resource.uuid) and actuals[resource.uuid].status == "ACTIVE"
+                for resource in actual_resources
+            )
         ):
             instance.status = cc.ServiceStatus.ACTIVE.value
         else:
