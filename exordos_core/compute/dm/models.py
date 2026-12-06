@@ -603,14 +603,16 @@ class Network(
 
         with atomic_session(self._get_engine(), session) as s:
             result = super().insert(session=s)
-            self.reconcile_driver_state(session=s)
+            self.reconcile_driver_state(session=s, validate_underlay=True)
             return result
 
-    def reconcile_driver_state(self, session=None):
+    def reconcile_driver_state(self, session=None, validate_underlay=False):
         from exordos_core.network.contracts import atomic_session
         from exordos_core.network.driver.evpn import CONF
+        from exordos_core.network.driver.evpn import LOG as evpn_log
         from exordos_core.network.driver.evpn import VXLAN_OVERHEAD
         from exordos_core.network.driver.evpn import EvpnVniExhausted
+        from exordos_core.network.driver.evpn import effective_underlay_mtu
 
         with atomic_session(self._get_engine(), session) as s:
             # Serialize all VNI allocations, including the empty table case.
@@ -640,9 +642,34 @@ class Network(
                     )
                 state["vni"] = vni
                 state["rt"] = "%d:%d" % (CONF.evpn.as_number, vni)
-            state["mtu"] = (
-                self.driver_spec.get("mtu") or CONF.evpn.underlay_mtu - VXLAN_OVERHEAD
+            underlay_mtu = effective_underlay_mtu(session=s)
+            max_overlay = min(
+                max(nc.OVERLAY_MTU_RANGE[0], underlay_mtu - VXLAN_OVERHEAD),
+                nc.OVERLAY_MTU_RANGE[1],
             )
+            requested_mtu = self.driver_spec.get("mtu")
+            if requested_mtu is not None:
+                if requested_mtu > max_overlay:
+                    if validate_underlay:
+                        raise ex_exceptions.ValidateException(
+                            err="driver_spec.mtu (%d) exceeds cluster underlay "
+                            "capacity (%d = %d - %d)"
+                            % (
+                                requested_mtu,
+                                max_overlay,
+                                underlay_mtu,
+                                VXLAN_OVERHEAD,
+                            )
+                        )
+                    evpn_log.warning(
+                        "Network %s MTU %d exceeds cluster underlay capacity %d",
+                        self.uuid,
+                        requested_mtu,
+                        max_overlay,
+                    )
+                state["mtu"] = requested_mtu
+            else:
+                state["mtu"] = max_overlay
             self.driver_state = state
             if stored.driver_state != state:
                 stored.driver_state = state
@@ -695,7 +722,7 @@ class Network(
                 )
             self.driver_state = stored.driver_state
             result = super().update(session=s, force=force)
-            self.reconcile_driver_state(session=s)
+            self.reconcile_driver_state(session=s, validate_underlay=True)
             return result
 
     # The tenancy boundary. `private`: owner-only; `public`: visible to and

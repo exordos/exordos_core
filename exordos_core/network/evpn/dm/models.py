@@ -29,12 +29,16 @@ from gcl_sdk.paas.dm import evpn as dp_models
 class _TargetFieldsMixin:
     """Hash every field the data plane declares.
 
-    Less `status`, which the agent reports, and `agent_uuid`, which only
-    says where the resource goes.
+    Less `status` and `underlay_mtu`, which the agent reports, and
+    `agent_uuid`, which only says where the resource goes.
     """
 
     def get_resource_target_fields(self) -> tp.Collection[str]:
-        return frozenset(self.properties.properties) - {"status", "agent_uuid"}
+        return frozenset(self.properties.properties) - {
+            "status",
+            "agent_uuid",
+            "underlay_mtu",
+        }
 
 
 class EvpnPort(

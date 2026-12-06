@@ -46,6 +46,7 @@ from exordos_core.network.driver.evpn.common import (
     _proxy_services,
     _published_addresses,
     _refused_image_origins,
+    effective_underlay_mtu,
     evpn_opts,
     unreachable_origin,
 )
@@ -79,6 +80,7 @@ __all__ = [
     "_proxy_services",
     "_published_addresses",
     "_refused_image_origins",
+    "effective_underlay_mtu",
     "evpn_models",
     "evpn_opts",
     "ipam",
