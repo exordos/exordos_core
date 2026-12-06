@@ -1930,3 +1930,90 @@ def test_network_driver_cache_replaces_on_update_and_evicts_on_delete():
             )
     finally:
         compute_models.Network.__driver_map__.pop(net.uuid, None)
+
+
+def test_evpn_host_target_fields_exclude_underlay_mtu():
+    host = evpn.evpn_models.EvpnHost(
+        uuid=sys_uuid.uuid4(),
+        as_number=65001,
+        rr_addresses=["10.20.0.1"],
+        published_addresses=[],
+        agent_uuid=sys_uuid.uuid4(),
+    )
+    fields = host.get_resource_target_fields()
+    assert "underlay_mtu" not in fields
+    assert "status" not in fields
+    assert "agent_uuid" not in fields
+
+
+def test_effective_underlay_mtu_uses_minimum_of_active_hosts_or_config_default():
+    res_9000 = mock.Mock(value={"underlay_mtu": 9000})
+    res_9216 = mock.Mock(value={"underlay_mtu": 9216})
+    res_1500 = mock.Mock(value={"underlay_mtu": 1500})
+    res_none = mock.Mock(value={"underlay_mtu": None})
+
+    with mock.patch.object(evpn.ua_models.Resource, "objects") as objects:
+        objects.get_all.return_value = [res_9000, res_9216]
+        assert evpn.effective_underlay_mtu() == 9000
+
+        objects.get_all.return_value = [res_9000, res_1500, res_none]
+        assert evpn.effective_underlay_mtu() == 1500
+
+        objects.get_all.return_value = [res_none]
+        assert evpn.effective_underlay_mtu() == evpn.CONF.evpn.underlay_mtu
+
+
+def test_reconcile_driver_state_auto_derives_and_validates_against_underlay_mtu():
+    from exordos_core.common import exceptions as ex_exceptions
+    from exordos_core.compute.dm import models as compute_models
+
+    def _run_reconcile(spec, underlay_mtu, validate_underlay=True):
+        net = compute_models.Network(
+            uuid=sys_uuid.uuid4(),
+            name="jumbo",
+            project_id=sys_uuid.uuid4(),
+            driver_spec=spec,
+            driver_state={"vni": 10001, "rt": "65001:10001"},
+        )
+        stored = mock.Mock(driver_state={"vni": 10001, "rt": "65001:10001"})
+        fake_session = mock.MagicMock()
+
+        @contextlib.contextmanager
+        def fake_atomic(_engine, _session=None):
+            yield fake_session
+
+        with (
+            mock.patch.object(compute_models.Network, "_get_engine", return_value=None),
+            mock.patch(
+                "exordos_core.network.contracts.atomic_session",
+                side_effect=fake_atomic,
+            ),
+            mock.patch.object(compute_models.Network, "objects") as net_objects,
+            mock.patch.object(compute_models.orm.SQLStorableMixin, "update"),
+            mock.patch.object(
+                evpn, "effective_underlay_mtu", return_value=underlay_mtu
+            ),
+        ):
+            net_objects.get_one.return_value = stored
+            net.reconcile_driver_state(validate_underlay=validate_underlay)
+        return net.driver_state
+
+    # 9000 underlay -> auto-derives 8950, accepts 8950, rejects 9000.
+    assert _run_reconcile({"driver": "ovs_evpn"}, 9000)["mtu"] == 8950
+    assert _run_reconcile({"driver": "ovs_evpn", "mtu": 8950}, 9000)["mtu"] == 8950
+    with pytest.raises(ex_exceptions.ValidateException, match="8950"):
+        _run_reconcile(
+            {"driver": "ovs_evpn", "mtu": 9000}, 9000, validate_underlay=True
+        )
+
+    # 9216 underlay -> auto-derives capped 9000, accepts 9000.
+    assert _run_reconcile({"driver": "ovs_evpn"}, 9216)["mtu"] == 9000
+    assert _run_reconcile({"driver": "ovs_evpn", "mtu": 9000}, 9216)["mtu"] == 9000
+
+    # Reading an existing network (validate_underlay=False) warns rather than crashing.
+    assert (
+        _run_reconcile(
+            {"driver": "ovs_evpn", "mtu": 8950}, 1500, validate_underlay=False
+        )["mtu"]
+        == 8950
+    )

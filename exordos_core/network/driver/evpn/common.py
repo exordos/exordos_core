@@ -454,3 +454,26 @@ class EvpnVniExhausted(exceptions.CGNetException):
     __template__ = "No free VNI left in range {start}..{end}"
     start: int
     end: int
+
+
+def effective_underlay_mtu(session=None) -> int:
+    """Minimum underlay MTU reported by active EVPN hosts, or config default."""
+    from gcl_sdk.agents.universal.dm import models as ua_models
+
+    mtus = []
+    try:
+        hosts = ua_models.Resource.objects.get_all(
+            filters={
+                "kind": dm_filters.EQ("evpn_host"),
+                "status": dm_filters.EQ(ACTIVE_STATUS),
+            },
+            session=session,
+        )
+    except Exception:
+        hosts = []
+    for host in hosts:
+        value = host.value if isinstance(host.value, dict) else {}
+        mtu = value.get("underlay_mtu")
+        if isinstance(mtu, int) and not isinstance(mtu, bool) and mtu > VXLAN_OVERHEAD:
+            mtus.append(mtu)
+    return min(mtus) if mtus else CONF.evpn.underlay_mtu
