@@ -15,8 +15,8 @@
 #    under the License.
 
 import typing as tp
-import uuid as sys_uuid
 from unittest import mock
+import uuid as sys_uuid
 
 import pytest
 

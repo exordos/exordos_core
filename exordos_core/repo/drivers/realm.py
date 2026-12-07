@@ -14,8 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from urllib.parse import unquote
-from urllib.parse import urlsplit
+from urllib import parse
 
 from requests import auth as requests_auth
 
@@ -29,7 +28,7 @@ class _BearerAuth(requests_auth.AuthBase):
 
     @staticmethod
     def _get_origin(url):
-        parsed = urlsplit(url)
+        parsed = parse.urlsplit(url)
         return (
             parsed.scheme,
             parsed.hostname,
@@ -55,7 +54,7 @@ class RealmProxyRepoDriver(nginx.NginxProxyRepoDriver):
     @staticmethod
     def _validate_components(*components):
         for component in components:
-            decoded = unquote(component)
+            decoded = parse.unquote(component)
             if (
                 not decoded
                 or decoded in (".", "..")

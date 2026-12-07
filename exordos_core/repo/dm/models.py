@@ -19,7 +19,7 @@ import enum
 import logging
 import re
 import typing as tp
-from urllib.parse import urljoin
+from urllib import parse
 
 from packaging import version as packaging_version
 from restalchemy.common import utils as ra_utils
@@ -41,7 +41,7 @@ from exordos_core.repo import exceptions as repo_exceptions
 LOG = logging.getLogger(__name__)
 
 if tp.TYPE_CHECKING:
-    from exordos_core.repo.drivers.base import AbstractProxyRepoDriver
+    from exordos_core.repo.drivers import base as driver_base
 
 
 def is_stable_version(version: str) -> bool:
@@ -122,7 +122,7 @@ class NginxDriverSpec(AbstractDriverSpec):
     @property
     def inventory_path(self) -> str:
         base_url = ra_utils.lastslash(self.url)
-        return urljoin(base_url, self.INVENTORY_FILE)
+        return parse.urljoin(base_url, self.INVENTORY_FILE)
 
 
 class RealmDriverSpec(AbstractDriverSpec):
@@ -143,7 +143,7 @@ class RealmDriverSpec(AbstractDriverSpec):
     @property
     def inventory_path(self) -> str:
         base_url = ra_utils.lastslash(self.url)
-        return urljoin(base_url, self.INVENTORY_FILE)
+        return parse.urljoin(base_url, self.INVENTORY_FILE)
 
 
 class BootstrapDriverSpec(AbstractDriverSpec):
@@ -242,7 +242,7 @@ class Repository(
         """Return the URI of the repository."""
         return self.load_driver().repo_uri
 
-    def load_driver(self) -> "AbstractProxyRepoDriver":
+    def load_driver(self) -> "driver_base.AbstractProxyRepoDriver":
         """
         Load the driver for the repository.
 

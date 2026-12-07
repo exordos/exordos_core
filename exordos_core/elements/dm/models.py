@@ -15,7 +15,7 @@
 #    under the License.
 
 import enum
-from functools import partial
+import functools
 import logging
 import re
 import typing as tp
@@ -780,7 +780,7 @@ class Resource(
         elif value.startswith('f"'):
             return re.sub(
                 self.__inline_vars_regex__,
-                partial(self._fstring_replacement_callback, engine=engine),
+                functools.partial(self._fstring_replacement_callback, engine=engine),
                 value[2 : value.rfind('"')],
             )
 

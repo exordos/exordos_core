@@ -17,15 +17,16 @@
 import importlib.util
 import json
 import os
-from pathlib import Path
+import pathlib
 import uuid
 
 import psycopg
-from psycopg.rows import dict_row
+from psycopg import rows as psycopg_rows
 import pytest
 
 PATH = (
-    Path(__file__).parents[4] / "migrations/0008-backfill-volume-storage-pool-4a14df.py"
+    pathlib.Path(__file__).parents[4]
+    / "migrations/0008-backfill-volume-storage-pool-4a14df.py"
 )
 spec = importlib.util.spec_from_file_location("volume_storage_pool_migration", PATH)
 migration = importlib.util.module_from_spec(spec)
@@ -63,7 +64,7 @@ def test_migration_pins_legacy_volumes_to_driver_storage_pool():
 
     with psycopg.connect(
         os.environ["EXORDOS_STORAGE_TEST_DB"],
-        row_factory=dict_row,
+        row_factory=psycopg_rows.dict_row,
         options="-c client_encoding=UTF8",
     ) as connection:
         connection.execute(

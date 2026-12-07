@@ -19,8 +19,7 @@ import uuid as sys_uuid
 
 from gcl_iam import exceptions as iam_exc
 from gcl_iam.api import controllers as iam_controllers
-from packaging.version import InvalidVersion
-from packaging.version import parse as parse_version
+from packaging import version as packaging_version
 from restalchemy.api import actions
 from restalchemy.api import constants as ra_c
 from restalchemy.api import controllers
@@ -243,8 +242,8 @@ class LatestStableElementsController(
         )
         for element in elements:
             try:
-                version = parse_version(element.version)
-            except InvalidVersion:
+                version = packaging_version.parse(element.version)
+            except packaging_version.InvalidVersion:
                 continue
 
             current = elements_by_name.get(element.name)
@@ -318,7 +317,7 @@ class StoreElementController(
         )
         return sorted(
             elements,
-            key=lambda element: parse_version(element.version),
+            key=lambda element: packaging_version.parse(element.version),
             reverse=True,
         )
 

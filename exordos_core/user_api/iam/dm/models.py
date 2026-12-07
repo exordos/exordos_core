@@ -853,7 +853,7 @@ class Organization(
 
     def are_i_owner(self):
         user = User.me()
-        for member in OrganizationMember.objects.get_all(
+        for _ in OrganizationMember.objects.get_all(
             filters={
                 "organization": ra_filters.EQ(self),
                 "user": ra_filters.EQ(user),
@@ -867,7 +867,7 @@ class Organization(
 
     def are_i_member(self):
         user = User.me()
-        for member in OrganizationMember.objects.get_all(
+        for _ in OrganizationMember.objects.get_all(
             filters={
                 "organization": ra_filters.EQ(self),
                 "user": ra_filters.EQ(user),

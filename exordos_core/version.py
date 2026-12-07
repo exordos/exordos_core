@@ -14,9 +14,9 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from importlib.metadata import version
+from importlib import metadata
 
-version_info = version("exordos_core")
+version_info = metadata.version("exordos_core")
 
 
 if __name__ == "__main__":

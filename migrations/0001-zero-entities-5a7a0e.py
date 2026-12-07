@@ -16,17 +16,9 @@
 
 from restalchemy.storage.sql import migrations
 
-from exordos_core.common.constants import ADMIN_ORGANIZATION_MEMBER_UUID
-from exordos_core.common.constants import EXORDOS_CORE_ORGANIZATION_UUID
-from exordos_core.common.constants import GENESIS_ORGANIZATION_MEMBER_UUID
-from exordos_core.common.constants import NEW_ADMIN_ORG_UUID
-from exordos_core.common.constants import NEW_ADMIN_ROLE_BINDING_UUID
-from exordos_core.common.constants import NEW_ADMIN_ROLE_UUID
-from exordos_core.common.constants import NEW_ALLOW_ALL_BINDING_UUID
-from exordos_core.common.constants import NEW_ALLOW_ALL_PERMISSION_UUID
-from exordos_core.common.constants import ZERO_UUID
+from exordos_core.common import constants
 
-ZERO_UUID = str(ZERO_UUID)
+ZERO_UUID = str(constants.ZERO_UUID)
 
 
 def upgrade_admin_organization(session):
@@ -36,7 +28,7 @@ def upgrade_admin_organization(session):
             uuid, status, name, description, created_at, updated_at, info
         )
         SELECT
-            '{NEW_ADMIN_ORG_UUID}',
+            '{constants.NEW_ADMIN_ORG_UUID}',
             status,
             name,
             description,
@@ -51,7 +43,7 @@ def upgrade_admin_organization(session):
     session.execute(
         f"""
         UPDATE iam_projects
-        SET organization = '{NEW_ADMIN_ORG_UUID}'
+        SET organization = '{constants.NEW_ADMIN_ORG_UUID}'
         WHERE organization = '{ZERO_UUID}';
         """
     )
@@ -62,7 +54,7 @@ def upgrade_admin_organization(session):
           AND EXISTS (
               SELECT 1
               FROM iam_organization_members current
-              WHERE current.organization = '{NEW_ADMIN_ORG_UUID}'
+              WHERE current.organization = '{constants.NEW_ADMIN_ORG_UUID}'
                 AND current."user" = legacy."user"
           );
         """
@@ -70,23 +62,23 @@ def upgrade_admin_organization(session):
     session.execute(
         f"""
         UPDATE iam_organization_members
-        SET organization = '{NEW_ADMIN_ORG_UUID}'
+        SET organization = '{constants.NEW_ADMIN_ORG_UUID}'
         WHERE organization = '{ZERO_UUID}';
         """
     )
     session.execute(
         f"""
         UPDATE iam_organization_members
-        SET uuid = '{ADMIN_ORGANIZATION_MEMBER_UUID}'
-        WHERE organization = '{NEW_ADMIN_ORG_UUID}'
+        SET uuid = '{constants.ADMIN_ORGANIZATION_MEMBER_UUID}'
+        WHERE organization = '{constants.NEW_ADMIN_ORG_UUID}'
           AND "user" = '{ZERO_UUID}';
         """
     )
     session.execute(
         f"""
         UPDATE iam_organization_members
-        SET uuid = '{GENESIS_ORGANIZATION_MEMBER_UUID}'
-        WHERE organization = '{EXORDOS_CORE_ORGANIZATION_UUID}'
+        SET uuid = '{constants.GENESIS_ORGANIZATION_MEMBER_UUID}'
+        WHERE organization = '{constants.EXORDOS_CORE_ORGANIZATION_UUID}'
           AND "user" = '{ZERO_UUID}';
         """
     )
@@ -111,7 +103,7 @@ def upgrade_allow_all_permission(session):
         f"""
         INSERT INTO iam_permissions (uuid, status, name, description, created_at, updated_at)
         SELECT
-            '{NEW_ALLOW_ALL_PERMISSION_UUID}',
+            '{constants.NEW_ALLOW_ALL_PERMISSION_UUID}',
             status,
             '*.*.*',
             description,
@@ -126,14 +118,14 @@ def upgrade_allow_all_permission(session):
     session.execute(
         f"""
         UPDATE iam_binding_permissions
-        SET permission = '{NEW_ALLOW_ALL_PERMISSION_UUID}'
+        SET permission = '{constants.NEW_ALLOW_ALL_PERMISSION_UUID}'
         WHERE permission = '{ZERO_UUID}';
         """
     )
     session.execute(
         f"""
         UPDATE iam_binding_permissions
-        SET uuid = '{NEW_ALLOW_ALL_BINDING_UUID}'
+        SET uuid = '{constants.NEW_ALLOW_ALL_BINDING_UUID}'
         WHERE uuid = '{ZERO_UUID}';
         """
     )
@@ -159,7 +151,7 @@ def upgrade_admin_role(session):
         f"""
         INSERT INTO iam_roles (uuid, status, name, description, project_id, created_at, updated_at)
         SELECT
-            '{NEW_ADMIN_ROLE_UUID}',
+            '{constants.NEW_ADMIN_ROLE_UUID}',
             status,
             'admin',
             description,
@@ -175,14 +167,14 @@ def upgrade_admin_role(session):
     session.execute(
         f"""
         UPDATE iam_binding_permissions
-        SET role = '{NEW_ADMIN_ROLE_UUID}'
+        SET role = '{constants.NEW_ADMIN_ROLE_UUID}'
         WHERE role = '{ZERO_UUID}';
         """
     )
     session.execute(
         f"""
         UPDATE iam_binding_roles
-        SET role = '{NEW_ADMIN_ROLE_UUID}'
+        SET role = '{constants.NEW_ADMIN_ROLE_UUID}'
         WHERE role = '{ZERO_UUID}';
         """
     )
@@ -191,21 +183,21 @@ def upgrade_admin_role(session):
         DELETE FROM iam_binding_roles legacy
         WHERE legacy.uuid = '{ZERO_UUID}'
           AND legacy."user" = '{ZERO_UUID}'
-          AND legacy.role = '{NEW_ADMIN_ROLE_UUID}'
+          AND legacy.role = '{constants.NEW_ADMIN_ROLE_UUID}'
           AND EXISTS (
               SELECT 1
               FROM iam_binding_roles current
-              WHERE current.uuid = '{NEW_ADMIN_ROLE_BINDING_UUID}'
+              WHERE current.uuid = '{constants.NEW_ADMIN_ROLE_BINDING_UUID}'
           );
         """
     )
     session.execute(
         f"""
         UPDATE iam_binding_roles
-        SET uuid = '{NEW_ADMIN_ROLE_BINDING_UUID}'
+        SET uuid = '{constants.NEW_ADMIN_ROLE_BINDING_UUID}'
         WHERE uuid = '{ZERO_UUID}'
           AND "user" = '{ZERO_UUID}'
-          AND role = '{NEW_ADMIN_ROLE_UUID}';
+          AND role = '{constants.NEW_ADMIN_ROLE_UUID}';
         """
     )
     session.execute(
@@ -232,7 +224,7 @@ def downgrade_admin_organization(session):
             updated_at,
             info
         FROM iam_organizations
-        WHERE uuid = '{NEW_ADMIN_ORG_UUID}'
+        WHERE uuid = '{constants.NEW_ADMIN_ORG_UUID}'
         ON CONFLICT (uuid) DO NOTHING;
         """
     )
@@ -240,14 +232,14 @@ def downgrade_admin_organization(session):
         f"""
         UPDATE iam_projects
         SET organization = '{ZERO_UUID}'
-        WHERE organization = '{NEW_ADMIN_ORG_UUID}';
+        WHERE organization = '{constants.NEW_ADMIN_ORG_UUID}';
         """
     )
     session.execute(
         f"""
         UPDATE iam_organization_members
         SET organization = '{ZERO_UUID}'
-        WHERE organization = '{NEW_ADMIN_ORG_UUID}';
+        WHERE organization = '{constants.NEW_ADMIN_ORG_UUID}';
         """
     )
     session.execute(
@@ -255,15 +247,15 @@ def downgrade_admin_organization(session):
         UPDATE iam_organization_members
         SET uuid = gen_random_uuid()
         WHERE uuid IN (
-            '{ADMIN_ORGANIZATION_MEMBER_UUID}',
-            '{GENESIS_ORGANIZATION_MEMBER_UUID}'
+            '{constants.ADMIN_ORGANIZATION_MEMBER_UUID}',
+            '{constants.GENESIS_ORGANIZATION_MEMBER_UUID}'
         );
         """
     )
     session.execute(
         f"""
         DELETE FROM iam_organizations
-        WHERE uuid = '{NEW_ADMIN_ORG_UUID}';
+        WHERE uuid = '{constants.NEW_ADMIN_ORG_UUID}';
         """
     )
 
@@ -273,7 +265,7 @@ def downgrade_allow_all_permission(session):
         f"""
         UPDATE iam_permissions
         SET name = '__downgrading_allow_all__'
-        WHERE uuid = '{NEW_ALLOW_ALL_PERMISSION_UUID}';
+        WHERE uuid = '{constants.NEW_ALLOW_ALL_PERMISSION_UUID}';
         """
     )
     session.execute(
@@ -291,20 +283,20 @@ def downgrade_allow_all_permission(session):
         f"""
         UPDATE iam_binding_permissions
         SET permission = '{ZERO_UUID}'
-        WHERE permission = '{NEW_ALLOW_ALL_PERMISSION_UUID}';
+        WHERE permission = '{constants.NEW_ALLOW_ALL_PERMISSION_UUID}';
         """
     )
     session.execute(
         f"""
         UPDATE iam_binding_permissions
         SET uuid = '{ZERO_UUID}'
-        WHERE uuid = '{NEW_ALLOW_ALL_BINDING_UUID}';
+        WHERE uuid = '{constants.NEW_ALLOW_ALL_BINDING_UUID}';
         """
     )
     session.execute(
         f"""
         DELETE FROM iam_permissions
-        WHERE uuid = '{NEW_ALLOW_ALL_PERMISSION_UUID}';
+        WHERE uuid = '{constants.NEW_ALLOW_ALL_PERMISSION_UUID}';
         """
     )
 
@@ -314,7 +306,7 @@ def downgrade_admin_role(session):
         f"""
         UPDATE iam_roles
         SET name = '__downgrading_admin_role__'
-        WHERE uuid = '{NEW_ADMIN_ROLE_UUID}';
+        WHERE uuid = '{constants.NEW_ADMIN_ROLE_UUID}';
         """
     )
     session.execute(
@@ -332,27 +324,27 @@ def downgrade_admin_role(session):
         f"""
         UPDATE iam_binding_permissions
         SET role = '{ZERO_UUID}'
-        WHERE role = '{NEW_ADMIN_ROLE_UUID}';
+        WHERE role = '{constants.NEW_ADMIN_ROLE_UUID}';
         """
     )
     session.execute(
         f"""
         UPDATE iam_binding_roles
         SET role = '{ZERO_UUID}'
-        WHERE role = '{NEW_ADMIN_ROLE_UUID}';
+        WHERE role = '{constants.NEW_ADMIN_ROLE_UUID}';
         """
     )
     session.execute(
         f"""
         UPDATE iam_binding_roles
         SET uuid = '{ZERO_UUID}'
-        WHERE uuid = '{NEW_ADMIN_ROLE_BINDING_UUID}';
+        WHERE uuid = '{constants.NEW_ADMIN_ROLE_BINDING_UUID}';
         """
     )
     session.execute(
         f"""
         DELETE FROM iam_roles
-        WHERE uuid = '{NEW_ADMIN_ROLE_UUID}';
+        WHERE uuid = '{constants.NEW_ADMIN_ROLE_UUID}';
         """
     )
 

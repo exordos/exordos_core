@@ -21,15 +21,14 @@ from unittest import mock
 
 import pytest
 
-from exordos_core.elements.dm.models import Element
-from exordos_core.elements.dm.models import Resource
+from exordos_core.elements.dm import models as em_models
 
 MISSING = "`$core.vs.variables.$mail_domain:value` has no field `value`"
 
 
 @pytest.fixture
 def element():
-    return Element(
+    return em_models.Element(
         name="notification",
         version="1.0.0",
         status="ACTIVE",
@@ -40,7 +39,7 @@ def element():
 @pytest.fixture
 def variable(element):
     # A selector variable with no selected value has no `value` field.
-    return Resource(
+    return em_models.Resource(
         element=element,
         name="mail_domain",
         resource_link_prefix="$core.vs.variables",
@@ -50,7 +49,7 @@ def variable(element):
 
 @pytest.fixture
 def mail(element, variable):
-    resource = Resource(
+    resource = em_models.Resource(
         element=element,
         name="notification_mail",
         resource_link_prefix="$mailaas.types.mail.instances",

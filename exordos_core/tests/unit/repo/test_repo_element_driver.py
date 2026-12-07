@@ -301,7 +301,7 @@ class TestList:
         """Should reject a kind the driver does not serve."""
         client = self._make_client()
 
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Unsupported kind some_other_kind"):
             client._list(None, "some_other_kind")
 
     def test_same_name_and_version_in_several_projects(self):

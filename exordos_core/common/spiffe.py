@@ -3,7 +3,7 @@
 
 """X.509-SVID issuance independent of application-specific authorization."""
 
-from dataclasses import dataclass
+import dataclasses
 import datetime
 import re
 
@@ -11,8 +11,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import ExtendedKeyUsageOID
-from cryptography.x509.oid import NameOID
+from cryptography.x509 import oid
 
 
 def trust_domain(spiffe_id: str) -> str:
@@ -51,7 +50,7 @@ def _key_usage(ca: bool) -> x509.KeyUsage:
     )
 
 
-@dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True)
 class IssuedCertificate:
     """PEM output; private keys must only be delivered to the intended workload."""
 
@@ -66,7 +65,9 @@ def create_authority(domain: str) -> IssuedCertificate:
     if trust_domain(f"spiffe://{domain}/authority") != domain:
         raise ValueError("SPIFFE authority requires a trust domain without a path")
     key = ec.generate_private_key(ec.SECP256R1())
-    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Exordos SPIFFE CA")])
+    subject = x509.Name(
+        [x509.NameAttribute(oid.NameOID.COMMON_NAME, "Exordos SPIFFE CA")]
+    )
     now = datetime.datetime.now(datetime.timezone.utc)
     cert = (
         x509.CertificateBuilder()
@@ -154,7 +155,10 @@ def issue_certificate(
         .add_extension(_key_usage(ca=False), critical=True)
         .add_extension(
             x509.ExtendedKeyUsage(
-                [ExtendedKeyUsageOID.CLIENT_AUTH, ExtendedKeyUsageOID.SERVER_AUTH]
+                [
+                    oid.ExtendedKeyUsageOID.CLIENT_AUTH,
+                    oid.ExtendedKeyUsageOID.SERVER_AUTH,
+                ]
             ),
             critical=False,
         )

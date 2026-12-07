@@ -19,7 +19,7 @@ import logging
 import secrets
 
 from cryptography import exceptions
-from cryptography.hazmat.backends import default_backend
+from cryptography.hazmat import backends
 from cryptography.hazmat.primitives import serialization
 
 LOG = logging.getLogger(__name__)
@@ -35,7 +35,7 @@ def validate_openssh_key(key_data, password=None):
         password = password.encode()
     try:
         serialization.load_ssh_private_key(
-            key_data, password=password, backend=default_backend()
+            key_data, password=password, backend=backends.default_backend()
         )
         return True
     except (ValueError, TypeError, exceptions.UnsupportedAlgorithm):

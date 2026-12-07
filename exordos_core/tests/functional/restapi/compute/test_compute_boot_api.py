@@ -39,7 +39,7 @@ import sys
 import tempfile
 import time
 import typing as tp
-from urllib.parse import urljoin
+from urllib import parse
 import uuid as sys_uuid
 
 import pytest
@@ -155,7 +155,7 @@ class TestComputeBootApi:
         base_url = boot_api(gc_host="10.20.0.2")
 
         uuid = sys_uuid.uuid4()
-        url = urljoin(base_url, f"boots/{str(uuid)}")
+        url = parse.urljoin(base_url, f"boots/{str(uuid)}")
 
         response = requests.get(url)
 
@@ -191,7 +191,7 @@ class TestComputeBootApi:
         )
         machine.insert()
 
-        url = urljoin(base_url, f"boots/{machine.uuid}")
+        url = parse.urljoin(base_url, f"boots/{machine.uuid}")
 
         response = requests.get(url)
 
@@ -214,7 +214,7 @@ class TestComputeBootApi:
         )
 
         uuid = sys_uuid.uuid4()
-        url = urljoin(base_url, f"boots/{str(uuid)}")
+        url = parse.urljoin(base_url, f"boots/{str(uuid)}")
 
         response = requests.get(url)
 

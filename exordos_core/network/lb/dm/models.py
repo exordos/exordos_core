@@ -14,7 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from collections import defaultdict
+import collections
 import typing as tp
 
 from gcl_sdk.agents.universal.dm import models as ua_models
@@ -134,7 +134,7 @@ class PaasLB(IaasLB):
         if not vhosts:
             return []
 
-        routes_by_vhost = defaultdict(list)
+        routes_by_vhost = collections.defaultdict(list)
         for route in models.Route.objects.get_all(
             filters={
                 "parent": dm_filters.In([v.uuid for v in vhosts]),

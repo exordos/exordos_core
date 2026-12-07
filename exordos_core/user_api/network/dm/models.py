@@ -19,7 +19,7 @@ import re
 import uuid
 
 from cryptography import x509
-from cryptography.hazmat.backends import default_backend
+from cryptography.hazmat import backends
 from cryptography.hazmat.primitives import serialization
 from gcl_sdk.agents.universal.dm import models as ua_models
 from restalchemy.dm import filters as dm_filters
@@ -34,7 +34,7 @@ from exordos_core.common import audit as audit_models
 from exordos_core.common import exceptions as ex_exceptions
 from exordos_core.common import utils as u
 from exordos_core.compute.dm import models as compute_models
-from exordos_core.quota.dm.models import QuotaModelMixin
+from exordos_core.quota.dm import models as quota_models
 from exordos_core.secret import utils as su
 
 
@@ -113,7 +113,7 @@ class LB(
     models.ModelWithTimestamp,
     models.ModelWithProject,
     models.ModelWithTags,
-    QuotaModelMixin,
+    quota_models.QuotaModelMixin,
     audit_models.AuditLogSQLStorableMixin,
     ua_models.TargetResourceMixin,
 ):
@@ -359,7 +359,7 @@ class Vhost(ChildModel):
                     )
                 try:
                     x509.load_pem_x509_certificate(
-                        self.cert.crt.encode("utf-8"), default_backend()
+                        self.cert.crt.encode("utf-8"), backends.default_backend()
                     )
                 except ValueError:
                     raise ex_exceptions.ValidateException(err="cert=crt is invalid.")
@@ -367,7 +367,7 @@ class Vhost(ChildModel):
                     serialization.load_pem_private_key(
                         self.cert.key.encode("utf-8"),
                         password=None,
-                        backend=default_backend(),
+                        backend=backends.default_backend(),
                     )
                 except ValueError:
                     raise ex_exceptions.ValidateException(err="cert=key is invalid.")

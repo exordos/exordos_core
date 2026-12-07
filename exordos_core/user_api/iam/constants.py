@@ -14,7 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from datetime import timedelta
+import datetime
 import enum
 
 from gcl_iam import rules
@@ -55,9 +55,9 @@ PARAM_REDIRECT_URI = "redirect_uri"
 
 
 # User settings
-USER_CONFIRMATION_CODE_TTL = timedelta(hours=1)
-EMAIL_CHANGE_CODE_TTL = timedelta(hours=1)
-EMAIL_CHANGE_RESEND_INTERVAL = timedelta(minutes=1)
+USER_CONFIRMATION_CODE_TTL = datetime.timedelta(hours=1)
+EMAIL_CHANGE_CODE_TTL = datetime.timedelta(hours=1)
+EMAIL_CHANGE_RESEND_INTERVAL = datetime.timedelta(minutes=1)
 
 
 # Default Values

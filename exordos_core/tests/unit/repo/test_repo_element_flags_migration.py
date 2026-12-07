@@ -36,7 +36,8 @@ class FakeSession:
 
     def __init__(self, rows):
         self._rows = [
-            dict(zip(("uuid", "repository", "name", "version"), row)) for row in rows
+            dict(zip(("uuid", "repository", "name", "version"), row, strict=True))
+            for row in rows
         ]
         self.updates = []
 

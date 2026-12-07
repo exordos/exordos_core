@@ -28,7 +28,7 @@ Run against a live stand: `tox -e openapi_spec`.
 """
 
 from gcl_iam.tests.functional import clients as iam_clients
-from gcl_sdk.agents.universal.api.packers import EXORDOS_NODE_UUID_HEADER
+from gcl_sdk.agents.universal.api import packers
 
 from exordos_core.common import openapi
 
@@ -88,7 +88,7 @@ class TestGetOpenApiSpecs:
         response = orch_api_noauth_client.get(
             f"{orch_api_service.get_endpoint()}{SPECIFICATIONS_PATH}",
             headers={
-                EXORDOS_NODE_UUID_HEADER: default_node["uuid"],
+                packers.EXORDOS_NODE_UUID_HEADER: default_node["uuid"],
                 **AGENT_HEADERS,
             },
         )
@@ -104,7 +104,7 @@ class TestGetOpenApiSpecs:
         response = status_api_noauth_client.get(
             f"{status_api_service.get_endpoint()}{SPECIFICATIONS_PATH}",
             headers={
-                EXORDOS_NODE_UUID_HEADER: default_node["uuid"],
+                packers.EXORDOS_NODE_UUID_HEADER: default_node["uuid"],
                 **AGENT_HEADERS,
             },
         )

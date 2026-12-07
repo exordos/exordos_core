@@ -14,12 +14,13 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+import itertools
 import re
 import typing as tp
 import uuid as sys_uuid
 
+from cryptography import exceptions as crypto_exc
 from cryptography import x509
-from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from gcl_iam import algorithms as iam_algorithms
 from gcl_sdk.agents.universal.dm import models as ua_models
@@ -35,7 +36,7 @@ from exordos_core.common import constants as c
 from exordos_core.common import spiffe
 from exordos_core.common.dm import models as cm
 from exordos_core.common.dm import targets as ct
-from exordos_core.quota.dm.models import QuotaModelMixin
+from exordos_core.quota.dm import models as quota_models
 from exordos_core.secret import constants as sc
 
 
@@ -73,7 +74,7 @@ class AbstractSecret(
 class Secret(
     AbstractSecret,
     ra_models.ModelWithTags,
-    QuotaModelMixin,
+    quota_models.QuotaModelMixin,
     audit_models.AuditLogSQLStorableMixin,
     ua_models.TargetResourceSQLStorableMixin,
 ):
@@ -126,7 +127,7 @@ class Secret(
 class Password(
     AbstractSecret,
     ra_models.ModelWithTags,
-    QuotaModelMixin,
+    quota_models.QuotaModelMixin,
     audit_models.AuditLogSQLStorableMixin,
     ua_models.TargetResourceSQLStorableMixin,
 ):
@@ -220,7 +221,7 @@ class SPIFFECertificateMethod(AbstractCertificateMethod):
 class Certificate(
     AbstractSecret,
     ra_models.ModelWithTags,
-    QuotaModelMixin,
+    quota_models.QuotaModelMixin,
     audit_models.AuditLogSQLStorableMixin,
     orm.SQLStorableWithJSONFieldsMixin,
     ua_models.TargetResourceSQLStorableMixin,
@@ -279,10 +280,10 @@ class Certificate(
         )
         if remainder.strip():
             raise ValueError("certificate chain contains non-certificate data")
-        for child, issuer in zip(chain, chain[1:]):
+        for child, issuer in itertools.pairwise(chain):
             try:
                 child.verify_directly_issued_by(issuer)
-            except InvalidSignature as exc:
+            except crypto_exc.InvalidSignature as exc:
                 raise ValueError("certificate chain has an invalid signature") from exc
         certificate = chain[0]
         encoding = serialization.Encoding.DER
@@ -358,7 +359,7 @@ class _PrivateKey(str):
 class RSAKey(
     AbstractSecret,
     ra_models.ModelWithTags,
-    QuotaModelMixin,
+    quota_models.QuotaModelMixin,
     audit_models.AuditLogSQLStorableMixin,
     ua_models.TargetResourceSQLStorableMixin,
 ):
@@ -436,7 +437,7 @@ class RSAKey(
 class SSHKey(
     AbstractSecret,
     ra_models.ModelWithTags,
-    QuotaModelMixin,
+    quota_models.QuotaModelMixin,
     audit_models.AuditLogSQLStorableMixin,
     ua_models.TargetResourceSQLStorableMixin,
 ):

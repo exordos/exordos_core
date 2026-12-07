@@ -13,7 +13,7 @@
 #    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
 #    License for the specific language governing permissions and limitations
 #    under the License.
-from unittest.mock import patch
+from unittest import mock
 import uuid as sys_uuid
 
 from gcl_sdk.agents.universal.dm import models as ua_models
@@ -23,6 +23,7 @@ import pytest
 from restalchemy.common import exceptions
 
 from exordos_core.compute.dm import models
+from exordos_core.quota.dm import models as quota_models
 
 
 class TestNodeInsert:
@@ -39,9 +40,11 @@ class TestNodeInsert:
         )
 
         with (
-            patch.object(models.QuotaModelMixin, "insert"),
-            patch.object(models.Volume, "insert"),
-            patch.object(ua_models.NodeEncryptionKey, "get_or_create") as get_or_create,
+            mock.patch.object(quota_models.QuotaModelMixin, "insert"),
+            mock.patch.object(models.Volume, "insert"),
+            mock.patch.object(
+                ua_models.NodeEncryptionKey, "get_or_create"
+            ) as get_or_create,
         ):
             node.insert()
 

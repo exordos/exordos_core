@@ -11,7 +11,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from types import SimpleNamespace
+import types
 import typing as tp
 from unittest import mock
 import uuid
@@ -64,22 +64,26 @@ def test_service_token_respects_global_and_project_permissions(
     service_has_project: bool,
 ) -> None:
     target, other, role, perm_id = (uuid.uuid4() for _ in range(4))
-    caller = SimpleNamespace(uuid=uuid.uuid4())
-    service = SimpleNamespace(uuid=uuid.uuid4(), type="service")
+    caller = types.SimpleNamespace(uuid=uuid.uuid4())
+    service = types.SimpleNamespace(uuid=uuid.uuid4(), type="service")
     scopes = {"global": None, "target": target, "other": other, "none": None}
     bindings = (
         []
         if binding_scope == "none"
         else [
-            SimpleNamespace(user=caller.uuid, project=scopes[binding_scope], role=role),
+            types.SimpleNamespace(
+                user=caller.uuid, project=scopes[binding_scope], role=role
+            ),
         ]
     )
     if service_has_project:
-        bindings.append(SimpleNamespace(user=service.uuid, project=target, role=role))
+        bindings.append(
+            types.SimpleNamespace(user=service.uuid, project=target, role=role)
+        )
     permissions = [
-        SimpleNamespace(
+        types.SimpleNamespace(
             role=role,
-            permission=SimpleNamespace(
+            permission=types.SimpleNamespace(
                 uuid=perm_id
                 if permission == "iam.service_token.create"
                 else uuid.uuid4(),
@@ -106,7 +110,7 @@ def test_service_token_respects_global_and_project_permissions(
         grants.get_all.side_effect = lambda **kw: [
             row for row in permissions if _matches(kw["filters"], row)
         ]
-        permission_rows.get_one.return_value = SimpleNamespace(uuid=perm_id)
+        permission_rows.get_one.return_value = types.SimpleNamespace(uuid=perm_id)
         users.get_one.return_value = service
 
         def request() -> tp.Any:

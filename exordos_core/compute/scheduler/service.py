@@ -507,7 +507,7 @@ class SchedulerService(basic.BasicService):
             for weighter in self._machine_weighters:
                 weights = weighter.weight(idle_machines)
                 accumulated_weights = [
-                    w0 + w1 for w0, w1 in zip(accumulated_weights, weights)
+                    w0 + w1 for w0, w1 in zip(accumulated_weights, weights, strict=True)
                 ]
 
             # Choose the best machine, it means the one with the highest weight
@@ -577,13 +577,13 @@ class SchedulerService(basic.BasicService):
             for weighter in self._pool_weighters:
                 weights = weighter.weight(pools)
                 accumulated_weights = [
-                    w0 + w1 for w0, w1 in zip(accumulated_weights, weights)
+                    w0 + w1 for w0, w1 in zip(accumulated_weights, weights, strict=True)
                 ]
 
             # Try eligible pools in descending weight order. A pool can have
             # enough CPU/RAM while lacking the disk policy or capacity required.
             ranked = sorted(
-                zip(accumulated_weights, pools),
+                zip(accumulated_weights, pools, strict=True),
                 key=lambda entry: entry[0],
                 reverse=True,
             )

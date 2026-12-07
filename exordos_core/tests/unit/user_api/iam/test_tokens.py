@@ -11,7 +11,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from types import SimpleNamespace
+import types
 from unittest import mock
 import uuid
 
@@ -27,8 +27,8 @@ from exordos_core.user_api.iam.dm import models
 
 @pytest.fixture
 def setup_token_controller():
-    user = SimpleNamespace(uuid=uuid.uuid4(), name="creator")
-    project = SimpleNamespace(uuid=uuid.uuid4())
+    user = types.SimpleNamespace(uuid=uuid.uuid4(), name="creator")
+    project = types.SimpleNamespace(uuid=uuid.uuid4())
     token = mock.Mock(user=user, project=project, uuid=uuid.uuid4())
     controller = object.__new__(controllers.TokenController)
     controller._enforcer = enforcers.Enforcer(["iam.token.create", "iam.token.update"])
@@ -57,7 +57,9 @@ def setup_token_controller():
 def test_create_rejects_permissions_missing_from_creator(setup_token_controller):
     controller, token, permissions = setup_token_controller
     permissions.return_value = [
-        SimpleNamespace(permission=SimpleNamespace(name="compute.node.delete"))
+        types.SimpleNamespace(
+            permission=types.SimpleNamespace(name="compute.node.delete")
+        )
     ]
     with pytest.raises(iam_exc.PolicyNotAuthorized):
         controller.create(scope=f"project:{token.project.uuid}")
@@ -67,7 +69,7 @@ def test_create_rejects_permissions_missing_from_creator(setup_token_controller)
 def test_create_allows_own_permissions(setup_token_controller):
     controller, token, permissions = setup_token_controller
     permissions.return_value = [
-        SimpleNamespace(permission=SimpleNamespace(name="iam.token.create"))
+        types.SimpleNamespace(permission=types.SimpleNamespace(name="iam.token.create"))
     ]
     assert controller.create() is token
     token.insert.assert_called_once()
@@ -76,7 +78,7 @@ def test_create_allows_own_permissions(setup_token_controller):
     assert filters["project"].value is token.project
 
 
-@pytest.mark.parametrize("project", [None, SimpleNamespace(uuid=uuid.uuid4())])
+@pytest.mark.parametrize("project", [None, types.SimpleNamespace(uuid=uuid.uuid4())])
 def test_create_cannot_leave_callers_project(setup_token_controller, project):
     controller, token, _ = setup_token_controller
     token.project = project
@@ -100,7 +102,7 @@ def test_create_all_keeps_explicit_delegation(setup_token_controller):
     )
     controller.enforce = controller._enforcer.enforce
     token.project = None
-    token.user = SimpleNamespace(uuid=uuid.uuid4(), name="other")
+    token.user = types.SimpleNamespace(uuid=uuid.uuid4(), name="other")
     assert controller.create(user=token.user) is token
     permissions.assert_not_called()
     token.insert.assert_called_once()
@@ -111,7 +113,7 @@ def test_update_rejects_user_even_with_create_all(setup_token_controller):
     controller._enforcer = enforcers.Enforcer(["*.*.*"])
     controller.enforce = controller._enforcer.enforce
     with pytest.raises(ra_exc.FieldPermissionError):
-        controller.update(token.uuid, user=SimpleNamespace(uuid=uuid.uuid4()))
+        controller.update(token.uuid, user=types.SimpleNamespace(uuid=uuid.uuid4()))
     token.update_dm.assert_not_called()
     token.update.assert_not_called()
 
@@ -121,7 +123,9 @@ def test_update_scope_cannot_escalate_permissions(setup_token_controller):
     controller._ctx_project_id = None
     token._get_project_by_scope.return_value = token.project
     permissions.return_value = [
-        SimpleNamespace(permission=SimpleNamespace(name="compute.node.delete"))
+        types.SimpleNamespace(
+            permission=types.SimpleNamespace(name="compute.node.delete")
+        )
     ]
     with pytest.raises(iam_exc.PolicyNotAuthorized):
         controller.update(token.uuid, scope=f"project:{token.project.uuid}")
@@ -133,7 +137,7 @@ def test_update_scope_allows_own_permissions(setup_token_controller):
     controller, token, permissions = setup_token_controller
     token._get_project_by_scope.return_value = token.project
     permissions.return_value = [
-        SimpleNamespace(permission=SimpleNamespace(name="iam.token.create"))
+        types.SimpleNamespace(permission=types.SimpleNamespace(name="iam.token.create"))
     ]
     scope = f"project:{token.project.uuid}"
     assert controller.update(token.uuid, scope=scope) is token
@@ -146,12 +150,14 @@ def test_regenerate_cannot_exceed_callers_rights(setup_token_controller, reason)
     controller, token, permissions = setup_token_controller
     if reason == "permissions":
         permissions.return_value = [
-            SimpleNamespace(permission=SimpleNamespace(name="compute.node.delete"))
+            types.SimpleNamespace(
+                permission=types.SimpleNamespace(name="compute.node.delete")
+            )
         ]
     elif reason == "project":
-        token.project = SimpleNamespace(uuid=uuid.uuid4())
+        token.project = types.SimpleNamespace(uuid=uuid.uuid4())
     else:
-        token.user = SimpleNamespace(uuid=uuid.uuid4(), name="other")
+        token.user = types.SimpleNamespace(uuid=uuid.uuid4(), name="other")
     with pytest.raises(iam_exc.CommonForbiddenError):
         controllers.TokenController.regenerate._post(controller, token)
     token.regenerate.assert_not_called()
@@ -160,7 +166,7 @@ def test_regenerate_cannot_exceed_callers_rights(setup_token_controller, reason)
 def test_regenerate_allows_own_permissions(setup_token_controller):
     controller, token, permissions = setup_token_controller
     permissions.return_value = [
-        SimpleNamespace(permission=SimpleNamespace(name="iam.token.create"))
+        types.SimpleNamespace(permission=types.SimpleNamespace(name="iam.token.create"))
     ]
     token.access_token = "replacement"
     assert controllers.TokenController.regenerate._post(controller, token) == {
@@ -176,7 +182,7 @@ def test_regenerate_create_all_keeps_delegation(setup_token_controller):
     )
     controller.enforce = controller._enforcer.enforce
     token.project = None
-    token.user = SimpleNamespace(uuid=uuid.uuid4(), name="other")
+    token.user = types.SimpleNamespace(uuid=uuid.uuid4(), name="other")
     token.access_token = "replacement"
     assert controllers.TokenController.regenerate._post(controller, token) == {
         "access_token": "replacement"
@@ -190,7 +196,7 @@ def test_create_defaults_issuer_to_request_url(setup_token_controller):
     controller.get_context().get_real_url_with_prefix.return_value = (
         "https://api.example/api/core"
     )
-    client = SimpleNamespace(uuid=uuid.uuid4())
+    client = types.SimpleNamespace(uuid=uuid.uuid4())
     controller.create(iam_client=client)
     controller.model.assert_called_once_with(
         iam_client=client,

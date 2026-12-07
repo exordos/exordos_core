@@ -24,7 +24,7 @@ from restalchemy.storage.sql import engines
 
 from exordos_core.common import config
 from exordos_core.common import log as infra_log
-from exordos_core.gservice.service import GeneralService
+from exordos_core.gservice import service as gs_service
 from exordos_core.metrics import opts as metrics_opts
 
 DOMAIN = "gservice"
@@ -65,7 +65,7 @@ def main():
 
     engines.engine_factory.configure_postgresql_factory(CONF)
 
-    service = GeneralService()
+    service = gs_service.GeneralService()
 
     service.start()
 

@@ -84,7 +84,7 @@ class TestPasswordsUserApi:
 
         uuids = []
         url = client.build_collection_uri(["secret/passwords"])
-        for i in range(3):
+        for _ in range(3):
             password = password_factory()
             response = client.post(url, json=password)
             output = response.json()

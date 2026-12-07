@@ -1,12 +1,12 @@
 #    Copyright 2026 Genesis Corporation.
 #    Licensed under the Apache License, Version 2.0 (the "License")
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent import futures
 import importlib.util
 import os
-from pathlib import Path
+import pathlib
 import threading
-from unittest.mock import patch
+from unittest import mock
 import uuid
 
 from cryptography import x509
@@ -35,7 +35,7 @@ def test_authority_survives_restart_and_concurrent_first_issuance():
         )
     dsn = admin_dsn.rsplit("/", 1)[0] + "/" + name
     path = (
-        Path(__file__).resolve().parents[8]
+        pathlib.Path(__file__).resolve().parents[8]
         / "migrations/0017-spiffe-authorities-2f5766.py"
     )
     spec = importlib.util.spec_from_file_location("spiffe_migration", path)
@@ -74,8 +74,8 @@ def test_authority_survives_restart_and_concurrent_first_issuance():
             return result
 
         with (
-            patch.object(spiffe, "create_authority", side_effect=create),
-            ThreadPoolExecutor(max_workers=2) as executor,
+            mock.patch.object(spiffe, "create_authority", side_effect=create),
+            futures.ThreadPoolExecutor(max_workers=2) as executor,
         ):
             results = [executor.submit(issue) for _ in range(2)]
             successes = [f.result() for f in results if f.exception() is None]

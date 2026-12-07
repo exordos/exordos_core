@@ -1,7 +1,7 @@
 #    Copyright 2026 Genesis Corporation.
 #    Licensed under the Apache License, Version 2.0 (the "License").
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent import futures
 
 from gcl_iam.tests.functional import clients
 from gcl_sdk.audit.dm import models as audit_models
@@ -245,7 +245,7 @@ def test_concurrent_address_claim_returns_conflict(
         except storage_e.ConflictRecords as exc:
             return exc.code
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with futures.ThreadPoolExecutor(max_workers=2) as pool:
         statuses = list(pool.map(change, [workspace, second]))
     assert sorted(statuses) == [200, 409]
     assert len(models.User.find_by_email("AFTER@example.com")) == 1
@@ -272,7 +272,7 @@ def test_registration_code_is_rechecked_after_admin_change(
         return original(self, resource)
 
     monkeypatch.setattr(controllers.UserController, "_lock_email_change_user", lock)
-    with ThreadPoolExecutor(max_workers=1) as pool:
+    with futures.ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(post, workspace, "confirm_email", {"code": code})
         try:
             assert entered.wait(timeout=5)

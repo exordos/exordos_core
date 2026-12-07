@@ -17,7 +17,7 @@
 import json
 import time
 from unittest import mock
-from urllib.parse import urljoin
+from urllib import parse
 
 import altcha
 from gcl_iam.tests.functional import clients as iam_clients
@@ -104,7 +104,7 @@ class TestUserCreationSecurity(base.BaseIamResourceTest):
         )
 
     def _user_create_url(self, user_api):
-        return urljoin(user_api.base_url, CREATE_USER_PATH)
+        return parse.urljoin(user_api.base_url, CREATE_USER_PATH)
 
     def _post_create_user(self, user_api, headers, username_suffix="sec"):
         url = self._user_create_url(user_api)

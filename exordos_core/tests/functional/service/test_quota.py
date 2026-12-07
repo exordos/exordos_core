@@ -19,10 +19,9 @@ import uuid as sys_uuid
 import pytest
 
 from exordos_core.common import constants as c
-from exordos_core.quota.dm.models import QuotaExceededError
-from exordos_core.quota.dm.models import QuotaLimit
-from exordos_core.user_api.network.dm.models import LB
-from exordos_core.user_api.quota.api.controllers import QuotaLimitController
+from exordos_core.quota.dm import models as quota_models
+from exordos_core.user_api.network.dm import models as network_models
+from exordos_core.user_api.quota.api import controllers as quota_controllers
 
 
 @pytest.fixture
@@ -35,7 +34,7 @@ _TABLENAME = "net_lb"
 
 @pytest.fixture
 def _quota_limit_2(user_api):
-    obj = QuotaLimit(
+    obj = quota_models.QuotaLimit(
         uuid=sys_uuid.uuid4(),
         project_id=c.ZERO_UUID,
         resource_name=_TABLENAME,
@@ -57,7 +56,7 @@ class TestQuotaNoLimit:
         lb1.insert()
         lb2.insert()
 
-        entities_count = LB.objects.count()
+        entities_count = network_models.LB.objects.count()
         assert entities_count == 2
 
         lb1.delete()
@@ -68,14 +67,14 @@ class TestQuotaAggregateFieldLimit:
     @pytest.fixture
     def _quota_limits(self, user_api):
         limits = [
-            QuotaLimit(
+            quota_models.QuotaLimit(
                 uuid=sys_uuid.uuid4(),
                 project_id=c.ZERO_UUID,
                 resource_name="nodes",
                 field_name="cores",
                 limit=4,
             ),
-            QuotaLimit(
+            quota_models.QuotaLimit(
                 uuid=sys_uuid.uuid4(),
                 project_id=c.ZERO_UUID,
                 resource_name="nodes",
@@ -94,15 +93,19 @@ class TestQuotaAggregateFieldLimit:
 
     def test_rejects_unknown_quota_resource(self):
         with pytest.raises(ValueError, match="Unknown quota resource: unknown"):
-            QuotaLimitController._validate_quota_field("unknown", "")
+            quota_controllers.QuotaLimitController._validate_quota_field("unknown", "")
 
     def test_rejects_unknown_quota_field(self):
         with pytest.raises(ValueError, match="Unknown quota field: unknown"):
-            QuotaLimitController._validate_quota_field("nodes", "unknown")
+            quota_controllers.QuotaLimitController._validate_quota_field(
+                "nodes", "unknown"
+            )
 
     def test_rejects_non_integer_quota_field(self):
         with pytest.raises(ValueError, match="Quota field must be an integer: name"):
-            QuotaLimitController._validate_quota_field("nodes", "name")
+            quota_controllers.QuotaLimitController._validate_quota_field(
+                "nodes", "name"
+            )
 
     def test_blocks_nodes_when_cores_limit_is_exceeded(
         self,
@@ -113,7 +116,7 @@ class TestQuotaAggregateFieldLimit:
         _, second_node = node_factory_with_model(cores=3, ram=1024)
 
         first_node.insert()
-        with pytest.raises(QuotaExceededError) as exc_info:
+        with pytest.raises(quota_models.QuotaExceededError) as exc_info:
             second_node.insert()
 
         assert exc_info.value.resource_name == "nodes.cores"
@@ -131,14 +134,14 @@ class TestQuotaAggregateFieldLimit:
         # cores limit: 4, ram limit: 4096 for each project.
         project_b_uuid = sys_uuid.uuid4()
         project_b_limits = [
-            QuotaLimit(
+            quota_models.QuotaLimit(
                 uuid=sys_uuid.uuid4(),
                 project_id=project_b_uuid,
                 resource_name="nodes",
                 field_name="cores",
                 limit=4,
             ),
-            QuotaLimit(
+            quota_models.QuotaLimit(
                 uuid=sys_uuid.uuid4(),
                 project_id=project_b_uuid,
                 resource_name="nodes",
@@ -171,7 +174,7 @@ class TestQuotaAggregateFieldLimit:
 
         # Exceeding the limit in project A should raise, and the error
         # values should only reflect usage in project A.
-        with pytest.raises(QuotaExceededError) as exc_info:
+        with pytest.raises(quota_models.QuotaExceededError) as exc_info:
             a_node3.insert()
 
         assert exc_info.value.resource_name in {"nodes.cores", "nodes.ram"}
@@ -212,7 +215,7 @@ class TestQuotaAggregateFieldLimit:
         _, second_node = node_factory_with_model(cores=1, ram=3072)
 
         first_node.insert()
-        with pytest.raises(QuotaExceededError) as exc_info:
+        with pytest.raises(quota_models.QuotaExceededError) as exc_info:
             second_node.insert()
 
         assert exc_info.value.resource_name == "nodes.ram"
@@ -231,7 +234,7 @@ class TestQuotaWithLimit:
         _, lb = lb_factory_with_model()
         lb.insert()
 
-        entities_count = LB.objects.count()
+        entities_count = network_models.LB.objects.count()
         assert entities_count == 1
 
         lb.delete()
@@ -247,7 +250,7 @@ class TestQuotaWithLimit:
 
         lb1.insert()
         lb2.insert()
-        with pytest.raises(QuotaExceededError):
+        with pytest.raises(quota_models.QuotaExceededError):
             lb3.insert()
 
         lb1.delete()
@@ -261,12 +264,12 @@ class TestQuotaWithLimit:
         _, lb = lb_factory_with_model()
         lb.insert()
 
-        entities_count_before = LB.objects.count()
+        entities_count_before = network_models.LB.objects.count()
         assert entities_count_before == 1
 
         lb.delete()
 
-        entities_count_after = LB.objects.count()
+        entities_count_after = network_models.LB.objects.count()
         assert entities_count_after == 0
 
     def test_create_after_delete_respects_limit(
@@ -310,7 +313,7 @@ class TestQuotaWithLimit:
 
         lb1.insert()
         lb2.insert()
-        with pytest.raises(QuotaExceededError) as exc_info:
+        with pytest.raises(quota_models.QuotaExceededError) as exc_info:
             lb3.insert()
 
         assert exc_info.value.resource_name == _TABLENAME

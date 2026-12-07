@@ -14,7 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from types import SimpleNamespace
+import types
 from unittest import mock
 import uuid as sys_uuid
 
@@ -186,18 +186,18 @@ class TestPoolBuilderPowerState:
     @staticmethod
     def _actualize(target, actual):
         service = pool_builder.PoolBuilderService(sys_uuid.uuid4(), mock.Mock())
-        machine = SimpleNamespace(
+        machine = types.SimpleNamespace(
             image="image",
             target_power_state=target,
             power_state=PS.ON.value,
             status=ua_pool.MachineStatus.IN_PROGRESS.value,
         )
-        pool_machine = SimpleNamespace(
+        pool_machine = types.SimpleNamespace(
             status=ua_pool.MachineStatus.ACTIVE.value,
             image="image",
             power_state=actual,
         )
-        guest_machine = SimpleNamespace(
+        guest_machine = types.SimpleNamespace(
             status=ua_pool.MachineStatus.ACTIVE.value,
             image="image",
         )
@@ -232,7 +232,7 @@ class TestPoolBuilderPowerState:
         assert machine.power_state == actual
 
     def test_pool_machine_gets_target_power_state(self):
-        machine = SimpleNamespace(
+        machine = types.SimpleNamespace(
             uuid=sys_uuid.uuid4(),
             name="node",
             project_id=sys_uuid.uuid4(),
@@ -241,11 +241,11 @@ class TestPoolBuilderPowerState:
             image=None,
             machine_type=ua_pool.NodeType.VM.value,
             boot=ua_pool.BootAlternative.hd0.value,
-            node=SimpleNamespace(uuid=sys_uuid.uuid4()),
-            pool=SimpleNamespace(uuid=sys_uuid.uuid4()),
+            node=types.SimpleNamespace(uuid=sys_uuid.uuid4()),
+            pool=types.SimpleNamespace(uuid=sys_uuid.uuid4()),
             target_power_state=PS.REBOOT.value,
         )
-        port = SimpleNamespace(ipv4=None, mask=None, mac=None, source=None)
+        port = types.SimpleNamespace(ipv4=None, mask=None, mac=None, source=None)
 
         pool_machine = pool_builder.pool_models.PoolMachine.from_machine_and_port(
             machine, port

@@ -1,11 +1,10 @@
 # Copyright 2026 Genesis Corporation.
 # Licensed under the Apache License, Version 2.0 (the "License").
-from html.parser import HTMLParser
+from html import parser
 import pathlib
 import subprocess
 import types
-from urllib.parse import parse_qs
-from urllib.parse import urlparse
+from urllib import parse
 import uuid
 
 import jinja2
@@ -95,16 +94,16 @@ def test_email_template_links_keep_user_and_confirmation_code(name, path, code_f
     )
     links = []
 
-    class Links(HTMLParser):
+    class Links(parser.HTMLParser):
         def handle_starttag(self, tag, attrs):
             if tag == "a":
                 links.append(dict(attrs)["href"])
 
     Links().feed(html)
-    link = urlparse(links[0])
+    link = parse.urlparse(links[0])
     assert link.scheme == "https" and link.netloc == "example.com"
     assert link.path == path
-    assert parse_qs(link.query) == {
+    assert parse.parse_qs(link.query) == {
         "user_id": ["recipient-uuid"],
         "code": ["confirmation-value"],
     }

@@ -1,8 +1,7 @@
 #    Copyright 2026 Genesis Corporation.
 #    Licensed under the Apache License, Version 2.0 (the "License").
 
-from http.server import BaseHTTPRequestHandler
-from http.server import ThreadingHTTPServer
+from http import server as http_server
 import json
 import pathlib
 import threading
@@ -40,7 +39,7 @@ def test_sender_loads_managed_token_for_submission_and_polling(
         .render(version="3.1.2-dev")
     )
 
-    class Handler(BaseHTTPRequestHandler):
+    class Handler(http_server.BaseHTTPRequestHandler):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append(("POST", self.path, self.headers["Authorization"], body))
@@ -68,7 +67,7 @@ def test_sender_loads_managed_token_for_submission_and_polling(
     mapping = tmp_path / "event_type_mapping.yaml"
     configs = manifest["resources"]["$core.config.configs"]
     mapping.write_text(configs["core_event_type_mapping"]["body"]["content"])
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    with http_server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:

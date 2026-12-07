@@ -22,8 +22,8 @@ from gcl_looper.services import basic
 from restalchemy.common import contexts
 from restalchemy.storage.sql import utils as sql_utils
 
-from exordos_core.metrics.collectors import base
 from exordos_core.metrics import opts
+from exordos_core.metrics.collectors import base
 from exordos_core.metrics.collectors import compute
 from exordos_core.metrics.collectors import elements
 

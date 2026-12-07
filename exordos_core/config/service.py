@@ -89,7 +89,7 @@ class ConfigServiceBuilder(basic.BasicService):
             order_by={"uuid": "asc"},
         )
 
-        return list(zip(configs, resources))
+        return list(zip(configs, resources, strict=False))
 
     def _actualize_new_config(
         self,

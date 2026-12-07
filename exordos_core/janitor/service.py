@@ -1,5 +1,4 @@
-from datetime import datetime
-from datetime import timezone
+import datetime
 import logging
 
 from gcl_looper.services import basic
@@ -23,7 +22,7 @@ class ExpiredEmailConfirmationCodeJanitorService(basic.BasicService):
         super().__init__(*args, **kwargs)
 
     def _clean_bad_confirmation_codes(self):
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.datetime.now(tz=datetime.timezone.utc)
         expiration_time = now - iam_c.USER_CONFIRMATION_CODE_TTL
         LOG.debug("Starting to clean codes older than %s", expiration_time)
         filters = dm_filters.AND(

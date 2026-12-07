@@ -87,7 +87,7 @@ class TestCertificatesUserApi:
 
         uuids = []
         url = client.build_collection_uri(["secret/certificates"])
-        for i in range(3):
+        for _ in range(3):
             cert = cert_factory()
             response = client.post(url, json=cert)
             output = response.json()

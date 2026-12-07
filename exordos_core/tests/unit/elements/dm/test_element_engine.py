@@ -20,14 +20,7 @@ import uuid as sys_uuid
 import pytest
 
 from exordos_core.common import exceptions
-from exordos_core.elements.dm.models import Element
-from exordos_core.elements.dm.models import ElementEngine
-from exordos_core.elements.dm.models import ElementIncorrectStatusesView
-from exordos_core.elements.dm.models import Export
-from exordos_core.elements.dm.models import Manifest
-from exordos_core.elements.dm.models import Resource
-from exordos_core.elements.dm.models import Status
-from exordos_core.elements.dm.models import element_engine
+from exordos_core.elements.dm import models as em_models
 
 
 class TestManifestCheckNoDependents:
@@ -38,13 +31,13 @@ class TestManifestCheckNoDependents:
         """Fixture to ensure element_engine is cleaned up after each test."""
         yield
         # Teardown: cleanup any elements added during the test
-        for element in element_engine.get_elements():
-            element_engine.remove_element(element)
+        for element in em_models.element_engine.get_elements():
+            em_models.element_engine.remove_element(element)
 
     def test_check_passes_when_no_dependents(self, setup_teardown):
         """Test that check passes when no other element requires the given element."""
         # Create dbaas element (the dependency)
-        dbaas_element = Element(
+        dbaas_element = em_models.Element(
             uuid=sys_uuid.UUID("11111111-1111-1111-1111-111111111111"),
             name="dbaas",
             version="0.2.2",
@@ -53,7 +46,7 @@ class TestManifestCheckNoDependents:
         dbaas_element.requirements = {}
 
         # Create stand element with no dependency on dbaas
-        stand_element = Element(
+        stand_element = em_models.Element(
             uuid=sys_uuid.UUID("33333333-3333-3333-3333-333333333333"),
             name="stand",
             version="1.0.0",
@@ -64,16 +57,16 @@ class TestManifestCheckNoDependents:
         }
 
         # Setup element_engine
-        element_engine.add_element(dbaas_element)
-        element_engine.add_element(stand_element)
+        em_models.element_engine.add_element(dbaas_element)
+        em_models.element_engine.add_element(stand_element)
 
         # Check should pass (no exception)
-        Manifest._check_no_dependents(dbaas_element)
+        em_models.Manifest._check_no_dependents(dbaas_element)
 
     def test_check_detects_dependency_with_version_range(self, setup_teardown):
         """Test that check detects dependency when element version is in required range."""
         # Create dbaas element (the dependency)
-        dbaas_element = Element(
+        dbaas_element = em_models.Element(
             uuid=sys_uuid.UUID("11111111-1111-1111-1111-111111111111"),
             name="dbaas",
             version="0.2.2",
@@ -82,7 +75,7 @@ class TestManifestCheckNoDependents:
         dbaas_element.requirements = {}
 
         # Create stand element that requires dbaas with version range
-        stand_element = Element(
+        stand_element = em_models.Element(
             uuid=sys_uuid.UUID("33333333-3333-3333-3333-333333333333"),
             name="stand",
             version="1.0.0",
@@ -93,12 +86,12 @@ class TestManifestCheckNoDependents:
         }
 
         # Setup element_engine
-        element_engine.add_element(dbaas_element)
-        element_engine.add_element(stand_element)
+        em_models.element_engine.add_element(dbaas_element)
+        em_models.element_engine.add_element(stand_element)
 
         # Check should fail (0.2.2 is within range 0.0.0-1.0.0)
         with pytest.raises(exceptions.ValidateException) as exc_info:
-            Manifest._check_no_dependents(dbaas_element)
+            em_models.Manifest._check_no_dependents(dbaas_element)
 
         assert "Cannot uninstall element 'dbaas' version '0.2.2'" in str(exc_info.value)
         assert "because it is required by element 'stand' version '1.0.0'" in str(
@@ -108,7 +101,7 @@ class TestManifestCheckNoDependents:
     def test_check_allows_version_below_range(self, setup_teardown):
         """Test that check allows when element version is below required range."""
         # Create dbaas element version 0.2.2
-        dbaas_element = Element(
+        dbaas_element = em_models.Element(
             uuid=sys_uuid.UUID("11111111-1111-1111-1111-111111111111"),
             name="dbaas",
             version="0.2.2",
@@ -117,7 +110,7 @@ class TestManifestCheckNoDependents:
         dbaas_element.requirements = {}
 
         # Create stand element that requires version range starting at 0.3.0
-        stand_element = Element(
+        stand_element = em_models.Element(
             uuid=sys_uuid.UUID("33333333-3333-3333-3333-333333333333"),
             name="stand",
             version="1.0.0",
@@ -128,16 +121,16 @@ class TestManifestCheckNoDependents:
         }
 
         # Setup element_engine
-        element_engine.add_element(dbaas_element)
-        element_engine.add_element(stand_element)
+        em_models.element_engine.add_element(dbaas_element)
+        em_models.element_engine.add_element(stand_element)
 
         # Check should pass (0.2.2 < 0.3.0)
-        Manifest._check_no_dependents(dbaas_element)
+        em_models.Manifest._check_no_dependents(dbaas_element)
 
     def test_check_allows_version_above_range(self, setup_teardown):
         """Test that check allows when element version is above required range."""
         # Create dbaas element version 0.2.2
-        dbaas_element = Element(
+        dbaas_element = em_models.Element(
             uuid=sys_uuid.UUID("11111111-1111-1111-1111-111111111111"),
             name="dbaas",
             version="0.2.2",
@@ -146,7 +139,7 @@ class TestManifestCheckNoDependents:
         dbaas_element.requirements = {}
 
         # Create stand element that requires version range ending at 0.2.0
-        stand_element = Element(
+        stand_element = em_models.Element(
             uuid=sys_uuid.UUID("33333333-3333-3333-3333-333333333333"),
             name="stand",
             version="1.0.0",
@@ -157,16 +150,16 @@ class TestManifestCheckNoDependents:
         }
 
         # Setup element_engine
-        element_engine.add_element(dbaas_element)
-        element_engine.add_element(stand_element)
+        em_models.element_engine.add_element(dbaas_element)
+        em_models.element_engine.add_element(stand_element)
 
         # Check should pass (0.2.2 > 0.2.0)
-        Manifest._check_no_dependents(dbaas_element)
+        em_models.Manifest._check_no_dependents(dbaas_element)
 
     def test_check_fails_with_only_from_version_when_in_range(self, setup_teardown):
         """Test that check fails when version is within from_version range."""
         # Create dbaas element version 0.5.0
-        dbaas_element = Element(
+        dbaas_element = em_models.Element(
             uuid=sys_uuid.UUID("11111111-1111-1111-1111-111111111111"),
             name="dbaas",
             version="0.5.0",
@@ -175,7 +168,7 @@ class TestManifestCheckNoDependents:
         dbaas_element.requirements = {}
 
         # Create stand element that requires version >= 0.3.0 (no to_version)
-        stand_element = Element(
+        stand_element = em_models.Element(
             uuid=sys_uuid.UUID("33333333-3333-3333-3333-333333333333"),
             name="stand",
             version="1.0.0",
@@ -184,19 +177,19 @@ class TestManifestCheckNoDependents:
         stand_element.requirements = {"dbaas": {"from_version": "0.3.0"}}
 
         # Setup element_engine
-        element_engine.add_element(dbaas_element)
-        element_engine.add_element(stand_element)
+        em_models.element_engine.add_element(dbaas_element)
+        em_models.element_engine.add_element(stand_element)
 
         # Check should fail (0.5.0 >= 0.3.0, so it's in range)
         with pytest.raises(exceptions.ValidateException) as exc_info:
-            Manifest._check_no_dependents(dbaas_element)
+            em_models.Manifest._check_no_dependents(dbaas_element)
 
         assert "Cannot uninstall element 'dbaas' version '0.5.0'" in str(exc_info.value)
 
     def test_check_fails_with_only_to_version_when_in_range(self, setup_teardown):
         """Test that check fails when version is within to_version range."""
         # Create dbaas element version 0.1.5
-        dbaas_element = Element(
+        dbaas_element = em_models.Element(
             uuid=sys_uuid.UUID("11111111-1111-1111-1111-111111111111"),
             name="dbaas",
             version="0.1.5",
@@ -205,7 +198,7 @@ class TestManifestCheckNoDependents:
         dbaas_element.requirements = {}
 
         # Create stand element that requires version <= 0.2.0 (no from_version)
-        stand_element = Element(
+        stand_element = em_models.Element(
             uuid=sys_uuid.UUID("33333333-3333-3333-3333-333333333333"),
             name="stand",
             version="1.0.0",
@@ -214,19 +207,19 @@ class TestManifestCheckNoDependents:
         stand_element.requirements = {"dbaas": {"to_version": "0.2.0"}}
 
         # Setup element_engine
-        element_engine.add_element(dbaas_element)
-        element_engine.add_element(stand_element)
+        em_models.element_engine.add_element(dbaas_element)
+        em_models.element_engine.add_element(stand_element)
 
         # Check should fail (0.1.5 <= 0.2.0, so it's in range)
         with pytest.raises(exceptions.ValidateException) as exc_info:
-            Manifest._check_no_dependents(dbaas_element)
+            em_models.Manifest._check_no_dependents(dbaas_element)
 
         assert "Cannot uninstall element 'dbaas' version '0.1.5'" in str(exc_info.value)
 
     def test_check_passes_with_only_from_version_when_below_range(self, setup_teardown):
         """Test that check passes when version is below from_version."""
         # Create dbaas element version 0.2.0
-        dbaas_element = Element(
+        dbaas_element = em_models.Element(
             uuid=sys_uuid.UUID("11111111-1111-1111-1111-111111111111"),
             name="dbaas",
             version="0.2.0",
@@ -235,7 +228,7 @@ class TestManifestCheckNoDependents:
         dbaas_element.requirements = {}
 
         # Create stand element that requires version >= 0.3.0
-        stand_element = Element(
+        stand_element = em_models.Element(
             uuid=sys_uuid.UUID("33333333-3333-3333-3333-333333333333"),
             name="stand",
             version="1.0.0",
@@ -244,16 +237,16 @@ class TestManifestCheckNoDependents:
         stand_element.requirements = {"dbaas": {"from_version": "0.3.0"}}
 
         # Setup element_engine
-        element_engine.add_element(dbaas_element)
-        element_engine.add_element(stand_element)
+        em_models.element_engine.add_element(dbaas_element)
+        em_models.element_engine.add_element(stand_element)
 
         # Check should pass (0.2.0 < 0.3.0, so it's below range)
-        Manifest._check_no_dependents(dbaas_element)
+        em_models.Manifest._check_no_dependents(dbaas_element)
 
     def test_check_skips_same_element(self, setup_teardown):
         """Test that check skips the element itself (same UUID)."""
         # Create dbaas element
-        dbaas_element = Element(
+        dbaas_element = em_models.Element(
             uuid=sys_uuid.UUID("11111111-1111-1111-1111-111111111111"),
             name="dbaas",
             version="0.2.2",
@@ -262,37 +255,37 @@ class TestManifestCheckNoDependents:
         dbaas_element.requirements = {}
 
         # Setup element_engine with only dbaas
-        element_engine.add_element(dbaas_element)
+        em_models.element_engine.add_element(dbaas_element)
 
         # Check should pass (only element is itself)
-        Manifest._check_no_dependents(dbaas_element)
+        em_models.Manifest._check_no_dependents(dbaas_element)
 
 
 class TestElementEngineGetResourceByExportLink:
     """Tests for get_resource_by_export_link method."""
 
     def setup_method(self) -> None:
-        self.engine = ElementEngine()
+        self.engine = em_models.ElementEngine()
         self.engine._namespaces = {}
         self.engine._resource_exports = {}
 
     def test_direct_lookup_succeeds(self):
         """Test that direct lookup of export link works."""
 
-        element = Element(
+        element = em_models.Element(
             uuid=sys_uuid.UUID("11111111-1111-1111-1111-111111111111"),
             name="dbaas",
             version="0.2.2",
             link="$dbaas",
         )
-        resource = Resource(
+        resource = em_models.Resource(
             uuid=sys_uuid.UUID("22222222-2222-2222-2222-222222222222"),
             name="cluster_pg",
             element=element,
             resource_link_prefix="$dbaas.types.postgres.instances",
             value={"name": "test"},
         )
-        export = Export(
+        export = em_models.Export(
             uuid=sys_uuid.UUID("33333333-3333-3333-3333-333333333333"),
             name="cluster",
             element=element,
@@ -302,7 +295,7 @@ class TestElementEngineGetResourceByExportLink:
             "Namespace", (), {"element": element}
         )()
         self.engine._resource_exports[export.full_link] = resource
-        manifest = Manifest(
+        manifest = em_models.Manifest(
             uuid=sys_uuid.UUID("44444444-4444-4444-4444-444444444444"),
             name="communal_pg_cluster",
             version="0.2.2",
@@ -328,20 +321,20 @@ class TestElementEngineGetResourceByExportLink:
         """
 
         # Export element (dbaas)
-        export_element = Element(
+        export_element = em_models.Element(
             uuid=sys_uuid.UUID("11111111-1111-1111-1111-111111111111"),
             name="dbaas",
             version="0.2.2",
             link="$dbaas",
         )
-        resource = Resource(
+        resource = em_models.Resource(
             uuid=sys_uuid.UUID("22222222-2222-2222-2222-222222222222"),
             name="cluster_pg",
             element=export_element,
             resource_link_prefix="$dbaas.types.postgres.instances",
             value={"name": "test"},
         )
-        export = Export(
+        export = em_models.Export(
             uuid=sys_uuid.UUID("33333333-3333-3333-3333-333333333333"),
             name="cluster",
             element=export_element,
@@ -349,14 +342,14 @@ class TestElementEngineGetResourceByExportLink:
         )
 
         # Import element (dbaas) - same as export element
-        import_element = Element(
+        import_element = em_models.Element(
             uuid=sys_uuid.UUID("55555555-5555-5555-5555-555555555555"),
             name="dbaas",
             version="0.2.2",
             link="$dbaas",
         )
 
-        manifest = Manifest(
+        manifest = em_models.Manifest(
             uuid=sys_uuid.UUID("44444444-4444-4444-4444-444444444444"),
             name="stand",
             version="1.0.0",
@@ -382,34 +375,34 @@ class TestElementEngineGetResourceByExportLink:
     def test_import_with_different_element_prefix_and_different_resource_name(self):
         """Test import resolution with different resource name in path."""
 
-        export_element = Element(
+        export_element = em_models.Element(
             uuid=sys_uuid.UUID("11111111-1111-1111-1111-111111111111"),
             name="dbaas",
             version="0.2.2",
             link="$dbaas",
         )
-        resource = Resource(
+        resource = em_models.Resource(
             uuid=sys_uuid.UUID("22222222-2222-2222-2222-222222222222"),
             name="pg18",
             element=export_element,
             resource_link_prefix="$dbaas.types.postgres.versions",
             value={"version": "18.0"},
         )
-        export = Export(
+        export = em_models.Export(
             uuid=sys_uuid.UUID("33333333-3333-3333-3333-333333333333"),
             name="pg18_export",
             element=export_element,
             link="$dbaas.types.postgres.versions.$pg18",
         )
 
-        import_element = Element(
+        import_element = em_models.Element(
             uuid=sys_uuid.UUID("55555555-5555-5555-5555-555555555555"),
             name="dbaas",
             version="0.0.1",
             link="$dbaas",
         )
 
-        manifest = Manifest(
+        manifest = em_models.Manifest(
             uuid=sys_uuid.UUID("44444444-4444-4444-4444-444444444444"),
             name="stand",
             version="1.0.0",
@@ -432,34 +425,34 @@ class TestElementEngineGetResourceByExportLink:
     def test_import_with_mismatched_path_structure_fails(self):
         """Test that import with mismatched path structure raises error."""
 
-        export_element = Element(
+        export_element = em_models.Element(
             uuid=sys_uuid.UUID("11111111-1111-1111-1111-111111111111"),
             name="dbaas",
             version="0.2.2",
             link="$dbaas",
         )
-        resource = Resource(
+        resource = em_models.Resource(
             uuid=sys_uuid.UUID("22222222-2222-2222-2222-222222222222"),
             name="cluster_pg",
             element=export_element,
             resource_link_prefix="$dbaas.types.postgres.instances",
             value={"name": "test"},
         )
-        export = Export(
+        export = em_models.Export(
             uuid=sys_uuid.UUID("33333333-3333-3333-3333-333333333333"),
             name="cluster",
             element=export_element,
             link="$dbaas.types.postgres.instances.$cluster_pg",
         )
 
-        import_element = Element(
+        import_element = em_models.Element(
             uuid=sys_uuid.UUID("55555555-5555-5555-5555-555555555555"),
             name="stand",
             version="1.0.0",
             link="$stand",
         )
 
-        manifest = Manifest(
+        manifest = em_models.Manifest(
             uuid=sys_uuid.UUID("44444444-4444-4444-4444-444444444444"),
             name="stand",
             version="1.0.0",
@@ -484,20 +477,20 @@ class TestElementEngineGetResourceByExportLink:
         """Test that when multiple exports have same resource name, correct one is returned."""
 
         # First export
-        export_element1 = Element(
+        export_element1 = em_models.Element(
             uuid=sys_uuid.UUID("11111111-1111-1111-1111-111111111111"),
             name="dbaas",
             version="0.2.2",
             link="$dbaas",
         )
-        resource1 = Resource(
+        resource1 = em_models.Resource(
             uuid=sys_uuid.UUID("22222222-2222-2222-2222-222222222222"),
             name="cluster_pg",
             element=export_element1,
             resource_link_prefix="$dbaas.types.postgres.instances",
             value={"name": "test1"},
         )
-        export1 = Export(
+        export1 = em_models.Export(
             uuid=sys_uuid.UUID("33333333-3333-3333-3333-333333333333"),
             name="cluster",
             element=export_element1,
@@ -505,34 +498,34 @@ class TestElementEngineGetResourceByExportLink:
         )
 
         # Second export with same resource name but different path
-        export_element2 = Element(
+        export_element2 = em_models.Element(
             uuid=sys_uuid.UUID("66666666-6666-6666-6666-666666666666"),
             name="dbaas",
             version="1.0.0",
             link="$dbaas",
         )
-        resource2 = Resource(
+        resource2 = em_models.Resource(
             uuid=sys_uuid.UUID("77777777-7777-7777-7777-777777777777"),
             name="cluster_pg",
             element=export_element2,
             resource_link_prefix="$dbaas.types.volumes.instances",
             value={"name": "test2"},
         )
-        export2 = Export(
+        export2 = em_models.Export(
             uuid=sys_uuid.UUID("88888888-8888-8888-8888-888888888888"),
             name="volume",
             element=export_element2,
             link="$dbaas.types.volumes.instances.$cluster_pg",
         )
 
-        import_element = Element(
+        import_element = em_models.Element(
             uuid=sys_uuid.UUID("55555555-5555-5555-5555-555555555555"),
             name="dbaas",
             version="1.0.0",
             link="$dbaas",
         )
 
-        manifest = Manifest(
+        manifest = em_models.Manifest(
             uuid=sys_uuid.UUID("44444444-4444-4444-4444-444444444444"),
             name="stand",
             version="1.0.0",
@@ -558,34 +551,34 @@ class TestElementEngineGetResourceByExportLink:
     def test_no_matching_export_raises_error(self):
         """Test that when no matching export exists, exceptions.ValidateException is raised."""
 
-        export_element = Element(
+        export_element = em_models.Element(
             uuid=sys_uuid.UUID("11111111-1111-1111-1111-111111111111"),
             name="dbaas",
             version="0.2.2",
             link="$dbaas",
         )
-        resource = Resource(
+        resource = em_models.Resource(
             uuid=sys_uuid.UUID("22222222-2222-2222-2222-222222222222"),
             name="cluster_pg",
             element=export_element,
             resource_link_prefix="$dbaas.types.postgres.instances",
             value={"name": "test"},
         )
-        export = Export(
+        export = em_models.Export(
             uuid=sys_uuid.UUID("33333333-3333-3333-3333-333333333333"),
             name="cluster",
             element=export_element,
             link="$dbaas.types.postgres.instances.$cluster_pg",
         )
 
-        import_element = Element(
+        import_element = em_models.Element(
             uuid=sys_uuid.UUID("55555555-5555-5555-5555-555555555555"),
             name="stand",
             version="1.0.0",
             link="$stand",
         )
 
-        manifest = Manifest(
+        manifest = em_models.Manifest(
             uuid=sys_uuid.UUID("44444444-4444-4444-4444-444444444444"),
             name="stand",
             version="1.0.0",
@@ -619,20 +612,20 @@ class TestElementEngineGetResourceByExportLink:
         """
 
         # First export from element 'foo'
-        foo_element = Element(
+        foo_element = em_models.Element(
             uuid=sys_uuid.UUID("11111111-1111-1111-1111-111111111111"),
             name="foo",
             version="0.2.2",
             link="$foo",
         )
-        resource_foo = Resource(
+        resource_foo = em_models.Resource(
             uuid=sys_uuid.UUID("22222222-2222-2222-2222-222222222222"),
             name="cluster",
             element=foo_element,
             resource_link_prefix="$foo.types.postgres.versions",
             value={"source": "foo"},
         )
-        export_foo = Export(
+        export_foo = em_models.Export(
             uuid=sys_uuid.UUID("33333333-3333-3333-3333-333333333333"),
             name="cluster",
             element=foo_element,
@@ -640,20 +633,20 @@ class TestElementEngineGetResourceByExportLink:
         )
 
         # Second export from element 'bar' with same path structure
-        bar_element = Element(
+        bar_element = em_models.Element(
             uuid=sys_uuid.UUID("44444444-4444-4444-4444-444444444444"),
             name="bar",
             version="0.2.2",
             link="$bar",
         )
-        resource_bar = Resource(
+        resource_bar = em_models.Resource(
             uuid=sys_uuid.UUID("55555555-5555-5555-5555-555555555555"),
             name="cluster",
             element=bar_element,
             resource_link_prefix="$bar.types.postgres.versions",
             value={"source": "bar"},
         )
-        export_bar = Export(
+        export_bar = em_models.Export(
             uuid=sys_uuid.UUID("66666666-6666-6666-6666-666666666666"),
             name="cluster",
             element=bar_element,
@@ -661,14 +654,14 @@ class TestElementEngineGetResourceByExportLink:
         )
 
         # Import element 'baz' importing from 'bar'
-        baz_element = Element(
+        baz_element = em_models.Element(
             uuid=sys_uuid.UUID("77777777-7777-7777-7777-777777777777"),
             name="baz",
             version="1.0.0",
             link="$baz",
         )
 
-        manifest = Manifest(
+        manifest = em_models.Manifest(
             uuid=sys_uuid.UUID("88888888-8888-8888-8888-888888888888"),
             name="test_manifest",
             version="1.0.0",
@@ -710,47 +703,47 @@ class TestElementEngineGetResourceByExportLink:
         not storage one.
         """
 
-        export_element = Element(
+        export_element = em_models.Element(
             uuid=sys_uuid.UUID("11111111-1111-1111-1111-111111111111"),
             name="test_export_node_1",
             version="0.1.0",
             link="$test_export_node_1",
         )
-        compute_resource = Resource(
+        compute_resource = em_models.Resource(
             uuid=sys_uuid.UUID("22222222-2222-2222-2222-222222222222"),
             name="test_node",
             element=export_element,
             resource_link_prefix="$test_export_node_1.$core.compute.nodes",
             value={"type": "compute"},
         )
-        compute_export = Export(
+        compute_export = em_models.Export(
             uuid=sys_uuid.UUID("33333333-3333-3333-3333-333333333333"),
             name="compute_export",
             element=export_element,
             link="$test_export_node_1.$core.compute.nodes.$test_node",
         )
-        storage_resource = Resource(
+        storage_resource = em_models.Resource(
             uuid=sys_uuid.UUID("44444444-4444-4444-4444-444444444444"),
             name="test_node",
             element=export_element,
             resource_link_prefix="$test_export_node_1.$core.storage.volumes",
             value={"type": "storage"},
         )
-        storage_export = Export(
+        storage_export = em_models.Export(
             uuid=sys_uuid.UUID("55555555-5555-5555-5555-555555555555"),
             name="storage_export",
             element=export_element,
             link="$test_export_node_1.$core.storage.volumes.$test_node",
         )
 
-        import_element = Element(
+        import_element = em_models.Element(
             uuid=sys_uuid.UUID("66666666-6666-6666-6666-666666666666"),
             name="consumer",
             version="1.0.0",
             link="$consumer",
         )
 
-        manifest = Manifest(
+        manifest = em_models.Manifest(
             uuid=sys_uuid.UUID("77777777-7777-7777-7777-777777777777"),
             name="test_manifest",
             version="1.0.0",
@@ -776,9 +769,9 @@ class TestElementEngineGetResourceByExportLink:
 class TestElementIncorrectStatusesView:
     def test_actualize_status_uses_passed_session(self):
         session = mock.MagicMock()
-        view = ElementIncorrectStatusesView(
+        view = em_models.ElementIncorrectStatusesView(
             uuid=sys_uuid.uuid4(),
-            actual_status=Status.IN_PROGRESS.value,
+            actual_status=em_models.Status.IN_PROGRESS.value,
         )
 
         view.actualize_status(session)
@@ -795,18 +788,24 @@ class TestManifestTags:
     def test_copies_tags(self, monkeypatch, tags, operation):
         from restalchemy.storage.sql import orm
 
-        manifest = Manifest(name="test-element", version="2.0.0", tags=tags)
-        old_element = Element(name=manifest.name, version="1.0.0", tags=["old"])
+        manifest = em_models.Manifest(name="test-element", version="2.0.0", tags=tags)
+        old_element = em_models.Element(
+            name=manifest.name, version="1.0.0", tags=["old"]
+        )
         monkeypatch.setattr(
             orm.ObjectCollection,
             "get_one_or_none",
             lambda *args, **kwargs: old_element if operation == "upgrade" else None,
         )
-        monkeypatch.setattr(element_engine, "load_from_database", lambda: None)
-        monkeypatch.setattr(element_engine, "add_element", lambda element: None)
-        monkeypatch.setattr(Element, "save", lambda *args, **kwargs: None)
         monkeypatch.setattr(
-            Manifest, "apply_element", lambda self, element: (self, element)
+            em_models.element_engine, "load_from_database", lambda: None
+        )
+        monkeypatch.setattr(
+            em_models.element_engine, "add_element", lambda element: None
+        )
+        monkeypatch.setattr(em_models.Element, "save", lambda *args, **kwargs: None)
+        monkeypatch.setattr(
+            em_models.Manifest, "apply_element", lambda self, element: (self, element)
         )
 
         _, element = getattr(manifest, operation)()
@@ -838,31 +837,31 @@ class TestManifestTags:
             with pytest.raises(exceptions.OpenApiValidateException):
                 utils.validate_manifest(data, schema)
 
-    @pytest.mark.parametrize("model", [Manifest, Element])
+    @pytest.mark.parametrize("model", [em_models.Manifest, em_models.Element])
     def test_tags_default_to_empty(self, model):
         assert model(name="test-element", version="1.0.0").tags == []
 
 
 class TestManifestUpgrade:
     def test_upgrade_sets_element_status_to_in_progress(self, monkeypatch):
-        manifest = Manifest(
+        manifest = em_models.Manifest(
             uuid=sys_uuid.uuid4(),
             name="test-element",
             version="2.0.0",
             api_version="v1",
             description="test",
         )
-        element = Element(
+        element = em_models.Element(
             uuid=sys_uuid.uuid4(),
             name="test-element",
             version="1.0.0",
             api_version="v1",
             description="test",
-            status=Status.ACTIVE.value,
+            status=em_models.Status.ACTIVE.value,
         )
 
         def fake_get_one_or_none(self, *args, **kwargs):
-            if self.model_cls is Element:
+            if self.model_cls is em_models.Element:
                 return element
             raise NotImplementedError
 
@@ -871,15 +870,17 @@ class TestManifestUpgrade:
         monkeypatch.setattr(
             orm.ObjectCollection, "get_one_or_none", fake_get_one_or_none
         )
-        monkeypatch.setattr(element_engine, "load_from_database", lambda: None)
-        monkeypatch.setattr(Element, "save", lambda *args, **kwargs: None)
         monkeypatch.setattr(
-            Manifest, "apply_element", lambda self, element: (self, element)
+            em_models.element_engine, "load_from_database", lambda: None
+        )
+        monkeypatch.setattr(em_models.Element, "save", lambda *args, **kwargs: None)
+        monkeypatch.setattr(
+            em_models.Manifest, "apply_element", lambda self, element: (self, element)
         )
 
         manifest.upgrade()
 
-        assert element.status == Status.IN_PROGRESS.value
+        assert element.status == em_models.Status.IN_PROGRESS.value
 
 
 class TestManifestApplyResources:
@@ -888,10 +889,10 @@ class TestManifestApplyResources:
 
         from exordos_core.elements.dm import models as em_models
 
-        element = Element(name="app", version="1.0.0")
+        element = em_models.Element(name="app", version="1.0.0")
         prefix = "$app.test.resources"
         original = [
-            Resource(
+            em_models.Resource(
                 element=element,
                 name=name,
                 resource_link_prefix=prefix,
@@ -902,7 +903,7 @@ class TestManifestApplyResources:
         rows = [dict(resource) for resource in original]
         for row in rows:
             row["element"] = str(element.uuid)
-        manifest = Manifest(
+        manifest = em_models.Manifest(
             name="app",
             version="1.0.1",
             resources={prefix: {"kept": {"content": "new"}}},
@@ -921,11 +922,15 @@ class TestManifestApplyResources:
         )
         resolver = mock.Mock(full_link_original=prefix)
         monkeypatch.setattr(em_models, "LinkResolver", lambda **kwargs: resolver)
-        monkeypatch.setattr(Resource, "validate_value_update", lambda *args: None)
-        saved, deleted = [], []
-        monkeypatch.setattr(Resource, "save", lambda resource: saved.append(resource))
         monkeypatch.setattr(
-            Resource, "delete", lambda resource: deleted.append(resource)
+            em_models.Resource, "validate_value_update", lambda *args: None
+        )
+        saved, deleted = [], []
+        monkeypatch.setattr(
+            em_models.Resource, "save", lambda resource: saved.append(resource)
+        )
+        monkeypatch.setattr(
+            em_models.Resource, "delete", lambda resource: deleted.append(resource)
         )
         engine = mock.Mock()
         monkeypatch.setattr(em_models, "element_engine", engine)
@@ -935,7 +940,7 @@ class TestManifestApplyResources:
         assert [resource.uuid for resource in saved] == [original[0].uuid]
         assert saved[0].value == {"content": "new"}
         assert [resource.uuid for resource in deleted] == [original[1].uuid]
-        assert all(type(resource) is Resource for resource in saved + deleted)
+        assert all(type(resource) is em_models.Resource for resource in saved + deleted)
         assert all(resource.element is element for resource in saved + deleted)
         engine.delete_resource.assert_called_once_with(deleted[0])
         filters = table.select.call_args.kwargs["filters"]
@@ -946,13 +951,13 @@ class TestElementEngineLoadElements:
     """Tests for ElementEngine.load_elements()."""
 
     def test_loads_elements_without_their_resources(self, monkeypatch):
-        engine = ElementEngine()
-        element = Element(name="dbaas", version="0.2.2")
+        engine = em_models.ElementEngine()
+        element = em_models.Element(name="dbaas", version="0.2.2")
         queried = []
 
         def fake_get_all(self, *args, **kwargs):
             queried.append(self.model_cls)
-            return [element] if self.model_cls is Element else []
+            return [element] if self.model_cls is em_models.Element else []
 
         from restalchemy.storage.sql import orm
 
@@ -960,13 +965,13 @@ class TestElementEngineLoadElements:
 
         engine.load_elements()
 
-        assert queried == [Element]
+        assert queried == [em_models.Element]
         assert engine.get_element("$dbaas") is element
         assert engine.get_resources() == []
 
     def test_drops_previously_loaded_elements(self, monkeypatch):
-        engine = ElementEngine()
-        engine.add_element(Element(name="stale", version="0.1.0"))
+        engine = em_models.ElementEngine()
+        engine.add_element(em_models.Element(name="stale", version="0.1.0"))
 
         from restalchemy.storage.sql import orm
 
@@ -982,17 +987,17 @@ class TestElementEngineLoadFromDatabase:
 
     ELEMENT_UUID = sys_uuid.UUID("11111111-1111-1111-1111-111111111111")
 
-    def _element(self) -> Element:
-        return Element(
+    def _element(self) -> em_models.Element:
+        return em_models.Element(
             uuid=self.ELEMENT_UUID,
             name="dbaas",
             version="0.2.2",
             link="$dbaas",
         )
 
-    def _resource(self, number: int) -> Resource:
+    def _resource(self, number: int) -> em_models.Resource:
         # Every row restores its own copy of the element, like the ORM does.
-        return Resource(
+        return em_models.Resource(
             uuid=sys_uuid.UUID(int=number),
             name=f"res_{number}",
             element=self._element(),
@@ -1005,7 +1010,7 @@ class TestElementEngineLoadFromDatabase:
 
         from exordos_core.elements.dm import models as em_models
 
-        engine = ElementEngine()
+        engine = em_models.ElementEngine()
         element = self._element()
         rows = [dict(self._resource(number)) for number in range(1, 3)]
         for row in rows:
@@ -1021,13 +1026,13 @@ class TestElementEngineLoadFromDatabase:
         ]
 
         def fake_get_all(collection, **kwargs):
-            if collection.model_cls is Element:
+            if collection.model_cls is em_models.Element:
                 return [element]
             if collection.model_cls is em_models._EngineImport:
                 assert kwargs == {}
                 assert len(engine.get_resources()) == 2
                 return imports
-            assert collection.model_cls not in (Resource, em_models.Import)
+            assert collection.model_cls not in (em_models.Resource, em_models.Import)
             return []
 
         monkeypatch.setattr(orm.ObjectCollection, "get_all", fake_get_all)
@@ -1070,16 +1075,16 @@ class TestElementEngineLoadFromDatabase:
 
         from exordos_core.elements.dm import models as em_models
 
-        engine = ElementEngine()
+        engine = em_models.ElementEngine()
         element = self._element()
         rows = [dict(self._resource(number)) for number in range(1, 6)]
         for row in rows:
             row["element"] = str(element.uuid)
 
         def fake_get_all(self, **kwargs):
-            if self.model_cls is Element:
+            if self.model_cls is em_models.Element:
                 return [element]
-            assert self.model_cls is not Resource
+            assert self.model_cls is not em_models.Resource
             return []
 
         monkeypatch.setattr(orm.ObjectCollection, "get_all", fake_get_all)
@@ -1094,7 +1099,7 @@ class TestElementEngineLoadFromDatabase:
 
         resources = engine.get_resources()
         assert [r.uuid for r in resources] == [r["uuid"] for r in rows]
-        assert all(type(r) is Resource for r in resources)
+        assert all(type(r) is em_models.Resource for r in resources)
         assert all(r.element is element for r in resources)
         assert not any(r.is_dirty() for r in resources)
         assert all(r._saved for r in resources)
@@ -1111,4 +1116,4 @@ class TestElementEngineLoadFromDatabase:
         assert not properties["element"].is_prefetch()
         assert properties["target_resource"].is_prefetch()
         assert properties["actual_resource"].is_prefetch()
-        assert Resource.properties.properties["element"].is_prefetch()
+        assert em_models.Resource.properties.properties["element"].is_prefetch()
