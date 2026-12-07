@@ -34,7 +34,7 @@ jobs:
         uses: astral-sh/setup-uv@v7
       - name: Install tox-uv
         run: uv tool install tox --with tox-uv
-      - name: ruff
+      - name: Lint Python
         run: |
           tox -e ruff-check
   Tests:
