@@ -2,14 +2,13 @@
 #    Licensed under the Apache License, Version 2.0 (the "License")
 
 import datetime
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest import mock
 import uuid
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives import serialization
-from cryptography.x509.oid import ExtendedKeyUsageOID
+from cryptography.x509 import oid
 from gcl_sdk.agents.universal.dm import models
 import pytest
 from restalchemy.storage import exceptions as ra_exc
@@ -20,7 +19,7 @@ from exordos_core.common import exceptions
 from exordos_core.common import spiffe
 from exordos_core.secret.builders import service
 from exordos_core.secret.dm import models as secrets
-from exordos_core.user_api.secret.api.controllers import CertificatesController
+from exordos_core.user_api.secret.api import controllers as secret_controllers
 
 IDENTITY = "spiffe://example.org/services/test"
 
@@ -57,8 +56,8 @@ def issuer():
         authorities[entry.uuid] = entry
 
     with (
-        patch.object(storage.SPIFFEAuthority, "objects") as objects,
-        patch.object(storage.SPIFFEAuthority, "insert", insert),
+        mock.patch.object(storage.SPIFFEAuthority, "objects") as objects,
+        mock.patch.object(storage.SPIFFEAuthority, "insert", insert),
     ):
         objects.get_one.side_effect = lookup
         yield authorities
@@ -87,8 +86,8 @@ def test_issue_svid_and_renew_with_same_authority(issuer):
     assert set(
         leaf.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
     ) == {
-        ExtendedKeyUsageOID.CLIENT_AUTH,
-        ExtendedKeyUsageOID.SERVER_AUTH,
+        oid.ExtendedKeyUsageOID.CLIENT_AUTH,
+        oid.ExtendedKeyUsageOID.SERVER_AUTH,
     }
     assert leaf.not_valid_after_utc - datetime.datetime.now(
         datetime.timezone.utc
@@ -148,7 +147,7 @@ def test_builder_waits_for_current_issuance_request(change):
         overcome_threshold=True,
     )
     builder = service.CertificateBuilder()
-    with patch.object(service.Certificate, "save"):
+    with mock.patch.object(service.Certificate, "save"):
         builder.actualize_outdated_instance(current, stale)
         assert current.status == "IN_PROGRESS"
         assert (current.key, current.cert, current.expiration_at) == (None, None, None)
@@ -208,7 +207,7 @@ def test_authorities_are_shared_only_within_project_and_domain(issuer):
     ],
 )
 def test_reject_invalid_identity(identity):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^SPIFFE ID "):
         spiffe.trust_domain(identity)
 
 
@@ -266,7 +265,7 @@ def test_reject_foreign_or_expiring_authority():
 def test_api_rejects_invalid_spiffe_request(change):
     value = resource(**change).value
     with pytest.raises(exceptions.ValidateException):
-        CertificatesController._validate_certificate(value)
+        secret_controllers.CertificatesController._validate_certificate(value)
 
 
 def test_method_roundtrip_and_target_fields():
@@ -287,7 +286,7 @@ def test_method_roundtrip_and_target_fields():
     }
     assert "method" in instance.get_resource_target_fields()
     assert not {"cert", "key"} & instance.get_resource_target_fields()
-    CertificatesController._validate_certificate(
+    secret_controllers.CertificatesController._validate_certificate(
         {k: v for k, v in value.items() if k not in ("key", "cert")}
     )
 
@@ -296,19 +295,21 @@ def test_backend_renews_only_near_expiry_and_does_not_revoke_ca(issuer):
     target = resource()
     stored = backend.CertBotBackendClient._spiffe_certificate(target)
     with (
-        patch.object(
+        mock.patch.object(
             backend.acme,
             "get_or_create_client_private_key",
             side_effect=PermissionError("ACME key is inaccessible"),
         ) as acme_key,
-        patch.object(backend.acme, "create_cert") as acme_issue,
-        patch.object(backend.acme, "renew_cert") as acme_renew,
-        patch.object(backend.acme, "revoke_cert") as acme_revoke,
-        patch.object(storage.Certificate, "objects") as objects,
-        patch.object(storage.Certificate, "update"),
-        patch.object(storage.Certificate, "delete"),
+        mock.patch.object(backend.acme, "create_cert") as acme_issue,
+        mock.patch.object(backend.acme, "renew_cert") as acme_renew,
+        mock.patch.object(backend.acme, "revoke_cert") as acme_revoke,
+        mock.patch.object(storage.Certificate, "objects") as objects,
+        mock.patch.object(storage.Certificate, "update"),
+        mock.patch.object(storage.Certificate, "delete"),
     ):
-        client = backend.CertBotBackendClient(MagicMock(), "a@example.org", "/unused")
+        client = backend.CertBotBackendClient(
+            mock.MagicMock(), "a@example.org", "/unused"
+        )
         objects.get_one.return_value = stored
         original_key = stored.pkey
         unchanged = client.update(target)
@@ -420,14 +421,18 @@ def test_svids_authenticate_with_openssl_mtls(tmp_path, foreign_client):
     ["example.org/path", "example.org/", "user@example.org", "example.org:443"],
 )
 def test_ca_rejects_non_domain_input(domain):
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError, match="^SPIFFE (ID|authority) requires a .*trust domain"
+    ):
         spiffe.create_authority(domain)
 
 
 @pytest.mark.parametrize("days", [0, 366, True, 1.5])
 def test_rejects_invalid_lifetime(days):
     ca = spiffe.create_authority("example.org")
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError, match="SPIFFE validity_days must be between 1 and 365"
+    ):
         spiffe.issue_certificate(ca.key, ca.cert, IDENTITY, days)
 
 
@@ -436,7 +441,7 @@ def test_short_lifetimes_validate_and_renew_before_expiration(issuer, days):
     target = resource(
         method={"kind": "spiffe", "spiffe_id": IDENTITY, "validity_days": days}
     )
-    CertificatesController._validate_certificate(target.value)
+    secret_controllers.CertificatesController._validate_certificate(target.value)
     instance = secrets.Certificate(
         uuid=target.uuid,
         project_id=uuid.UUID(target.value["project_id"]),
@@ -463,7 +468,7 @@ def test_boolean_lifetime_is_rejected_at_model_and_api_boundary():
     with pytest.raises(ValueError, match="boolean"):
         secrets.SPIFFECertificateMethod(spiffe_id=IDENTITY, validity_days=True)
     with pytest.raises(exceptions.ValidateException):
-        CertificatesController._validate_certificate(
+        secret_controllers.CertificatesController._validate_certificate(
             resource(
                 method={"kind": "spiffe", "spiffe_id": IDENTITY, "validity_days": True},
                 expiration_threshold=0,
@@ -481,10 +486,10 @@ def test_spiffe_to_dns_requires_domains_at_api_and_model_boundaries():
         method=secrets.SPIFFECertificateMethod(spiffe_id=IDENTITY),
     )
     with pytest.raises(exceptions.ValidateException, match="at least one domain"):
-        CertificatesController._validate_certificate(
+        secret_controllers.CertificatesController._validate_certificate(
             {"method": {"kind": "dns_core"}}, current
         )
-    CertificatesController._validate_certificate(
+    secret_controllers.CertificatesController._validate_certificate(
         {"method": {"kind": "dns_core"}, "domains": ["example.org"]}, current
     )
     with pytest.raises(ValueError, match="at least one domain"):
@@ -513,24 +518,26 @@ def test_spiffe_to_dns_replaces_row_without_deleting_old_certificate(
         domains=["example.org"],
     )
     with (
-        patch.object(backend.acme, "get_or_create_client_private_key"),
-        patch.object(backend.CertBotBackendClient, "_get_or_create_acme_client"),
-        patch.object(
+        mock.patch.object(backend.acme, "get_or_create_client_private_key"),
+        mock.patch.object(backend.CertBotBackendClient, "_get_or_create_acme_client"),
+        mock.patch.object(
             backend.acme,
             "create_cert",
             return_value=(replacement.key, replacement.csr, replacement.cert),
         ),
-        patch.object(storage.Certificate, "objects") as objects,
-        patch.object(
+        mock.patch.object(storage.Certificate, "objects") as objects,
+        mock.patch.object(
             storage.Certificate,
             "update",
             side_effect=RuntimeError("persist failed") if persist_fails else None,
         ) as update,
-        patch.object(storage.Certificate, "delete") as delete,
-        patch.object(storage.Certificate, "save") as save,
+        mock.patch.object(storage.Certificate, "delete") as delete,
+        mock.patch.object(storage.Certificate, "save") as save,
     ):
         objects.get_one.return_value = stored
-        client = backend.CertBotBackendClient(MagicMock(), "a@example.org", "/unused")
+        client = backend.CertBotBackendClient(
+            mock.MagicMock(), "a@example.org", "/unused"
+        )
         if persist_fails:
             with pytest.raises(RuntimeError, match="persist failed"):
                 client.update(changed)

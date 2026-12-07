@@ -20,9 +20,7 @@ import os
 import tempfile
 import threading
 import typing as tp
-from typing import Any
-from typing import Generator
-from urllib.parse import urlparse
+from urllib import parse
 import uuid as sys_uuid
 from wsgiref import simple_server as wsgiref_simple_server
 
@@ -49,8 +47,6 @@ from exordos_core.common import utils
 from exordos_core.common.dm import targets as ct
 from exordos_core.compute import constants as nc
 from exordos_core.compute.dm import models as node_models
-from exordos_core.compute.dm.models import Network
-from exordos_core.compute.dm.models import Subnet
 from exordos_core.compute.node_set.dm import models as node_set_models
 from exordos_core.config import constants as cc
 from exordos_core.config.dm import models as conf_models
@@ -1277,7 +1273,7 @@ def default_node(
 def default_network(
     user_api_client: iam_clients.GenesisCoreTestRESTClient,
     auth_user_admin: iam_clients.GenesisCoreAuth,
-) -> Generator[Network, Any, None]:
+) -> tp.Generator[node_models.Network, tp.Any, None]:
     uuid = sys_uuid.UUID("00000000-1112-0100-0000-000000000000")
     network = node_models.Network(
         uuid=uuid,
@@ -1294,7 +1290,7 @@ def default_subnet(
     default_network: node_models.Network,
     user_api_client: iam_clients.GenesisCoreTestRESTClient,
     auth_user_admin: iam_clients.GenesisCoreAuth,
-) -> Generator[Subnet, Any, None]:
+) -> tp.Generator[node_models.Subnet, tp.Any, None]:
     uuid = sys_uuid.UUID("00000000-1112-0130-0000-000000000000")
     subnet = node_models.Subnet(
         uuid=uuid,
@@ -1311,7 +1307,7 @@ def default_subnet(
 def default_machine_agent(
     user_api_client: iam_clients.GenesisCoreTestRESTClient,
     auth_user_admin: iam_clients.GenesisCoreAuth,
-) -> Generator[Any, Any, None]:
+) -> tp.Generator[tp.Any, tp.Any, None]:
     uuid = sys_uuid.UUID("00000000-1112-0100-0000-000000000211")
     agent = sdk_ua_models.UniversalAgent(
         uuid=uuid,
@@ -1330,7 +1326,7 @@ def default_machine_agent(
 def default_pool_builder(
     user_api_client: iam_clients.GenesisCoreTestRESTClient,
     auth_user_admin: iam_clients.GenesisCoreAuth,
-) -> Generator[Any, Any, None]:
+) -> tp.Generator[tp.Any, tp.Any, None]:
     uuid = sys_uuid.UUID("00000000-1112-0100-0000-000000000322")
     agent = sdk_ua_models.UniversalAgent(
         uuid=uuid,
@@ -1360,7 +1356,7 @@ def setup_db_for_worker(worker_id):
         test_utils.RestServiceTestCase.shutdown_engine()
         return
 
-    parsed = urlparse(db_uri)
+    parsed = parse.urlparse(db_uri)
     worker_db_name_with_slash = f"{parsed.path}_{worker_id}"
     worker_db_name = worker_db_name_with_slash.strip("/")
     db_type = parsed.scheme
@@ -1456,27 +1452,25 @@ def self_signed_cert():
     """Generates self signed certificate for a hostname, and optional IP addresses."""
 
     def factory(hostname, ip_addresses=None, key=None):
-        from datetime import datetime
-        from datetime import timedelta
-        from datetime import timezone
+        import datetime
         import ipaddress
 
         from cryptography import x509
-        from cryptography.hazmat.backends import default_backend
+        from cryptography.hazmat import backends
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric import rsa
-        from cryptography.x509.oid import NameOID
+        from cryptography.x509 import oid
 
         # Generate our key
         if key is None:
             key = rsa.generate_private_key(
                 public_exponent=65537,
                 key_size=2048,
-                backend=default_backend(),
+                backend=backends.default_backend(),
             )
 
-        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, hostname)])
+        name = x509.Name([x509.NameAttribute(oid.NameOID.COMMON_NAME, hostname)])
 
         # best practice seem to be to include the hostname in the SAN, which *SHOULD* mean COMMON_NAME is ignored.
         alt_names = [x509.DNSName(hostname)]
@@ -1494,7 +1488,7 @@ def self_signed_cert():
 
         # path_len=0 means this cert can only sign itself, not other certs.
         basic_contraints = x509.BasicConstraints(ca=True, path_length=0)
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
         cert = (
             x509.CertificateBuilder()
             .subject_name(name)
@@ -1502,10 +1496,10 @@ def self_signed_cert():
             .public_key(key.public_key())
             .serial_number(1000)
             .not_valid_before(now)
-            .not_valid_after(now + timedelta(days=10 * 365))
+            .not_valid_after(now + datetime.timedelta(days=10 * 365))
             .add_extension(basic_contraints, False)
             .add_extension(san, False)
-            .sign(key, hashes.SHA256(), default_backend())
+            .sign(key, hashes.SHA256(), backends.default_backend())
         )
         cert_pem = cert.public_bytes(encoding=serialization.Encoding.PEM)
         key_pem = key.private_bytes(

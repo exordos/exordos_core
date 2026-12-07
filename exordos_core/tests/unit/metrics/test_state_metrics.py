@@ -15,11 +15,11 @@
 #    under the License.
 
 import contextlib
-import uuid as sys_uuid
 from unittest import mock
+import uuid as sys_uuid
 
-from exordos_core.metrics.collectors import base
 from exordos_core.metrics import service
+from exordos_core.metrics.collectors import base
 from exordos_core.metrics.collectors import compute
 from exordos_core.metrics.collectors import elements
 

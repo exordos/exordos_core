@@ -14,8 +14,8 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 import contextlib
-import uuid
 from unittest import mock
+import uuid
 
 from exordos_core.config import service
 

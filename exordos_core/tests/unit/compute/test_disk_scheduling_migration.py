@@ -17,15 +17,18 @@
 import importlib.util
 import json
 import os
-from pathlib import Path
+import pathlib
 import uuid
 
 from gcl_sdk.infra import constants as ic
 import psycopg
-from psycopg.rows import dict_row
+from psycopg import rows as psycopg_rows
 import pytest
 
-PATH = Path(__file__).parents[4] / "migrations/0006-disk-scheduling-resources-96f43b.py"
+PATH = (
+    pathlib.Path(__file__).parents[4]
+    / "migrations/0006-disk-scheduling-resources-96f43b.py"
+)
 spec = importlib.util.spec_from_file_location("disk_scheduling_migration", PATH)
 migration = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(migration)
@@ -81,7 +84,7 @@ def test_migration_updates_target_actual_and_persisted_sources():
 
     with psycopg.connect(
         os.environ["EXORDOS_STORAGE_TEST_DB"],
-        row_factory=dict_row,
+        row_factory=psycopg_rows.dict_row,
         options="-c client_encoding=UTF8",
     ) as connection:
         for table, column in (
@@ -269,7 +272,7 @@ def test_full_migration_graph_upgrades_legacy_schema(previous_head):
     try:
         engines.engine_factory.configure_factory(db_url=dsn)
         sdk_engine = migrations.MigrationEngine(
-            str(Path(sdk_migrations.__file__).parent)
+            str(pathlib.Path(sdk_migrations.__file__).parent)
         )
         sdk_engine.apply_migration(sdk_engine.get_latest_migration())
         core_engine = migrations.MigrationEngine(str(PATH.parent))

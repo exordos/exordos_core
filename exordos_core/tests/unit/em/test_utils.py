@@ -18,10 +18,7 @@ import uuid as sys_uuid
 
 import pytest
 
-from exordos_core.elements.dm.utils import Parsed
-from exordos_core.elements.dm.utils import get_element_uuid
-from exordos_core.elements.dm.utils import get_project_id
-from exordos_core.elements.dm.utils import parse_variable
+from exordos_core.elements.dm import utils as em_utils
 
 
 def test_get_element_uuid():
@@ -30,7 +27,7 @@ def test_get_element_uuid():
     element_version = "1.0.0"
 
     # When
-    result = get_element_uuid(element_name, element_version)
+    result = em_utils.get_element_uuid(element_name, element_version)
 
     # Then
     assert isinstance(result, sys_uuid.UUID)
@@ -43,8 +40,8 @@ def test_get_element_uuid_consistency():
     element_version = "1.0.0"
 
     # When
-    result1 = get_element_uuid(element_name, element_version)
-    result2 = get_element_uuid(element_name, element_version)
+    result1 = em_utils.get_element_uuid(element_name, element_version)
+    result2 = em_utils.get_element_uuid(element_name, element_version)
 
     # Then
     assert result1 == result2
@@ -58,8 +55,8 @@ def test_get_element_uuid_different_params():
     element_version2 = "1.0.0"
 
     # When
-    result1 = get_element_uuid(element_name1, element_version1)
-    result2 = get_element_uuid(element_name2, element_version2)
+    result1 = em_utils.get_element_uuid(element_name1, element_version1)
+    result2 = em_utils.get_element_uuid(element_name2, element_version2)
 
     # Then
     assert result1 != result2
@@ -71,7 +68,7 @@ def test_get_element_uuid_with_special_chars():
     element_version = "1.0.0"
 
     # When
-    result = get_element_uuid(element_name, element_version)
+    result = em_utils.get_element_uuid(element_name, element_version)
 
     # Then
     assert isinstance(result, sys_uuid.UUID)
@@ -80,7 +77,7 @@ def test_get_element_uuid_with_special_chars():
 
 def test_get_project_id():
     # When
-    result = get_project_id()
+    result = em_utils.get_project_id()
 
     # Then
     assert isinstance(result, sys_uuid.UUID)
@@ -89,8 +86,8 @@ def test_get_project_id():
 
 def test_get_project_id_consistency():
     # When
-    result1 = get_project_id()
-    result2 = get_project_id()
+    result1 = em_utils.get_project_id()
+    result2 = em_utils.get_project_id()
 
     # Then
     assert result1 == result2
@@ -102,7 +99,7 @@ def test_get_project_id_consistency():
         # Resource Type
         [
             "$core.configs",
-            Parsed(
+            em_utils.Parsed(
                 input_string="$core.configs",
                 element_name="core",
                 is_resource_type=True,
@@ -111,7 +108,7 @@ def test_get_project_id_consistency():
         ],
         [
             "$core.vs.vars",
-            Parsed(
+            em_utils.Parsed(
                 input_string="$core.vs.vars",
                 element_name="core",
                 is_resource_type=True,
@@ -120,7 +117,7 @@ def test_get_project_id_consistency():
         ],
         [
             "$core.vs.ps.cs",
-            Parsed(
+            em_utils.Parsed(
                 input_string="$core.vs.ps.cs",
                 element_name="core",
                 is_resource_type=True,
@@ -129,7 +126,7 @@ def test_get_project_id_consistency():
         ],
         [
             "$core.vs.vars.default_replicas:",
-            Parsed(
+            em_utils.Parsed(
                 input_string="$core.vs.vars.default_replicas:",
                 element_name="core",
                 is_resource_type=True,
@@ -139,7 +136,7 @@ def test_get_project_id_consistency():
         # Vars
         [
             "$core.vs.vars.$default_replicas:value",
-            Parsed(
+            em_utils.Parsed(
                 input_string="$core.vs.vars.$default_replicas:value",
                 element_name="core",
                 is_variable=True,
@@ -152,7 +149,7 @@ def test_get_project_id_consistency():
         ],
         [
             "$core.dns.domains.$local_domain:uuid",
-            Parsed(
+            em_utils.Parsed(
                 input_string="$core.dns.domains.$local_domain:uuid",
                 element_name="core",
                 is_variable=True,
@@ -166,7 +163,7 @@ def test_get_project_id_consistency():
         # # Imports, Exports
         [
             "$core.vs.vars.$default_ram",
-            Parsed(
+            em_utils.Parsed(
                 input_string="$core.vs.vars.$default_ram",
                 element_name="core",
                 is_resource=True,
@@ -178,7 +175,7 @@ def test_get_project_id_consistency():
         # Invalid
         [
             "$core.vs.vars.default_replicas:value",
-            Parsed(
+            em_utils.Parsed(
                 valid=False,
                 error="Not found resource",
                 input_string="$core.vs.vars.default_replicas:value",
@@ -186,20 +183,25 @@ def test_get_project_id_consistency():
         ],
         [
             "core.compute.sets",
-            Parsed(
+            em_utils.Parsed(
                 valid=False, error="Invalid format", input_string="core.compute.sets"
             ),
         ],
         [
             "not_a_variable",
-            Parsed(valid=False, error="Invalid format", input_string="not_a_variable"),
+            em_utils.Parsed(
+                valid=False, error="Invalid format", input_string="not_a_variable"
+            ),
         ],
-        ["", Parsed(valid=False, error="Invalid format", input_string="")],
-        ["$", Parsed(valid=False, error="Invalid format", input_string="$")],
-        ["$core", Parsed(valid=False, error="Invalid format", input_string="$core")],
+        ["", em_utils.Parsed(valid=False, error="Invalid format", input_string="")],
+        ["$", em_utils.Parsed(valid=False, error="Invalid format", input_string="$")],
+        [
+            "$core",
+            em_utils.Parsed(valid=False, error="Invalid format", input_string="$core"),
+        ],
     ],
 )
 def test_parse_variable(input_str: str, required_result):
-    result = parse_variable(input_str)
+    result = em_utils.parse_variable(input_str)
 
     assert result == required_result

@@ -1,7 +1,7 @@
 #    Copyright 2026 Genesis Corporation.
 #    Licensed under the Apache License, Version 2.0 (the "License").
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent import futures
 import datetime
 import hashlib
 
@@ -289,7 +289,7 @@ def test_conflict_rechecked_at_confirmation(
 def test_concurrent_confirmation_only_succeeds_once(workspace):
     assert request(workspace).status_code == 202
     code = pending_code(workspace)
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with futures.ThreadPoolExecutor(max_workers=2) as pool:
         results = list(
             pool.map(
                 lambda _: (

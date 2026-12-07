@@ -14,7 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from types import SimpleNamespace
+import types
 from unittest import mock
 import uuid as sys_uuid
 
@@ -63,7 +63,7 @@ class TestPoolBuilderUpdateMachineStatus:
         self.project_id = sys_uuid.uuid4()
         self.pool = sys_uuid.uuid4()
         # The machine is marked `IN_PROGRESS` by the node builder on update
-        self.machine = SimpleNamespace(
+        self.machine = types.SimpleNamespace(
             uuid=self.uuid,
             image="image",
             target_power_state=PS.ON.value,

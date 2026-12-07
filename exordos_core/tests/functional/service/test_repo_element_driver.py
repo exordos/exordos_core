@@ -281,7 +281,7 @@ class TestRepoEmBackendClientList:
 
     def test_list_raises_on_wrong_kind(self, backend_client, user_api):
         """_list should raise ValueError for unsupported kind."""
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Unsupported kind wrong_kind"):
             backend_client.list("wrong_kind")
 
 

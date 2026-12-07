@@ -19,10 +19,10 @@ the SHA-256 values from the corresponding npm distribution. The runtime retains
 its bundled dependency notices; both files are copied into the generated site.
 """
 
-from contextlib import closing
+import contextlib
 import hashlib
-from http.client import HTTPSConnection
-from pathlib import Path
+from http import client
+import pathlib
 
 VERSION = "11.17.2"
 FILES = {
@@ -38,10 +38,14 @@ FILES = {
 
 
 def main() -> None:
-    destination = Path(__file__).resolve().parents[1] / "docs/javascripts/vendor"
+    destination = (
+        pathlib.Path(__file__).resolve().parents[1] / "docs/javascripts/vendor"
+    )
     destination.mkdir(parents=True, exist_ok=True)
     for filename, (source, expected) in FILES.items():
-        with closing(HTTPSConnection("unpkg.com", timeout=30)) as connection:
+        with contextlib.closing(
+            client.HTTPSConnection("unpkg.com", timeout=30)
+        ) as connection:
             connection.request("GET", f"/mermaid@{VERSION}/{source}")
             response = connection.getresponse()
             if response.status != 200:

@@ -15,8 +15,7 @@
 #    under the License.
 
 import typing as tp
-from urllib.parse import urljoin
-from urllib.parse import urlparse
+from urllib import parse
 
 import bazooka
 from requests import auth as requests_auth
@@ -55,7 +54,7 @@ class NginxProxyRepoDriver(base.AbstractProxyRepoDriver):
     @staticmethod
     def _validate_url(url: str) -> None:
         """Validate repository URL scheme to prevent SSRF attacks."""
-        parsed = urlparse(url)
+        parsed = parse.urlparse(url)
         if parsed.scheme not in _ALLOWED_SCHEMES:
             raise ValueError(
                 f"Unsupported URL scheme: {parsed.scheme!r}. "
@@ -80,8 +79,10 @@ class NginxProxyRepoDriver(base.AbstractProxyRepoDriver):
         Builds the full URL using the category and artifact name:
         ``{url}/{name}/{version}/{category}/{artifact_name}``.
         """
-        element_base_url = urljoin(self.repo_uri, f"{element_name}/{element_version}/")
-        return urljoin(element_base_url, f"{category}/{artifact_name}")
+        element_base_url = parse.urljoin(
+            self.repo_uri, f"{element_name}/{element_version}/"
+        )
+        return parse.urljoin(element_base_url, f"{category}/{artifact_name}")
 
     def get_inventory(self) -> dict:
         """Get inventory of the repository."""
@@ -91,13 +92,13 @@ class NginxProxyRepoDriver(base.AbstractProxyRepoDriver):
         self, name: str, version: str = "latest"
     ) -> tuple[repo_models.RepoElement, tp.Collection[repo_models.RepoArtifact]]:
         """Get repository element by name and version."""
-        element_base_url = urljoin(self.repo_uri, f"{name}/{version}/")
+        element_base_url = parse.urljoin(self.repo_uri, f"{name}/{version}/")
         manifest_response = self._client.get(
-            urljoin(element_base_url, f"manifests/{name}.yaml")
+            parse.urljoin(element_base_url, f"manifests/{name}.yaml")
         )
         manifest_response.raise_for_status()
         manifest = yaml.safe_load(manifest_response.text)
-        inventory = self._get(urljoin(element_base_url, "inventory.json"))
+        inventory = self._get(parse.urljoin(element_base_url, "inventory.json"))
 
         element, artifacts = repo_models.RepoElement.from_inventory(
             self._repository, inventory

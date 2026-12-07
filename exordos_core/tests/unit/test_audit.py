@@ -11,14 +11,14 @@
 #    See the License for the specific language governing permissions and
 #    limitations under the License.
 
-from contextlib import ExitStack
+import contextlib
 import datetime
-from importlib import import_module
+import importlib
 from unittest import mock
 import uuid
 
-from oslo_config import cfg
 from gcl_sdk.audit.dm import models as audit_sdk_models
+from oslo_config import cfg
 import pytest
 from restalchemy.storage.sql import orm
 
@@ -45,7 +45,7 @@ from exordos_core.user_api.iam.dm import models as iam
     ],
 )
 def test_resource_audit_identity(module):
-    module = import_module(f"exordos_core.{module}.dm.models")
+    module = importlib.import_module(f"exordos_core.{module}.dm.models")
     for model in vars(module).values():
         if (
             isinstance(model, type)
@@ -158,7 +158,7 @@ def test_api_sender_lifecycle(workers, enabled):
         from exordos_core.cmd import user_api
     conf = mock.MagicMock()
     conf.__getitem__.return_value.workers = workers
-    with ExitStack() as stack:
+    with contextlib.ExitStack() as stack:
         stack.enter_context(mock.patch.object(user_api, "CONF", conf))
         for obj, name in [
             (user_api.config, "parse"),
@@ -275,12 +275,12 @@ def test_data_update_still_records_event(force, sensitive):
 
 
 def test_optional_manifest_config(tmp_path):
-    from pathlib import Path
+    import pathlib
 
     from gcl_sdk.audit import opts
     import yaml
 
-    root = Path(__file__).parents[3]
+    root = pathlib.Path(__file__).parents[3]
     manifest = yaml.safe_load(
         (root / "exordos/manifests/core_audit.yaml.j2").read_text()
     )

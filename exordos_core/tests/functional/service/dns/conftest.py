@@ -14,12 +14,12 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from contextlib import closing
+import contextlib
 import logging
 import os
 import socket
 import subprocess
-from urllib.parse import urlparse
+from urllib import parse
 
 import pytest
 from restalchemy.tests.functional import consts as ra_c
@@ -30,7 +30,7 @@ PDNS_BIN = "/usr/sbin/pdns_server"
 
 
 def find_free_port():
-    with closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as s:
+    with contextlib.closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as s:
         s.bind(("", 0))
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         return s.getsockname()[1]
@@ -38,7 +38,7 @@ def find_free_port():
 
 @pytest.fixture()
 def pdns_server(user_api, tmp_path_factory: pytest.TempPathFactory):
-    result = urlparse(ra_c.get_database_uri())
+    result = parse.urlparse(ra_c.get_database_uri())
     if result.scheme != "postgresql":
         pytest.skip("Only PostgreSQL is supported for PowerDNS tests")
     if not os.path.exists(PDNS_BIN):

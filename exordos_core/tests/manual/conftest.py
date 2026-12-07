@@ -16,7 +16,7 @@
 
 import os
 import typing as tp
-from urllib.parse import urlparse
+from urllib import parse
 import uuid as sys_uuid
 
 from gcl_iam import tokens
@@ -953,7 +953,7 @@ def setup_db_for_worker(worker_id):
         yield
         return
 
-    parsed = urlparse(db_uri)
+    parsed = parse.urlparse(db_uri)
     worker_db_name_with_slash = f"{parsed.path}_{worker_id}"
     worker_db_name = worker_db_name_with_slash.strip("/")
     db_type = parsed.scheme

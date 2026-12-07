@@ -14,9 +14,8 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from types import SimpleNamespace
-from unittest.mock import Mock
-from unittest.mock import patch
+import types
+from unittest import mock
 import uuid
 
 from gcl_sdk.agents.universal.drivers import pool as ua_pool
@@ -28,25 +27,27 @@ from exordos_core.compute.pool.dm import models
 
 @pytest.mark.parametrize("size", [12, 30])
 def test_resize_charges_only_the_pinned_pool(size):
-    service = builder.PoolBuilderService(uuid.uuid4(), Mock())
+    service = builder.PoolBuilderService(uuid.uuid4(), mock.Mock())
     pinned = ua_pool.ThinStoragePool(
         pool_type="dir", name="pinned", capacity_usable=20, capacity_provisioned=10
     )
     other = ua_pool.ThinStoragePool(pool_type="dir", name="other", capacity_usable=1000)
-    volume = SimpleNamespace(
+    volume = types.SimpleNamespace(
         size=size,
         tier="WARM",
         ephemeral=True,
         storage_pool="pinned",
-        pool=SimpleNamespace(storage_pools=[pinned, other]),
+        pool=types.SimpleNamespace(storage_pools=[pinned, other]),
         status="ACTIVE",
-        node_volume=Mock(),
-        save=Mock(),
+        node_volume=mock.Mock(),
+        save=mock.Mock(),
     )
-    actual = SimpleNamespace(size=10)
+    actual = types.SimpleNamespace(size=10)
     fits = size - actual.size <= pinned.available
-    with patch.object(models.MachineVolume, "from_ua_resource", return_value=actual):
-        assert service._can_update_volume(volume, Mock()) is fits
+    with mock.patch.object(
+        models.MachineVolume, "from_ua_resource", return_value=actual
+    ):
+        assert service._can_update_volume(volume, mock.Mock()) is fits
     assert volume.storage_pool == "pinned"
     assert other.capacity_provisioned == 0
     if fits:
@@ -57,14 +58,18 @@ def test_resize_charges_only_the_pinned_pool(size):
 
 
 def test_resize_rejects_duplicate_pool_names():
-    service = builder.PoolBuilderService(uuid.uuid4(), Mock())
+    service = builder.PoolBuilderService(uuid.uuid4(), mock.Mock())
     pools = [
         ua_pool.ThinStoragePool(pool_type="dir", name="duplicate", capacity_usable=size)
         for size in (10, 100)
     ]
-    volume = SimpleNamespace(tier="WARM", ephemeral=True, storage_pool="duplicate")
+    volume = types.SimpleNamespace(
+        tier="WARM", ephemeral=True, storage_pool="duplicate"
+    )
     assert (
-        service._select_storage_pool(SimpleNamespace(storage_pools=pools), volume, 1)
+        service._select_storage_pool(
+            types.SimpleNamespace(storage_pools=pools), volume, 1
+        )
         is None
     )
     assert all(pool.capacity_provisioned == 0 for pool in pools)

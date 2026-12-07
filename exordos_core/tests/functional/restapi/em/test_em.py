@@ -19,7 +19,7 @@ import os
 from gcl_iam.tests.functional import clients as iam_clients
 import yaml
 
-from exordos_core.common.utils import PROJECT_PATH
+from exordos_core.common import utils
 
 
 class TestEmUserApi:
@@ -39,7 +39,11 @@ class TestEmUserApi:
 
         with open(
             os.path.join(
-                PROJECT_PATH, "exordos", "manifests", "examples", "core.element.yaml"
+                utils.PROJECT_PATH,
+                "exordos",
+                "manifests",
+                "examples",
+                "core.element.yaml",
             ),
             "r",
         ) as f:

@@ -646,7 +646,13 @@ class TestUsers(base.BaseIamResourceTest):
                 pytest.raises(bazooka_exc.BaseHTTPException),
                 # auth by phone is not implemented yet
             ),
-            ("invalid_grant_type", "username", pytest.raises(ValueError)),
+            (
+                "invalid_grant_type",
+                "username",
+                pytest.raises(
+                    ValueError, match="Unexpected grant_type: invalid_grant_type"
+                ),
+            ),
             (
                 iam_c.GRANT_TYPE_PASSWORD,
                 "login",
@@ -1284,15 +1290,11 @@ class TestUsers(base.BaseIamResourceTest):
 
         # Test with invalid scope - should get authentication error first
         # The user cannot authenticate, so we get 401 before scope validation
-        with pytest.raises(Exception) as exc_info:
+        with pytest.raises(bazooka_exc.UnauthorizedError):
             regular_user_client.post(
                 url=f"{regular_user_client.endpoint}iam/clients/{str(common_c.ZERO_UUID)}/actions/get_token/invoke",
                 data=service_token_params,
             ).json()
-
-        # Since user cannot authenticate, we get 401 Unauthorized
-        # This is expected behavior - authentication happens before scope validation
-        assert "401" in str(exc_info.value) or "Unauthorized" in str(exc_info.value)
 
         # cleanup
         regular_binding.delete()

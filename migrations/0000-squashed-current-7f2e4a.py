@@ -22,7 +22,7 @@ import uuid as _uuid
 
 from restalchemy.storage.sql import migrations
 
-from exordos_core.common.constants import ZERO_UUID
+from exordos_core.common import constants
 
 LOG = logging.getLogger(__name__)
 
@@ -64,7 +64,7 @@ EXORDOS_CORE_ORGANIZATION_DESCRIPTION = (
     "The organization serves as the central platform for all services"
     " and elements developed by Genesis Corporation."
 )
-DEFAULT_IAM_CLIENT_UUID = str(ZERO_UUID)
+DEFAULT_IAM_CLIENT_UUID = str(constants.ZERO_UUID)
 NEWCOMER_ROLE_UUID = "726f6c65-0000-0000-0000-000000000001"
 OWNER_ROLE_UUID = "726f6c65-0000-0000-0000-000000000002"
 NEWCOMER_ROLE_NAME = "newcomer"
@@ -804,7 +804,7 @@ class MigrationStep(migrations.AbstractMigrationStep):
                 "uuid", "name", "description", "first_name", "last_name",
                 "email", "secret_hash", "salt", "email_verified"
             ) VALUES (
-                '{ZERO_UUID}',
+                '{constants.ZERO_UUID}',
                 'admin',
                 'System administrator',
                 'Admin',
@@ -818,46 +818,46 @@ class MigrationStep(migrations.AbstractMigrationStep):
             f"""INSERT INTO "iam_organizations" (
                 "uuid", "name", "description"
             ) VALUES (
-                '{ZERO_UUID}',
+                '{constants.ZERO_UUID}',
                 'admin', 'Admin Organization'
             ) ON CONFLICT (uuid) DO NOTHING;""",
             # Admin project
             f"""INSERT INTO "iam_projects" (
                 "uuid", "name", description, organization
             ) VALUES (
-                '{ZERO_UUID}',
+                '{constants.ZERO_UUID}',
                 'admin', 'Admin Project',
-                '{ZERO_UUID}'
+                '{constants.ZERO_UUID}'
             ) ON CONFLICT (uuid) DO NOTHING;""",
             # Admin role
             f"""INSERT INTO "iam_roles" (
                 "uuid", "name", "description"
             ) VALUES (
-                '{ZERO_UUID}',
+                '{constants.ZERO_UUID}',
                 'admin', 'Admin Role'
             ) ON CONFLICT (uuid) DO NOTHING;""",
             # Wildcard permission
             f"""INSERT INTO "iam_permissions" (
                 "uuid", "name", "description"
             ) VALUES (
-                '{ZERO_UUID}',
+                '{constants.ZERO_UUID}',
                 '*.*.*', 'Allow All'
             ) ON CONFLICT (uuid) DO NOTHING;""",
             # Admin binding permission
             f"""INSERT INTO "iam_binding_permissions" (
                 "uuid", "role", "permission"
             ) VALUES (
-                '{ZERO_UUID}',
-                '{ZERO_UUID}',
-                '{ZERO_UUID}'
+                '{constants.ZERO_UUID}',
+                '{constants.ZERO_UUID}',
+                '{constants.ZERO_UUID}'
             ) ON CONFLICT (uuid) DO NOTHING;""",
             # Admin role binding
             f"""INSERT INTO "iam_binding_roles" (
                 "uuid", "user", "role", "description"
             ) VALUES (
-                '{ZERO_UUID}',
-                '{ZERO_UUID}',
-                '{ZERO_UUID}',
+                '{constants.ZERO_UUID}',
+                '{constants.ZERO_UUID}',
+                '{constants.ZERO_UUID}',
                 'Super Administrator'
             ) ON CONFLICT (uuid) DO NOTHING;""",
             # Default IAM client
@@ -879,17 +879,17 @@ class MigrationStep(migrations.AbstractMigrationStep):
     def _downgrade_bootstrap_admin_data(self, session):
         statements = [
             # Delete all binding permissions for bindings referencing admin
-            f"DELETE FROM iam_binding_permissions WHERE role IN (SELECT uuid FROM iam_binding_roles WHERE \"user\" = '{ZERO_UUID}');",
+            f"DELETE FROM iam_binding_permissions WHERE role IN (SELECT uuid FROM iam_binding_roles WHERE \"user\" = '{constants.ZERO_UUID}');",
             # Delete ALL role bindings referencing admin user (catches test-created ones)
-            f"DELETE FROM iam_binding_roles WHERE \"user\" = '{ZERO_UUID}';",
+            f"DELETE FROM iam_binding_roles WHERE \"user\" = '{constants.ZERO_UUID}';",
             # Bootstrap data cleanup
             # f"DELETE FROM iam_clients WHERE uuid = '{DEFAULT_IAM_CLIENT_UUID}';",
-            f"DELETE FROM iam_binding_permissions WHERE uuid = '{ZERO_UUID}';",
-            f"DELETE FROM iam_permissions WHERE uuid = '{ZERO_UUID}';",
-            f"DELETE FROM iam_roles WHERE uuid = '{ZERO_UUID}';",
-            f"DELETE FROM iam_projects WHERE uuid = '{ZERO_UUID}';",
-            f"DELETE FROM iam_organizations WHERE uuid = '{ZERO_UUID}';",
-            f"DELETE FROM iam_users WHERE uuid = '{ZERO_UUID}';",
+            f"DELETE FROM iam_binding_permissions WHERE uuid = '{constants.ZERO_UUID}';",
+            f"DELETE FROM iam_permissions WHERE uuid = '{constants.ZERO_UUID}';",
+            f"DELETE FROM iam_roles WHERE uuid = '{constants.ZERO_UUID}';",
+            f"DELETE FROM iam_projects WHERE uuid = '{constants.ZERO_UUID}';",
+            f"DELETE FROM iam_organizations WHERE uuid = '{constants.ZERO_UUID}';",
+            f"DELETE FROM iam_users WHERE uuid = '{constants.ZERO_UUID}';",
         ]
         for stmt in statements:
             session.execute(stmt)
@@ -1256,7 +1256,7 @@ class MigrationStep(migrations.AbstractMigrationStep):
             SELECT
                 gen_random_uuid(),
                 o."uuid",
-                '{ZERO_UUID}',
+                '{constants.ZERO_UUID}',
                 'OWNER',
                 o."created_at",
                 o."updated_at"
@@ -1267,7 +1267,7 @@ class MigrationStep(migrations.AbstractMigrationStep):
     def _downgrade_org_members(self, session):
         session.execute(f"""
             DELETE FROM "iam_organization_members"
-            WHERE "user" = '{ZERO_UUID}';
+            WHERE "user" = '{constants.ZERO_UUID}';
         """)
 
     # ------------------------------------------------------------------
@@ -1289,7 +1289,7 @@ class MigrationStep(migrations.AbstractMigrationStep):
                 '00000000-0000-0000-0000-000000000001',
                 'iam-client-hs256-secret',
                 'Default HS256 secret for IAM clients',
-                '{ZERO_UUID}',
+                '{constants.ZERO_UUID}',
                 '{{"kind": "plain"}}'::jsonb,
                 'MANUAL',
                 'secret',

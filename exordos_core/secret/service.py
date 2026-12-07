@@ -139,7 +139,7 @@ class SecretServiceBuilder(basic.BasicService):
         if len(ssh_keys) != len(ssh_key_resources):
             raise RuntimeError("Number of SSH keys and SSH key resources not equal")
 
-        return list(zip(ssh_keys, ssh_key_resources))
+        return list(zip(ssh_keys, ssh_key_resources, strict=True))
 
     def _actualize_new_secrets(
         self, kind: str, secrets: tp.Collection[models.AbstractSecret]

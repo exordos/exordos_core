@@ -11,7 +11,7 @@
 #    See the License for the specific language governing permissions and
 #    limitations under the License.
 
-from typing import Any
+import typing
 
 from gcl_sdk.audit.dm import models as audit_models
 from restalchemy.storage import base
@@ -39,7 +39,7 @@ class AuditLogSQLStorableMixin(audit_models.AuditLogSQLStorableMixin):
     __audit_excluded_fields__ = _CORE_EXCLUDED_FIELDS
 
     @base.error_catcher
-    def update(self, session: Any = None, force: bool = False) -> None:
+    def update(self, session: typing.Any = None, force: bool = False) -> None:
         # Preserve SQLStorableMixin's validation before opening a transaction.
         if force or self.is_dirty():
             self.validate()

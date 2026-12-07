@@ -21,7 +21,7 @@ import requests
 import yaml
 
 from exordos_core.common import exceptions
-from exordos_core.common.utils import PROJECT_PATH
+from exordos_core.common import utils as common_utils
 from exordos_core.elements.dm import models
 from exordos_core.elements.dm import utils
 
@@ -62,7 +62,11 @@ class TestSpec:
         user_api,
     ):
         path = os.path.join(
-            PROJECT_PATH, "exordos", "manifests", "examples", "core.element.yaml"
+            common_utils.PROJECT_PATH,
+            "exordos",
+            "manifests",
+            "examples",
+            "core.element.yaml",
         )
         with open(path, "r") as f:
             manifest_data = yaml.safe_load(f)
@@ -90,7 +94,7 @@ class TestSpec:
     ):
         with open(
             os.path.join(
-                PROJECT_PATH,
+                common_utils.PROJECT_PATH,
                 "exordos_core",
                 "tests",
                 "functional",

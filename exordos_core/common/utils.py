@@ -14,10 +14,10 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from importlib.metadata import entry_points
+from importlib import metadata
 import os
 import typing as tp
-from urllib.parse import urlparse
+from urllib import parse
 import uuid as sys_uuid
 
 import bazooka
@@ -36,7 +36,7 @@ def node_uuid(path: str = c.NODE_UUID_PATH) -> sys_uuid.UUID:
 
 def load_from_entry_point(group: str, name: str) -> tp.Any:
     """Load class from entry points."""
-    for ep in entry_points():
+    for ep in metadata.entry_points():
         if ep.group == group and ep.name == name:
             return ep.load()
 
@@ -45,7 +45,7 @@ def load_from_entry_point(group: str, name: str) -> tp.Any:
 
 def load_group_from_entry_point(group: str) -> tp.Any:
     """Load class from entry points."""
-    return [e for e in entry_points(group=group)]
+    return [e for e in metadata.entry_points(group=group)]
 
 
 def get_context_storage(
@@ -91,7 +91,7 @@ def get_or_create_uuid_from_dict(data: tp.Dict[str, tp.Any]) -> sys_uuid.UUID:
 
 def validate_url(url: str) -> bool:
     try:
-        result = urlparse(url)
+        result = parse.urlparse(url)
         return all([result.scheme, result.netloc])
     except ValueError:
         return False

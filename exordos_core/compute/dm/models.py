@@ -39,10 +39,10 @@ from exordos_core.common import system
 from exordos_core.common import utils
 from exordos_core.common.dm import models as cm
 from exordos_core.compute import constants as nc
-from exordos_core.quota.dm.models import QuotaModelMixin
+from exordos_core.quota.dm import models as quota_models
 
 if tp.TYPE_CHECKING:
-    from exordos_core.network.driver.base import AbstractNetworkDriver
+    from exordos_core.network.driver import base as network_base
 
 
 # The power states the control plane may request. The other ones are
@@ -171,7 +171,7 @@ def validate_disk_policy_update(old_spec, new_spec):
             return [value]
         return value.get("disks", [])
 
-    for old, new in zip(disks(old_spec), disks(new_spec)):
+    for old, new in zip(disks(old_spec), disks(new_spec), strict=False):
         if any(
             old.get(field, default) != new.get(field, default)
             for field, default in (("tier", "WARM"), ("ephemeral", True))
@@ -190,7 +190,7 @@ class NodeSet(
     ImmutableDiskPolicyMixin,
     infra_models.NodeSet,
     ua_models.InstanceWithDerivativesMixin,
-    QuotaModelMixin,
+    quota_models.QuotaModelMixin,
     models.ModelWithTags,
     audit_models.AuditLogSQLStorableMixin,
 ):
@@ -232,7 +232,7 @@ class NodeSet(
 class Node(
     ImmutableDiskPolicyMixin,
     infra_models.Node,
-    QuotaModelMixin,
+    quota_models.QuotaModelMixin,
     audit_models.AuditLogSQLStorableMixin,
     orm.SQLStorableWithJSONFieldsMixin,
 ):
@@ -516,7 +516,7 @@ class Network(
 
     driver_spec = properties.property(types.Dict(), default=lambda: {})
 
-    def load_driver(self) -> tp.Type["AbstractNetworkDriver"]:
+    def load_driver(self) -> tp.Type["network_base.AbstractNetworkDriver"]:
         driver_key = str(self.driver_spec)
 
         if driver_key in self.__driver_map__:

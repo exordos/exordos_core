@@ -12,12 +12,12 @@
 #    under the License.
 
 import datetime
-from types import SimpleNamespace
+import types
 from unittest import mock
-from urllib.parse import parse_qs, urlsplit
+from urllib import parse
 
-import pytest
 from gcl_iam import exceptions as iam_exc
+import pytest
 from restalchemy.storage.sql.dialect.query_builder import q
 
 from exordos_core.user_api.iam import exceptions
@@ -31,10 +31,10 @@ CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 @pytest.fixture
 def exchange():
     client = object()
-    info = SimpleNamespace(
+    info = types.SimpleNamespace(
         code_challenge=CHALLENGE,
         code_challenge_method="S256",
-        idp=SimpleNamespace(iam_client=client),
+        idp=types.SimpleNamespace(iam_client=client),
         redirect_uri="https://client.example/callback",
         expiration_time_at=datetime.datetime.now(datetime.timezone.utc)
         + datetime.timedelta(minutes=5),
@@ -59,7 +59,7 @@ def test_authorization_code_lock_has_no_nullable_join():
     engine = mock.Mock()
     engine.escape.side_effect = lambda name: f'"{name}"'
     query = q.Q.select(
-        models.IdpAuthorizationInfo, SimpleNamespace(engine=engine)
+        models.IdpAuthorizationInfo, types.SimpleNamespace(engine=engine)
     ).for_(share=False)
 
     statement = query.compile()
@@ -155,7 +155,7 @@ def test_verifier_without_challenge_is_rejected(exchange):
     ],
 )
 def test_authorize_rejects_invalid_pkce(challenge, method):
-    idp = SimpleNamespace(
+    idp = types.SimpleNamespace(
         client_id="client", callback=mock.Mock(return_value=True), nonce_required=False
     )
     uri = models.Idp.authorize(
@@ -168,7 +168,7 @@ def test_authorize_rejects_invalid_pkce(challenge, method):
         code_challenge=challenge,
         code_challenge_method=method,
     )
-    query = parse_qs(urlsplit(uri).query)
+    query = parse.parse_qs(parse.urlsplit(uri).query)
     assert query["error"] == ["invalid_request"]
     assert query["error_description"] == ["PKCE requires a valid S256 code_challenge"]
     assert query["state"] == ["a+b &é"]
@@ -177,11 +177,11 @@ def test_authorize_rejects_invalid_pkce(challenge, method):
 
 @pytest.mark.parametrize("challenge,method", [(None, None), (CHALLENGE, "S256")])
 def test_authorize_persists_pkce(challenge, method):
-    idp = SimpleNamespace(
+    idp = types.SimpleNamespace(
         client_id="client",
         callback=mock.Mock(),
         nonce_required=False,
-        iam_client=SimpleNamespace(uuid="client"),
+        iam_client=types.SimpleNamespace(uuid="client"),
         uuid="idp",
     )
     with (
@@ -269,9 +269,11 @@ def test_pkce_failure_is_oauth_invalid_grant():
     ],
 )
 def test_authorize_checks_callback_before_pkce(client_id, redirect_uri, exception):
-    idp = SimpleNamespace(
+    idp = types.SimpleNamespace(
         client_id="client",
-        callback=SimpleNamespace(check=lambda uri: uri == "https://client.example/cb"),
+        callback=types.SimpleNamespace(
+            check=lambda uri: uri == "https://client.example/cb"
+        ),
     )
     with pytest.raises(exception):
         models.Idp.authorize(idp, client_id, redirect_uri, code_challenge="invalid")
@@ -290,7 +292,7 @@ def test_authorize_checks_callback_before_pkce(client_id, redirect_uri, exceptio
 def test_authorization_errors(params, error, state):
     from exordos_core.user_api.iam.api import controllers
 
-    idp = SimpleNamespace(
+    idp = types.SimpleNamespace(
         client_id="client", callback=mock.Mock(return_value=True), nonce_required=True
     )
     idp.authorize = lambda **kwargs: models.Idp.authorize(idp, **kwargs)
@@ -309,7 +311,9 @@ def test_authorization_errors(params, error, state):
         info.assert_not_called()
     assert body is None
     assert status == 307
-    query = parse_qs(urlsplit(dict(headers)["Location"]).query, keep_blank_values=True)
+    query = parse.parse_qs(
+        parse.urlsplit(dict(headers)["Location"]).query, keep_blank_values=True
+    )
     assert query["error"] == [error]
     assert query["error_description"]
     assert query["keep"] == ["1"]

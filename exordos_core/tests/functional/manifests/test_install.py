@@ -20,7 +20,7 @@ import pytest
 import yaml
 
 from exordos_core.common import exceptions
-from exordos_core.common.utils import PROJECT_PATH
+from exordos_core.common import utils
 from exordos_core.elements.dm import models
 
 
@@ -31,7 +31,7 @@ class TestManifests:
         user_api,
     ):
         core_path = os.path.join(
-            PROJECT_PATH, "exordos", "manifests", "examples", "core.element.yaml"
+            utils.PROJECT_PATH, "exordos", "manifests", "examples", "core.element.yaml"
         )
         with open(core_path, "r") as f:
             manifest_data = yaml.safe_load(f)
@@ -41,7 +41,7 @@ class TestManifests:
         manifest_core.install()
 
         path = os.path.join(
-            PROJECT_PATH,
+            utils.PROJECT_PATH,
             "exordos_core",
             "tests",
             "functional",
@@ -57,7 +57,7 @@ class TestManifests:
         manifest_export_1.install()
 
         path = os.path.join(
-            PROJECT_PATH,
+            utils.PROJECT_PATH,
             "exordos_core",
             "tests",
             "functional",
@@ -73,7 +73,7 @@ class TestManifests:
         manifest_export_2.install()
 
         path = os.path.join(
-            PROJECT_PATH,
+            utils.PROJECT_PATH,
             "exordos_core",
             "tests",
             "functional",
@@ -89,7 +89,7 @@ class TestManifests:
         manifest_import_valid.install()
 
         path = os.path.join(
-            PROJECT_PATH,
+            utils.PROJECT_PATH,
             "exordos_core",
             "tests",
             "functional",
@@ -107,7 +107,7 @@ class TestManifests:
             manifest_import_invalid_1.install()
 
         path = os.path.join(
-            PROJECT_PATH,
+            utils.PROJECT_PATH,
             "exordos_core",
             "tests",
             "functional",

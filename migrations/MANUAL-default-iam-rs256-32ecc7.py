@@ -21,7 +21,6 @@ import uuid
 from gcl_iam import algorithms
 from restalchemy.storage.sql import migrations
 
-
 DEFAULT_CLIENT_UUID = "00000000-0000-0000-0000-000000000000"
 DEFAULT_HS256_SECRET_UUID = "00000000-0000-0000-0000-000000000001"
 # SHA-256 of the historical seed. Leave operator-provided values intact.

@@ -14,7 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from types import SimpleNamespace
+import types
 from unittest import mock
 
 import pytest
@@ -32,7 +32,7 @@ def service():
 
 def test_sync_uses_realm_authenticated_ecosystem_action(service):
     service._client = mock.Mock()
-    domain = SimpleNamespace(name="exordos.io", realm_id="a5f3957")
+    domain = types.SimpleNamespace(name="exordos.io", realm_id="a5f3957")
     auth = mock.sentinel.auth
     records = [{"uuid": "record", "full_name": "workspace-a5f3957.exordos.io"}]
 
@@ -151,8 +151,8 @@ def test_initialization_rejects_conflicting_sync_zone(service):
 
 
 def test_custom_zone_snapshot_uses_normal_names_and_realm_auth(service):
-    custom = SimpleNamespace(name="slavoniy.space", realm_id=None)
-    scoped = SimpleNamespace(name="exordos.io", realm_id="a5f3957")
+    custom = types.SimpleNamespace(name="slavoniy.space", realm_id=None)
+    scoped = types.SimpleNamespace(name="exordos.io", realm_id="a5f3957")
     service._domain_records = mock.Mock(return_value=[{"full_name": "slavoniy.space"}])
     service._client = mock.Mock()
     with mock.patch.object(dns_sync.dns_models.Domain, "objects") as domains:
@@ -217,8 +217,8 @@ def test_failed_custom_snapshot_is_retried_without_advancing_cursor(service):
 
 
 def test_custom_record_updates_trigger_sync(service):
-    custom_record = SimpleNamespace(
-        domain=SimpleNamespace(realm_id=None, sync_to_ecosystem=True)
+    custom_record = types.SimpleNamespace(
+        domain=types.SimpleNamespace(realm_id=None, sync_to_ecosystem=True)
     )
     with mock.patch.object(dns_sync.dns_models.Record, "objects") as records:
         records.get_all.return_value = [custom_record]
@@ -228,13 +228,13 @@ def test_custom_record_updates_trigger_sync(service):
 
 
 def test_custom_zone_uses_existing_model_and_schema(service):
-    from uuid import uuid4
+    import uuid
 
     import netaddr
 
     domain = dns_sync.dns_models.Domain.restore(
         id=1,
-        uuid=uuid4(),
+        uuid=uuid.uuid4(),
         name="slavoniy.space",
         project_id=c.ZERO_UUID,
         sync_to_ecosystem=True,
@@ -242,7 +242,7 @@ def test_custom_zone_uses_existing_model_and_schema(service):
         realm_id=None,
     )
     source = dns_sync.dns_models.Record(
-        uuid=uuid4(),
+        uuid=uuid.uuid4(),
         domain=domain,
         project_id=c.ZERO_UUID,
         type="A",
@@ -273,8 +273,8 @@ def test_custom_zone_uses_existing_model_and_schema(service):
 
 @pytest.mark.parametrize("initialization", ["existing", "create", "legacy"])
 def test_sync_reads_opted_in_domains_once(service, initialization):
-    scoped = SimpleNamespace(uuid="scoped", name="exordos.io", realm_id="a5f3957")
-    custom = SimpleNamespace(uuid="custom", name="slavoniy.space", realm_id=None)
+    scoped = types.SimpleNamespace(uuid="scoped", name="exordos.io", realm_id="a5f3957")
+    custom = types.SimpleNamespace(uuid="custom", name="slavoniy.space", realm_id=None)
     legacy = mock.Mock(
         uuid="legacy", realm_id=None, sync_only=False, sync_to_ecosystem=True
     )
@@ -283,7 +283,7 @@ def test_sync_reads_opted_in_domains_once(service, initialization):
         snapshot.append(scoped)
     elif initialization == "legacy":
         # Separate ORM instances can represent the same row.
-        snapshot.append(SimpleNamespace(uuid="legacy", realm_id=None))
+        snapshot.append(types.SimpleNamespace(uuid="legacy", realm_id=None))
     service._client = mock.Mock()
     service._domain_records = mock.Mock(return_value=[])
     service._eco_get_realm = mock.Mock(

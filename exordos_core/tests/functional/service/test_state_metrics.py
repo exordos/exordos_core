@@ -16,9 +16,9 @@
 
 import uuid as sys_uuid
 
+from gcl_sdk.infra.dm import models as sdk_infra_models
 import netaddr
 import pytest
-from gcl_sdk.infra.dm import models as sdk_infra_models
 from restalchemy.common import contexts
 
 from exordos_core.common import constants as c

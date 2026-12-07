@@ -258,7 +258,7 @@ class NetworkService(basic.BasicService):
         subnet_map: tp.Dict[net_models.Subnet, tp.List[net_models.Port]],
     ) -> net_models.Port:
         # Figure out the correct subnet
-        for subnet, ports in subnet_map.items():
+        for subnet in subnet_map:
             if self._is_subnet_match(node, subnet):
                 break
         else:

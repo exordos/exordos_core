@@ -15,7 +15,7 @@
 #    under the License.
 
 import datetime
-from types import SimpleNamespace
+import types
 from unittest import mock
 
 import pytest
@@ -24,13 +24,13 @@ from exordos_core.user_api.iam.dm import models
 
 
 def test_project_list_my_returns_each_project_once():
-    first_project = SimpleNamespace(uuid="project-1")
-    duplicate_project = SimpleNamespace(uuid="project-1")
-    second_project = SimpleNamespace(uuid="project-2")
+    first_project = types.SimpleNamespace(uuid="project-1")
+    duplicate_project = types.SimpleNamespace(uuid="project-1")
+    second_project = types.SimpleNamespace(uuid="project-2")
     role_bindings = [
-        SimpleNamespace(project=first_project),
-        SimpleNamespace(project=duplicate_project),
-        SimpleNamespace(project=second_project),
+        types.SimpleNamespace(project=first_project),
+        types.SimpleNamespace(project=duplicate_project),
+        types.SimpleNamespace(project=second_project),
     ]
 
     with (

@@ -138,7 +138,9 @@ class TestPlaceVolumeIntoPoolFallback:
         pool = _machine_pool_bundle([warm_pool], [warm_volume])
         requested = _requested_volume("img1", 20, ic.DiskTier.WARM.value, False)
 
-        with pytest.raises(ValueError):
+        with pytest.raises(
+            ValueError, match="No storage pool with 20GiB free capacity"
+        ):
             scheduler._place_volume_into_pool(requested, pool)
 
 
@@ -250,7 +252,7 @@ def test_failed_disk_placement_restores_capacity_and_reuse_candidates(scheduler)
     first = _requested_volume("img1", 4, ic.DiskTier.WARM.value, True)
     second = _requested_volume(None, 10, ic.DiskTier.WARM.value, True)
     node = base.NodeBundle(None, [first, second])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="No storage pool with 10GiB free capacity"):
         scheduler._allocate_node_volumes(node, pool)
     assert storage.capacity_provisioned == 1
     assert pool.volumes == [idle]
@@ -261,7 +263,7 @@ def test_failed_disk_placement_restores_capacity_and_reuse_candidates(scheduler)
 
 
 def test_scheduler_tries_next_compute_pool_after_disk_failure(scheduler, monkeypatch):
-    from types import SimpleNamespace
+    import types
 
     first = _machine_pool_bundle(
         [_storage_pool("first", ic.DiskTier.WARM.value, True, 10)], []
@@ -269,7 +271,7 @@ def test_scheduler_tries_next_compute_pool_after_disk_failure(scheduler, monkeyp
     second = _machine_pool_bundle(
         [_storage_pool("second", ic.DiskTier.WARM.value, False, 10)], []
     )
-    node = base.NodeBundle(SimpleNamespace(uuid=sys_uuid.uuid4()), [])
+    node = base.NodeBundle(types.SimpleNamespace(uuid=sys_uuid.uuid4()), [])
     attempted = []
 
     def place(node, pool):
@@ -285,14 +287,14 @@ def test_scheduler_tries_next_compute_pool_after_disk_failure(scheduler, monkeyp
 def test_idle_machine_selection_skips_pool_without_requested_disk_policy(
     scheduler, monkeypatch
 ):
-    from types import SimpleNamespace
+    import types
     from unittest import mock
 
     unsuitable = _machine_pool_bundle([_storage_pool("cache", "WARM", True, 100)], [])
     suitable = _machine_pool_bundle([_storage_pool("durable", "WARM", False, 10)], [])
     machines = [
         base.MachineBundle(
-            SimpleNamespace(
+            types.SimpleNamespace(
                 uuid=sys_uuid.uuid4(),
                 pool=p.pool.uuid,
                 machine_type="VM",
@@ -303,7 +305,7 @@ def test_idle_machine_selection_skips_pool_without_requested_disk_policy(
         for p in (unsuitable, suitable)
     ]
     node = base.NodeBundle(
-        SimpleNamespace(
+        types.SimpleNamespace(
             uuid=sys_uuid.uuid4(),
             node_type=ua_pool.NodeType.VM,
             target_power_state=ua_pool.PowerState.ON.value,
@@ -322,17 +324,17 @@ def test_idle_machine_selection_skips_pool_without_requested_disk_policy(
 def test_idle_machine_preflight_checks_total_disk_capacity_without_allocating(
     scheduler,
 ):
-    from types import SimpleNamespace
+    import types
 
     pool = _machine_pool_bundle([_storage_pool("local", "WARM", True, 10)], [])
     node = base.NodeBundle(
-        SimpleNamespace(uuid=sys_uuid.uuid4()),
+        types.SimpleNamespace(uuid=sys_uuid.uuid4()),
         [
             _requested_volume(None, 6, "WARM", True),
             _requested_volume(None, 6, "WARM", True),
         ],
     )
-    machine = base.MachineBundle(SimpleNamespace(pool=pool.pool.uuid), [])
+    machine = base.MachineBundle(types.SimpleNamespace(pool=pool.pool.uuid), [])
     assert not scheduler._machine_has_disk_capacity(
         node, machine, {pool.pool.uuid: pool}
     )

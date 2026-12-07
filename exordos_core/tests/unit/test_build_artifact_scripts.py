@@ -16,7 +16,7 @@
 
 import json
 import os
-from pathlib import Path
+import pathlib
 import shutil
 import subprocess
 
@@ -25,7 +25,7 @@ import pytest
 
 @pytest.mark.parametrize("script", ["build_openapi_spec.sh", "build_docs.sh"])
 def test_relative_sdk_path_is_resolved_from_caller(tmp_path, script):
-    source = Path(__file__).parents[3] / "exordos/images" / script
+    source = pathlib.Path(__file__).parents[3] / "exordos/images" / script
     repo = tmp_path / "repo"
     scripts = repo / "exordos/images"
     scripts.mkdir(parents=True)

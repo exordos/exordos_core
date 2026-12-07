@@ -21,16 +21,14 @@ import re
 import typing as tp
 import uuid as sys_uuid
 
-from jsonschema.exceptions import ValidationError
+from jsonschema import exceptions as jsonschema_exc
 import openapi_schema_validator
 import yaml
 
 from exordos_core.common import constants as c
 from exordos_core.common import exceptions
 from exordos_core.common import openapi
-from exordos_core.common.utils import PROJECT_PATH
-from exordos_core.common.utils import get_api_client
-from exordos_core.common.utils import validate_url
+from exordos_core.common import utils
 
 LOG = logging.getLogger(__name__)
 ELEMENT_NAMESPACE = sys_uuid.UUID("f277e88a-cd58-4c33-a0c3-23a1086a53b7")
@@ -215,7 +213,11 @@ def walk_replace(resource_type: str, scheme: dict, node: tp.Union[dict, list, st
 def load_base_manifest_schema() -> dict:
     with open(
         os.path.join(
-            PROJECT_PATH, "exordos", "manifests", "specification", "base_spec.yaml"
+            utils.PROJECT_PATH,
+            "exordos",
+            "manifests",
+            "specification",
+            "base_spec.yaml",
         ),
         "r",
     ) as f:
@@ -237,7 +239,7 @@ def validate_manifest(data: dict, schema: tp.Optional[dict]) -> None:
             openapi_schema_validator.validate(
                 data, schema, cls=openapi_schema_validator.OAS30Validator
             )
-        except ValidationError as err:
+        except jsonschema_exc.ValidationError as err:
             LOG.exception("Failed to validate data %s: %s", data, err)
             raise exceptions.OpenApiValidateException(
                 err=f"{err.message} in {err.json_path}"
@@ -343,8 +345,8 @@ def build_full_schema(
                 }
     if specs is not None:
         for spec in specs:
-            if validate_url(spec):
-                client = get_api_client()
+            if utils.validate_url(spec):
+                client = utils.get_api_client()
                 try:
                     response = client.get(spec)
                     if response.status_code == 200:
@@ -424,7 +426,7 @@ def mutate_resource_types(manifest: dict) -> dict:
 def mutate_manifest(manifest: dict, scheme: dict) -> dict:
     manifest = mutate_resource_types(manifest)
     for resource_type, resource in manifest["resources"].items():
-        for resource_name, resource_value in resource.items():
+        for resource_value in resource.values():
             walk_replace(resource_type, scheme, resource_value)
     return manifest
 

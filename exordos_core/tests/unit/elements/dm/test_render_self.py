@@ -21,22 +21,21 @@ import uuid as sys_uuid
 import pytest
 
 from exordos_core.common import exceptions
-from exordos_core.elements.dm.models import Element
-from exordos_core.elements.dm.models import Resource
+from exordos_core.elements.dm import models as em_models
 
 ELEMENT_UUID = sys_uuid.UUID("11111111-1111-1111-1111-111111111111")
 
 
 @pytest.fixture
 def resource():
-    element = Element(
+    element = em_models.Element(
         uuid=ELEMENT_UUID,
         name="dbaas",
         version="0.2.2",
         status="ACTIVE",
         link="$dbaas",
     )
-    return Resource(
+    return em_models.Resource(
         element=element,
         name="var_profile",
         resource_link_prefix="$core.vs.variables",

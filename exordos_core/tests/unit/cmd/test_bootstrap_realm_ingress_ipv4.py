@@ -14,6 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+import ipaddress
 import pathlib
 from unittest import mock
 import uuid as sys_uuid
@@ -132,7 +133,7 @@ def test_set_realm_ingress_ipv4_rejects_invalid_override(address):
         mock.patch.object(defaults.vs_models, "Value") as value,
     ):
         value.objects.get_all.return_value = []
-        with pytest.raises(ValueError):
+        with pytest.raises(ipaddress.AddressValueError):
             defaults.set_realm_ingress_ipv4_var({"realm_ingress_ipv4": address})
         variable.assert_not_called()
         value.assert_not_called()

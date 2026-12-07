@@ -16,17 +16,14 @@
 
 import datetime
 import typing as tp
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest import mock
 import uuid as sys_uuid
 
 from gcl_sdk.agents.universal.dm import models
 import pytest
 from restalchemy.storage import exceptions as ra_exc
 
-from exordos_core.agent.universal.drivers.secret.backend.cert import (
-    CertBotBackendClient,
-)
+from exordos_core.agent.universal.drivers.secret.backend import cert as cert_backend
 
 
 def _make_resource(
@@ -53,8 +50,8 @@ class TestCertBotBackendClient:
         mock_acme_get_or_create_key,
         mock_acme_get_client,
     ):
-        self.mock_dns_client = MagicMock()
-        self.client = CertBotBackendClient(
+        self.mock_dns_client = mock.MagicMock()
+        self.client = cert_backend.CertBotBackendClient(
             dns_client=self.mock_dns_client,
             admin_email="admin@example.com",
             private_key_path="/fake/path",
@@ -62,68 +59,68 @@ class TestCertBotBackendClient:
 
     @pytest.fixture
     def mock_acme_get_or_create_key(self):
-        with patch(
+        with mock.patch(
             "exordos_core.agent.universal.drivers.secret.backend.cert.acme.get_or_create_client_private_key"
         ) as m:
-            m.return_value = MagicMock()
+            m.return_value = mock.MagicMock()
             yield m
 
     @pytest.fixture
     def mock_acme_get_client(self):
-        with patch(
+        with mock.patch(
             "exordos_core.agent.universal.drivers.secret.backend.cert.acme.get_acme_client"
         ) as m:
-            m.return_value = MagicMock()
+            m.return_value = mock.MagicMock()
             yield m
 
     @pytest.fixture
     def mock_cert_objects(self):
-        with patch(
+        with mock.patch(
             "exordos_core.agent.universal.drivers.secret.backend.cert.driver_dm.Certificate.objects"
         ) as m:
             yield m
 
     @pytest.fixture
     def mock_from_cert_resource(self):
-        with patch(
+        with mock.patch(
             "exordos_core.agent.universal.drivers.secret.backend.cert.driver_dm.Certificate.from_cert_resource"
         ) as m:
             yield m
 
     @pytest.fixture
     def mock_acme_create_cert(self):
-        with patch(
+        with mock.patch(
             "exordos_core.agent.universal.drivers.secret.backend.cert.acme.create_cert"
         ) as m:
             yield m
 
     @pytest.fixture
     def mock_acme_renew_cert(self):
-        with patch(
+        with mock.patch(
             "exordos_core.agent.universal.drivers.secret.backend.cert.acme.renew_cert"
         ) as m:
             yield m
 
     @pytest.fixture
     def mock_acme_revoke_cert(self):
-        with patch(
+        with mock.patch(
             "exordos_core.agent.universal.drivers.secret.backend.cert.acme.revoke_cert"
         ) as m:
             yield m
 
     @pytest.fixture
     def mock_x509_load(self):
-        with patch(
+        with mock.patch(
             "exordos_core.agent.universal.drivers.secret.backend.cert.x509.load_pem_x509_certificate"
         ) as m:
-            cert_mock = MagicMock()
+            cert_mock = mock.MagicMock()
             cert_mock.not_valid_after_utc = EXPIRATION_AT
             m.return_value = cert_mock
             yield m
 
     @pytest.fixture
     def mock_from_ua_resource(self):
-        with patch(
+        with mock.patch(
             "exordos_core.agent.universal.drivers.secret.backend.cert.secret_dm.Certificate.from_ua_resource"
         ) as m:
             yield m
@@ -145,7 +142,7 @@ class TestCertBotBackendClient:
 
     def test_get_success(self, mock_cert_objects):
         resource = _make_resource(KIND)
-        cert_mock = MagicMock()
+        cert_mock = mock.MagicMock()
         cert_mock.to_resource_value.return_value = {"key": "val"}
         mock_cert_objects.get_one.return_value = cert_mock
 
@@ -180,13 +177,13 @@ class TestCertBotBackendClient:
             model="Certificate", filters={"uuid": str(resource.uuid)}
         )
 
-        cert_model_mock = MagicMock()
+        cert_model_mock = mock.MagicMock()
         cert_model_mock.domains = ["example.com"]
         mock_from_ua_resource.return_value = cert_model_mock
 
         mock_acme_create_cert.return_value = (PKEY_BYTES, CSR_BYTES, FULLCHAIN_STR)
 
-        driver_cert_mock = MagicMock()
+        driver_cert_mock = mock.MagicMock()
         driver_cert_mock.to_resource_value.return_value = {
             "key": "val",
             "status": "ACTIVE",
@@ -204,7 +201,7 @@ class TestCertBotBackendClient:
 
     def test_create_already_exists(self, mock_cert_objects):
         resource = _make_resource(KIND)
-        mock_cert_objects.get_one.return_value = MagicMock()
+        mock_cert_objects.get_one.return_value = mock.MagicMock()
 
         from gcl_sdk.agents.universal.clients.backend import exceptions as client_exc
 
@@ -222,7 +219,7 @@ class TestCertBotBackendClient:
             model="Certificate", filters={"uuid": str(resource.uuid)}
         )
 
-        cert_model_mock = MagicMock()
+        cert_model_mock = mock.MagicMock()
         cert_model_mock.domains = ["example.com"]
         mock_from_ua_resource.return_value = cert_model_mock
 
@@ -255,7 +252,7 @@ class TestCertBotBackendClient:
         resource = _make_resource(
             KIND, value={"uuid": str(sys_uuid.uuid4()), "domains": ["new.example.com"]}
         )
-        cert_mock = MagicMock()
+        cert_mock = mock.MagicMock()
         cert_mock.__getitem__.side_effect = lambda key: {
             "meta": {"domains": ["old.example.com"]}
         }[key]
@@ -263,7 +260,7 @@ class TestCertBotBackendClient:
 
         mock_acme_create_cert.return_value = (PKEY_BYTES, CSR_BYTES, FULLCHAIN_STR)
 
-        driver_cert_mock = MagicMock()
+        driver_cert_mock = mock.MagicMock()
         driver_cert_mock.to_resource_value.return_value = {
             "key": "new_val",
             "status": "ACTIVE",
@@ -320,7 +317,7 @@ class TestCertBotBackendClient:
         # Ensure ACME create_cert fails
         mock_acme_create_cert.side_effect = RuntimeError("ACME create_cert failed")
 
-        driver_cert_mock = MagicMock()
+        driver_cert_mock = mock.MagicMock()
         mock_from_cert_resource.return_value = driver_cert_mock
 
         with pytest.raises(RuntimeError, match="ACME create_cert failed"):
@@ -339,7 +336,7 @@ class TestCertBotBackendClient:
                 "domains": ["example.com"],
             },
         )
-        cert_mock = MagicMock()
+        cert_mock = mock.MagicMock()
         cert_mock.__getitem__.side_effect = lambda key: {
             "meta": {"domains": ["example.com"], "expiration_threshold": 14}
         }[key]
@@ -366,7 +363,7 @@ class TestCertBotBackendClient:
                 "domains": ["example.com"],
             },
         )
-        cert_mock = MagicMock()
+        cert_mock = mock.MagicMock()
         cert_mock.__getitem__.side_effect = lambda key: {
             "meta": {"domains": ["example.com"], "expiration_threshold": 14}
         }[key]
@@ -376,7 +373,7 @@ class TestCertBotBackendClient:
 
         mock_acme_renew_cert.return_value = (PKEY_BYTES, CSR_BYTES, FULLCHAIN_STR)
 
-        driver_cert_mock = MagicMock()
+        driver_cert_mock = mock.MagicMock()
         driver_cert_mock.to_resource_value.return_value = {
             "key": "new_val",
             "status": "ACTIVE",
@@ -407,7 +404,7 @@ class TestCertBotBackendClient:
                 "domains": ["example.com"],
             },
         )
-        cert_mock = MagicMock()
+        cert_mock = mock.MagicMock()
         cert_mock.__getitem__.side_effect = lambda key: {
             "meta": {"domains": ["example.com"], "expiration_threshold": 14}
         }[key]
@@ -423,9 +420,9 @@ class TestCertBotBackendClient:
     # --- list ---
 
     def test_list_success(self, mock_cert_objects):
-        cert1 = MagicMock()
+        cert1 = mock.MagicMock()
         cert1.to_resource_value.return_value = {"uuid": "u1"}
-        cert2 = MagicMock()
+        cert2 = mock.MagicMock()
         cert2.to_resource_value.return_value = {"uuid": "u2"}
         mock_cert_objects.get_all.return_value = [cert1, cert2]
 
@@ -449,7 +446,7 @@ class TestCertBotBackendClient:
         mock_acme_revoke_cert,
     ):
         resource = _make_resource(KIND)
-        cert_mock = MagicMock()
+        cert_mock = mock.MagicMock()
         cert_mock.fullchain = FULLCHAIN_STR
         cert_mock.to_resource_value.return_value = {"key": "val"}
         mock_cert_objects.get_one.return_value = cert_mock

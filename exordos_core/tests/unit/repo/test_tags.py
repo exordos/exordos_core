@@ -257,7 +257,9 @@ def test_ui_upgrades_keep_installation_tags_without_add_tags(legacy_install):
                 mock.patch.object(em.element_engine, "load_from_database"),
                 mock.patch.object(em.Element, "save"),
                 mock.patch.object(
-                    em.Manifest, "apply_element", side_effect=lambda e: (manifest, e)
+                    em.Manifest,
+                    "apply_element",
+                    side_effect=lambda e, manifest=manifest: (manifest, e),
                 ),
             ):
                 elements.get_one_or_none.return_value = runtime
