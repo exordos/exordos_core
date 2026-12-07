@@ -179,16 +179,11 @@ class RepoEmBackendClient(client.DatabaseBackendClient):
             raise backend_exc.ResourceNotFound(resource=resource)
 
         # Update manifest fields
-        upgrade_manifest = (
-            em_manifest.description == to_install.manifest.get("description", "")
-            or em_manifest.tags != to_install.manifest.get("tags", [])
-            or em_manifest.version != to_install.version
-        )
+        upgrade_manifest = em_manifest.description == to_install.manifest.get(
+            "description", ""
+        ) or em_manifest.tags != to_install.manifest.get("tags", [])
         em_manifest.description = to_install.manifest.get("description", "")
         em_manifest.tags = to_install.manifest.get("tags", [])
-        # A manifest UUID may be reused across versions. This internal update
-        # must also change the version, which is read-only through the API.
-        em_manifest.properties["version"].set_value_force(to_install.version)
 
         em_manifest.requirements = to_install.manifest.get("requirements", {})
         em_manifest.resources = to_install.manifest.get("resources", {})

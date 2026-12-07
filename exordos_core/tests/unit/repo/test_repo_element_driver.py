@@ -366,9 +366,8 @@ class TestRepoElementCapabilityDriver:
         assert driver.KIND == "repo_proxy_installed_element"
 
 
-@pytest.mark.parametrize("version", ["1.0.0", "2.0.0"])
 @pytest.mark.parametrize("description", ["original", "updated"])
-def test_update_reused_manifest_uuid_applies_tags_to_runtime(version, description):
+def test_update_reused_manifest_uuid_applies_tags_to_runtime(description):
     manifest = driver.em_models.Manifest(
         name="app",
         version="1.0.0",
@@ -385,11 +384,11 @@ def test_update_reused_manifest_uuid_applies_tags_to_runtime(version, descriptio
     desired = re_builder.InstalledManifest(
         uuid=manifest.uuid,
         name="app",
-        version=version,
+        version="1.0.0",
         project_id=c.ZERO_UUID,
         manifest={
             "name": "app",
-            "version": version,
+            "version": "1.0.0",
             "description": description,
             "tags": ["existing", "new"],
         },
@@ -420,7 +419,6 @@ def test_update_reused_manifest_uuid_applies_tags_to_runtime(version, descriptio
     actual = client._make_installed_manifest(manifest, element.uuid)
     assert manifest.uuid == desired.uuid
     assert manifest.tags == element.tags == desired.manifest["tags"]
-    assert manifest.version == element.version == version
     assert manifest.description == element.description == description
     assert result.element == element.uuid
     assert actual.version == desired.version
