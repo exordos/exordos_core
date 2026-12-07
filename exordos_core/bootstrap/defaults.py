@@ -655,6 +655,41 @@ def set_realm_domain_var(spec: dict[str, tp.Any]) -> bool:
     return True
 
 
+def set_realm_ingress_ipv4_var(spec: dict[str, tp.Any]) -> bool:
+    existing_values = vs_models.Value.objects.get_all(
+        filters={"variable": dm_filters.EQ(c.VAR_REALM_INGRESS_IPV4_UUID)}
+    )
+    if existing_values:
+        return True
+
+    value = spec.get("realm_ingress_ipv4")
+    if value:
+        value = str(ipaddress.IPv4Address(value))
+    else:
+        core_ip_var = vs_models.Variable.objects.get_one_or_none(
+            filters={"uuid": dm_filters.EQ(c.VAR_CORE_IP_ADDRESS_UUID)}
+        )
+        if core_ip_var is None or core_ip_var.value is None:
+            return False
+        value = core_ip_var.value
+
+    ingress_var = vs_models.Variable.objects.get_one_or_none(
+        filters={"uuid": dm_filters.EQ(c.VAR_REALM_INGRESS_IPV4_UUID)}
+    )
+    if ingress_var is None:
+        # Older realm manifests do not declare this variable. Use the same
+        # UUID so a later manifest upgrade adopts the bootstrap-created row.
+        ingress_var = vs_models.Variable(
+            uuid=c.VAR_REALM_INGRESS_IPV4_UUID,
+            name="realm_ingress_ipv4",
+            project_id=c.EM_HIDDEN_PROJECT_ID,
+            setter=vs_models.SelectorVariableSetter(selector_strategy="latest"),
+        )
+        ingress_var.insert()
+
+    return set_var("realm_ingress_ipv4", value, c.VAR_REALM_INGRESS_IPV4_UUID)
+
+
 def set_realm_secret_var(spec: dict[str, tp.Any]) -> bool:
     val_uuid = sys_uuid.UUID("c5548ad1-7990-4283-ba1f-725fd7a7b9d4")
     existing_value = vs_models.Value.objects.get_one_or_none(

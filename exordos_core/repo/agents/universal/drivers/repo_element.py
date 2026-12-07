@@ -179,10 +179,11 @@ class RepoEmBackendClient(client.DatabaseBackendClient):
             raise backend_exc.ResourceNotFound(resource=resource)
 
         # Update manifest fields
-        upgrade_manifest = True
-        if em_manifest.description != to_install.manifest.get("description", ""):
-            em_manifest.description = to_install.manifest.get("description", "")
-            upgrade_manifest = False
+        upgrade_manifest = em_manifest.description == to_install.manifest.get(
+            "description", ""
+        ) or em_manifest.tags != to_install.manifest.get("tags", [])
+        em_manifest.description = to_install.manifest.get("description", "")
+        em_manifest.tags = to_install.manifest.get("tags", [])
 
         em_manifest.requirements = to_install.manifest.get("requirements", {})
         em_manifest.resources = to_install.manifest.get("resources", {})

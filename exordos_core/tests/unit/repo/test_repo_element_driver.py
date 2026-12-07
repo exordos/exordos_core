@@ -364,3 +364,62 @@ class TestRepoElementCapabilityDriver:
         d = driver.RepoElementCapabilityDriver(agent_work_dir=str(tmp_path))
         assert d.get_capabilities() == [driver.KIND]
         assert driver.KIND == "repo_proxy_installed_element"
+
+
+@pytest.mark.parametrize("description", ["original", "updated"])
+def test_update_reused_manifest_uuid_applies_tags_to_runtime(description):
+    manifest = driver.em_models.Manifest(
+        name="app",
+        version="1.0.0",
+        description="original",
+        tags=["existing"],
+        project_id=c.ZERO_UUID,
+    )
+    element = driver.em_models.Element(
+        name="app",
+        version="1.0.0",
+        manifest=manifest,
+        tags=["existing"],
+    )
+    desired = re_builder.InstalledManifest(
+        uuid=manifest.uuid,
+        name="app",
+        version="1.0.0",
+        project_id=c.ZERO_UUID,
+        manifest={
+            "name": "app",
+            "version": "1.0.0",
+            "description": description,
+            "tags": ["existing", "new"],
+        },
+    )
+    resource = driver.ua_models.Resource.from_value(
+        desired.dump_to_simple_view(),
+        kind=driver.KIND,
+    )
+    session = mock.MagicMock()
+    client = driver.RepoEmBackendClient(tf_storage=mock.MagicMock(), session=session)
+    with (
+        mock.patch.object(driver.em_models.Manifest, "objects") as manifests,
+        mock.patch.object(driver.em_models.Element, "objects") as elements,
+        mock.patch.object(driver.em_models.Manifest, "update") as update,
+        mock.patch.object(driver.em_models.Element, "save"),
+        mock.patch.object(driver.em_models.element_engine, "load_from_database"),
+        mock.patch.object(
+            driver.em_models.Manifest,
+            "apply_element",
+            side_effect=lambda runtime: (manifest, runtime),
+        ),
+    ):
+        manifests.get_one_or_none.return_value = manifest
+        elements.get_one_or_none.return_value = element
+        result = client.update(resource)
+        update.assert_called_once_with(session=session)
+
+    actual = client._make_installed_manifest(manifest, element.uuid)
+    assert manifest.uuid == desired.uuid
+    assert manifest.tags == element.tags == desired.manifest["tags"]
+    assert manifest.description == element.description == description
+    assert result.element == element.uuid
+    assert actual.version == desired.version
+    assert actual.manifest["tags"] == desired.manifest["tags"]

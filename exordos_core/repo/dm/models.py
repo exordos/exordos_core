@@ -34,6 +34,7 @@ from restalchemy.storage.sql import orm
 from exordos_core.common import audit as audit_models
 from exordos_core.common import exceptions as common_exc
 from exordos_core.common import utils
+from exordos_core.elements.dm import models as em_models
 from exordos_core.repo import constants as rc
 from exordos_core.repo import exceptions as repo_exceptions
 
@@ -541,7 +542,20 @@ class RepoElement(
 
         return result
 
-    def install(self) -> "RepoElement":
+    def _add_installation_tags(
+        self, add_tags: list[str], existing_tags: tp.Iterable[str] = ()
+    ) -> None:
+        tags = models.ModelWithTags(tags=add_tags).tags
+        if not self.manifest:
+            self.repository.actualize_element(self)
+        self.tags = list(
+            dict.fromkeys(
+                [*self.manifest.get("tags", []), *self.tags, *existing_tags, *tags]
+            )
+        )
+        self.manifest = {**self.manifest, "tags": list(self.tags)}
+
+    def install(self, add_tags: list[str] | None = None) -> "RepoElement":
         if self.installation_state != RepoElementInstallationState.UNINSTALLED:
             raise common_exc.ValidateException(err="Element must be uninstalled")
 
@@ -559,6 +573,7 @@ class RepoElement(
                 err="Element with the same name is already installed"
             )
 
+        self._add_installation_tags([] if add_tags is None else add_tags)
         self.installation_state = RepoElementInstallationState.INSTALLED.value
         self.update()
         return self
@@ -602,7 +617,7 @@ class RepoElement(
 
         return self
 
-    def upgrade(self, target: str) -> "RepoElement":
+    def upgrade(self, target: str, add_tags: list[str] | None = None) -> "RepoElement":
         """Move the installation to another version of the same element.
 
         The target element becomes INSTALLED and takes over the runtime
@@ -672,6 +687,16 @@ class RepoElement(
             repo_exceptions.DependencyNotFoundError,
         ) as exc:
             raise common_exc.ValidateException(err=str(exc)) from exc
+
+        existing_tags = [*self.manifest.get("tags", []), *self.tags]
+        if add_tags is not None:
+            installed_element = em_models.Element.objects.get_one(
+                filters={"uuid": ra_filters.EQ(self.element)}
+            )
+            existing_tags.extend(installed_element.tags)
+        target_element._add_installation_tags(
+            [] if add_tags is None else add_tags, existing_tags
+        )
 
         runtime_element = self.element
         self.installation_state = RepoElementInstallationState.UNINSTALLED.value

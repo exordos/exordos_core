@@ -142,6 +142,8 @@ class TestUpgradeHandover:
         installed = mock.MagicMock(spec=models.RepoElement)
         installed.uuid = sys_uuid.uuid4()
         installed.name = "empty"
+        installed.manifest = {"name": "empty"}
+        installed.tags = []
         installed.installation_state = (
             models.RepoElementInstallationState.INSTALLED.value
         )
