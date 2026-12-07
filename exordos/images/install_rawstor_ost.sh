@@ -42,14 +42,19 @@ else
     SDK_SOURCE=$(python3 - <<'PYTHON'
 import tomllib
 from pathlib import Path
-project = tomllib.loads(Path("/opt/exordos_core/pyproject.toml").read_text())["project"]
-for dependency in project["dependencies"]:
-    name, _, source = dependency.partition("@")
-    if name.split("[", 1)[0].strip().replace("_", "-") == "gcl-sdk":
-        print("gcl-sdk @ " + source.strip())
+lock = tomllib.loads(Path("/opt/exordos_core/uv.lock").read_text())
+for package in lock["package"]:
+    if package["name"] == "gcl-sdk":
+        git = package["source"].get("git")
+        if git:
+            # "<url>?rev=<ref>#<commit>" pins the exact commit.
+            url, commit = git.split("?")[0], git.rsplit("#", 1)[1]
+            print(f"gcl-sdk @ git+{url}@{commit}")
+        else:
+            print("gcl-sdk==" + package["version"])
         break
 else:
-    raise RuntimeError("Pinned SDK dependency not found")
+    raise RuntimeError("Locked SDK version not found")
 PYTHON
 )
     sudo "$AGENT_PYTHON" -m pip install "$SDK_SOURCE"
