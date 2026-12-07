@@ -655,6 +655,20 @@ def set_realm_domain_var(spec: dict[str, tp.Any]) -> bool:
     return True
 
 
+def set_realm_ingress_ipv4_var(spec: dict[str, tp.Any]) -> bool:
+    if "realm_ingress_ipv4" in spec:
+        value = spec["realm_ingress_ipv4"]
+    else:
+        core_ip_var = vs_models.Variable.objects.get_one_or_none(
+            filters={"uuid": dm_filters.EQ(c.VAR_CORE_IP_ADDRESS_UUID)}
+        )
+        if core_ip_var is None or core_ip_var.value is None:
+            return False
+        value = core_ip_var.value
+
+    return set_var("realm_ingress_ipv4", value, c.VAR_REALM_INGRESS_IPV4_UUID)
+
+
 def set_realm_secret_var(spec: dict[str, tp.Any]) -> bool:
     val_uuid = sys_uuid.UUID("c5548ad1-7990-4283-ba1f-725fd7a7b9d4")
     existing_value = vs_models.Value.objects.get_one_or_none(
