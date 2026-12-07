@@ -93,16 +93,19 @@ Key methods:
 
 - **`dependencies`** (property) — reads `manifest["requirements"]` and converts
   constraint keys: `from_version` → `>=`, `to_version` → `<`, `version` → `==`.
-- **`install()`** — marks the element as `INSTALLED`. Rejects if another element
-  with the same name is already installed.
+- **`install(add_tags=None)`** — marks the element as `INSTALLED`. Rejects if another element
+  with the same name is already installed. Optional `add_tags` appends tags to the
+  manifest without duplicates; the installed EM Element receives the merged list.
 - **`uninstall()`** — marks the element as `UNINSTALLED`. Rejects if other
   installed elements depend on it (checked via `RepoElementDepsBinding`).
-- **`upgrade(target)`** — swaps installation state from the current element to a
+- **`upgrade(target, add_tags=None)`** — swaps installation state from the current element to a
   target element (same name, different version). The runtime EM Element UUID is
   transferred, and the target element is the return value: after the upgrade the
   installed element is the target one, so `uninstall()` must be invoked on its
   UUID. The `element` link of the old record is kept until the builder releases
-  it, together with the `RepoElementDepsBinding` records.
+  it, together with the `RepoElementDepsBinding` records. With `add_tags`, the target
+  manifest tags, existing runtime element tags, and requested tags are merged without
+  duplicates. These action parameters do not change the repository record's own `tags`.
 - **`edit(manifest)`** — replaces the manifest dict. Validates that `name` and
   `version` in the new manifest match the element's fields.
 - **`from_inventory(repository, inventory)`** (classmethod) — creates a

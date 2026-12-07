@@ -392,9 +392,9 @@ class RepoElementController(
         return super().delete(uuid)
 
     @actions.post
-    def install(self, resource: models.RepoElement):
+    def install(self, resource: models.RepoElement, add_tags: list[str] | None = None):
         self._enforce("install")
-        return resource.install()
+        return resource.install(add_tags=add_tags)
 
     @actions.post
     def uninstall(self, resource: models.RepoElement):
@@ -402,9 +402,14 @@ class RepoElementController(
         return resource.uninstall()
 
     @actions.post
-    def upgrade(self, resource: models.RepoElement, target: str):
+    def upgrade(
+        self,
+        resource: models.RepoElement,
+        target: str,
+        add_tags: list[str] | None = None,
+    ):
         self._enforce("upgrade")
-        return resource.upgrade(target=target)
+        return resource.upgrade(target=target, add_tags=add_tags)
 
     @actions.post
     def edit(self, resource: models.RepoElement, manifest: dict):
