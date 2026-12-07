@@ -8,6 +8,14 @@ stored and reconciled onto compute nodes. It's aimed at people working on Exordo
 to build an element on top of the platform instead, see the
 [Application Developer Guide](../app-developer-guide/app-guide.md).
 
+## Python linting
+
+Run `tox -e ruff-check` locally to run the same checks as CI. Ruff checks import order,
+common Python errors, unused suppressions, and overly broad `pytest.raises` assertions.
+Flake8's H302 rule checks direct imports of classes, functions, and constants. Import
+the module and qualify the member, for example `parse.urlparse(url)` after
+`from urllib import parse`.
+
 ## Elements, manifests, and resources
 
 Installing an element (`exordos em elements install <manifest.yaml>`) creates a handful of related

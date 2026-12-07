@@ -88,6 +88,11 @@ docs = [
     "ruamel-yaml==0.19.1",  # writes the OpenAPI documents the site serves
 ]
 
+[dependency-groups]
+lint = [
+    "exordos-python-lint>=0.1.0,<0.2.0",  # Apache-2.0
+]
+
 [tool.ruff]
 exclude = [
     ".bzr",
@@ -127,7 +132,9 @@ target-version = "py310"
 [tool.ruff.lint]
 # Enable Pyflakes (`F`) and a subset of the pycodestyle (`E`)  codes by default.
 select = ["E4", "E7", "E9", "F"]
-ignore = []
+extend-select = ["B", "I", "PLE", "PT011", "RUF100"]
+# Allow Python's implicit exception chaining inside except blocks.
+ignore = ["B904"]
 # Allow fix for all enabled rules (when `--fix`) is provided.
 fixable = ["ALL"]
 unfixable = []
@@ -191,6 +198,9 @@ CoreDNSCertificateCapabilityDriver = "exordos_core.agent.universal.drivers.secre
 
 [tool.uv]
 package = true
+
+[tool.uv.sources]
+exordos-python-lint = { git = "https://github.com/exordos/exordos_ci", rev = "5d0a26abee8ade9f73e1995cfb6604ea7c8ec86e" }
 
 [tool.mypy]
 exclude = [
