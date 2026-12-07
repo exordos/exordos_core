@@ -94,8 +94,9 @@ Key methods:
 - **`dependencies`** (property) — reads `manifest["requirements"]` and converts
   constraint keys: `from_version` → `>=`, `to_version` → `<`, `version` → `==`.
 - **`install(add_tags=None)`** — marks the element as `INSTALLED`. Rejects if another element
-  with the same name is already installed. Optional `add_tags` appends tags to the
-  manifest without duplicates; the installed EM Element receives the merged list.
+  with the same name is already installed. Manifest tags, `RepoElement.tags`, and optional
+  `add_tags` are merged without duplicates. The merged list is saved in `RepoElement.tags`
+  and the installation manifest, so the installed EM Element receives the same tags.
 - **`uninstall()`** — marks the element as `UNINSTALLED`. Rejects if other
   installed elements depend on it (checked via `RepoElementDepsBinding`).
 - **`upgrade(target, add_tags=None)`** — swaps installation state from the current element to a
@@ -103,9 +104,11 @@ Key methods:
   transferred, and the target element is the return value: after the upgrade the
   installed element is the target one, so `uninstall()` must be invoked on its
   UUID. The `element` link of the old record is kept until the builder releases
-  it, together with the `RepoElementDepsBinding` records. With `add_tags`, the target
-  manifest tags, existing runtime element tags, and requested tags are merged without
-  duplicates. These action parameters do not change the repository record's own `tags`.
+  it, together with the `RepoElementDepsBinding` records. Tags saved on the current
+  `RepoElement` are carried to the target version even when `add_tags` is omitted, as
+  in UI upgrades. Target manifest tags and optional new tags are merged without duplicates;
+  the result is saved on the target `RepoElement` and applied to the installed EM Element.
+  When `add_tags` is provided, existing runtime element tags are also included.
 - **`edit(manifest)`** — replaces the manifest dict. Validates that `name` and
   `version` in the new manifest match the element's fields.
 - **`from_inventory(repository, inventory)`** (classmethod) — creates a

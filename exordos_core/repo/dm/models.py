@@ -548,12 +548,12 @@ class RepoElement(
         tags = models.ModelWithTags(tags=add_tags).tags
         if not self.manifest:
             self.repository.actualize_element(self)
-        self.manifest = {
-            **self.manifest,
-            "tags": list(
-                dict.fromkeys([*self.manifest.get("tags", []), *existing_tags, *tags])
-            ),
-        }
+        self.tags = list(
+            dict.fromkeys(
+                [*self.manifest.get("tags", []), *self.tags, *existing_tags, *tags]
+            )
+        )
+        self.manifest = {**self.manifest, "tags": list(self.tags)}
 
     def install(self, add_tags: list[str] | None = None) -> "RepoElement":
         if self.installation_state != RepoElementInstallationState.UNINSTALLED:
@@ -573,8 +573,7 @@ class RepoElement(
                 err="Element with the same name is already installed"
             )
 
-        if add_tags is not None:
-            self._add_installation_tags(add_tags)
+        self._add_installation_tags([] if add_tags is None else add_tags)
         self.installation_state = RepoElementInstallationState.INSTALLED.value
         self.update()
         return self
@@ -689,11 +688,15 @@ class RepoElement(
         ) as exc:
             raise common_exc.ValidateException(err=str(exc)) from exc
 
+        existing_tags = [*self.manifest.get("tags", []), *self.tags]
         if add_tags is not None:
             installed_element = em_models.Element.objects.get_one(
                 filters={"uuid": ra_filters.EQ(self.element)}
             )
-            target_element._add_installation_tags(add_tags, installed_element.tags)
+            existing_tags.extend(installed_element.tags)
+        target_element._add_installation_tags(
+            [] if add_tags is None else add_tags, existing_tags
+        )
 
         runtime_element = self.element
         self.installation_state = RepoElementInstallationState.UNINSTALLED.value

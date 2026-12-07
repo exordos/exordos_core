@@ -176,3 +176,119 @@ def test_install_rejects_invalid_add_tags_before_saving(tags):
         update.assert_not_called()
         assert element.installation_state == "UNINSTALLED"
         assert element.manifest == {}
+
+
+@pytest.mark.parametrize("add_tags", [None, ["env:private", "manifest"]])
+def test_install_remembers_tags_in_repo_element(add_tags):
+    repository = make_repository()
+    element = models.RepoElement(
+        name="privatebin",
+        version="1.0.0",
+        repository=repository,
+        project_id=repository.project_id,
+        manifest={"name": "privatebin", "version": "1.0.0", "tags": ["manifest"]},
+    )
+    saved_tags = []
+    with (
+        mock.patch.object(models.RepoElement, "objects") as objects,
+        mock.patch.object(
+            models.RepoElement,
+            "update",
+            side_effect=lambda: saved_tags.append(list(element.tags)),
+        ),
+    ):
+        objects.get_all.return_value = []
+        element.install(add_tags=add_tags)
+    expected = ["manifest", "env:private"] if add_tags else ["manifest"]
+    assert element.tags == expected
+    assert saved_tags == [expected]
+
+
+@pytest.mark.parametrize("legacy_install", [False, True])
+def test_ui_upgrades_keep_installation_tags_without_add_tags(legacy_install):
+    repository = make_repository()
+    current = models.RepoElement(
+        name="privatebin",
+        version="1.0.0",
+        repository=repository,
+        project_id=repository.project_id,
+        manifest={"name": "privatebin", "version": "1.0.0", "tags": ["manifest"]},
+    )
+    saved_tags = []
+    with (
+        mock.patch.object(models.RepoElement, "objects") as objects,
+        mock.patch.object(
+            models.RepoElement,
+            "update",
+            autospec=True,
+            side_effect=lambda e: saved_tags.append((e.uuid, list(e.tags))),
+        ),
+        mock.patch.object(models, "collect_dependencies"),
+        mock.patch.object(em.Element, "objects") as runtime_objects,
+    ):
+        objects.get_all.return_value = []
+        current.install(add_tags=["env:private", "manifest"])
+        if legacy_install:
+            current.tags = []
+        current.element = uuid.uuid4()
+        for version in ("2.0.0", "3.0.0"):
+            target = models.RepoElement(
+                name="privatebin",
+                version=version,
+                repository=repository,
+                project_id=repository.project_id,
+                manifest={
+                    "name": "privatebin",
+                    "version": version,
+                    "tags": ["upstream"],
+                },
+            )
+            objects.get_one.return_value = target
+            result = current.upgrade(str(target.uuid))
+            assert result is target
+            assert target.tags == ["upstream", "manifest", "env:private"]
+            assert (target.uuid, target.tags) in saved_tags
+            installed = builder.InstalledManifest.from_repo_element(target)
+            client = driver.RepoEmBackendClient(tf_storage=mock.MagicMock())
+            manifest = client._make_em_manifest(installed)
+            runtime = em.Element(name="privatebin", version=current.version)
+            with (
+                mock.patch.object(em.Element, "objects") as elements,
+                mock.patch.object(em.element_engine, "load_from_database"),
+                mock.patch.object(em.Element, "save"),
+                mock.patch.object(
+                    em.Manifest, "apply_element", side_effect=lambda e: (manifest, e)
+                ),
+            ):
+                elements.get_one_or_none.return_value = runtime
+                _, runtime = manifest.upgrade()
+            assert runtime.tags == target.tags
+            assert runtime.version == version
+            current = target
+        runtime_objects.get_one.assert_not_called()
+
+
+def test_lazy_install_remembers_downloaded_and_requested_tags():
+    repository = make_repository()
+    element = models.RepoElement(
+        name="privatebin",
+        version="1.0.0",
+        repository=repository,
+        project_id=repository.project_id,
+        tags=["catalog"],
+    )
+    manifest = {"name": "privatebin", "version": "1.0.0", "tags": ["manifest"]}
+    with (
+        mock.patch.object(models.RepoElement, "objects") as objects,
+        mock.patch.object(models.RepoElement, "update"),
+        mock.patch.object(
+            models.Repository,
+            "actualize_element",
+            side_effect=lambda e: setattr(e, "manifest", manifest),
+        ) as actualize,
+    ):
+        objects.get_all.return_value = []
+        element.install(add_tags=["env:private"])
+    actualize.assert_called_once_with(element)
+    assert element.tags == ["manifest", "catalog", "env:private"]
+    assert element.manifest["tags"] == element.tags
