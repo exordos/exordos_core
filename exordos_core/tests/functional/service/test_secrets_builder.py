@@ -28,6 +28,7 @@ from exordos_core.agent.universal.drivers.secret.backend import cert as cert_bac
 from exordos_core.agent.universal.drivers.secret.dm import models as driver_models
 from exordos_core.common import constants as c
 from exordos_core.secret import constants as sc
+from exordos_core.secret import service as secret_svc
 from exordos_core.secret.dm import models as secret_models
 from exordos_core.tests.functional import stubs
 
@@ -903,6 +904,85 @@ class TestCertificateServiceBuilder:
 
         storage_certificates = stubs.StorageCertificate.objects.get_all()
         assert len(storage_certificates) == 0
+
+
+class TestSSHKeyServiceBuilder:
+    def setup_method(self) -> None:
+        # Run service
+        self._service = secret_svc.SecretServiceBuilder()
+
+    def _get_host_keys(self) -> tp.List[ua_models.TargetResource]:
+        return [
+            r
+            for r in ua_models.TargetResource.objects.get_all()
+            if r.kind == sc.SSH_KEY_TARGET_KIND
+        ]
+
+    def test_node_recreation_reassigns_host_key(
+        self,
+        default_node: tp.Dict[str, tp.Any],
+        ssh_key_factory: tp.Callable,
+        user_api_client: iam_clients.GenesisCoreTestRESTClient,
+        auth_user_admin: iam_clients.GenesisCoreAuth,
+    ):
+        node_uuid = sys_uuid.UUID(default_node["uuid"])
+        agent = ua_models.UniversalAgent(
+            uuid=node_uuid,
+            node=node_uuid,
+            name="UniversalAgent",
+            capabilities={"capabilities": ["ssh_key_target"]},
+            status="ACTIVE",
+        )
+        agent.insert()
+
+        client = user_api_client(auth_user_admin)
+
+        key = ssh_key_factory(
+            target_public_key="PUBLIC_KEY",
+            target_node=node_uuid,
+        )
+        url = client.build_collection_uri(["secret/ssh_keys"])
+        response = client.post(url, json=key)
+        key_uuid = response.json()["uuid"]
+
+        self._service._iteration()
+
+        host_keys = self._get_host_keys()
+        assert len(host_keys) == 1
+        assert str(host_keys[0].agent) == default_node["uuid"]
+
+        # Emulate the node recreation: the machine builder unassigns the
+        # node resources before the node agents are deleted, then a new
+        # agent registers on the recreated node.
+        host_keys[0].agent = None
+        host_keys[0].save()
+        agent.delete()
+
+        self._service._iteration()
+
+        host_keys = self._get_host_keys()
+        assert len(host_keys) == 1
+        assert host_keys[0].agent is None
+
+        agent = ua_models.UniversalAgent(
+            uuid=node_uuid,
+            node=node_uuid,
+            name="UniversalAgent",
+            capabilities={"capabilities": ["ssh_key_target"]},
+            status="ACTIVE",
+        )
+        agent.insert()
+
+        self._service._iteration()
+
+        host_keys = self._get_host_keys()
+        assert len(host_keys) == 1
+        assert str(host_keys[0].agent) == default_node["uuid"]
+        assert str(host_keys[0].node) == default_node["uuid"]
+
+        url = client.build_resource_uri(["secret/ssh_keys", key_uuid])
+        client.delete(url)
+        agent.delete()
 
 
 class TestCertBackendClient:
