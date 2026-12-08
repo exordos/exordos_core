@@ -13,10 +13,24 @@
 #    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
 #    License for the specific language governing permissions and limitations
 #    under the License.
+from gcl_sdk.agents.universal.orch_api import controllers as ua_controllers
+from restalchemy.api import actions
 from restalchemy.api import controllers
+
+from exordos_core.common import agent_access
 
 
 class ApiEndpointController(controllers.RoutesListController):
     """Controller for /v1/ endpoint"""
 
     __TARGET_PATH__ = "/v1/"
+
+
+class UniversalAgentsController(
+    agent_access.AgentControllerMixin, ua_controllers.UniversalAgentsController
+):
+    @actions.get
+    def get_payload(self, resource, hash="", version="0"):
+        self._verify_encrypted_request()
+        self._require_request_node(resource.node)
+        return resource.get_payload(hash=hash, version=int(version)).dump_to_simple_view()
