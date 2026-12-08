@@ -81,3 +81,7 @@ resources:
       setter:
         kind: selector
         selector_strategy: latest
+
+exports:
+  realm_ingress_ipv4:
+    link: "$core.vs.variables.$realm_ingress_ipv4"
