@@ -196,6 +196,60 @@ class ConfigServiceBuilder(basic.BasicService):
         # Now they are new configs
         self._actualize_new_configs(changed_configs)
 
+    def _actualize_orphaned_renders(
+        self,
+        limit: int = c.DEFAULT_SQL_LIMIT,
+    ) -> None:
+        """Reassign renders orphaned by node deletion.
+
+        When a node is deleted its renders are unassigned (`agent` is
+        reset to NULL) to survive the agent deletion. If the node is
+        recreated later with the same UUID, nothing reassigns the
+        renders back, so they would stay IN_PROGRESS forever.
+        """
+        orphaned_renders = ua_models.TargetResource.objects.get_all(
+            filters={
+                "kind": dm_filters.EQ(cc.RENDER_KIND),
+                "agent": dm_filters.Is(None),
+            },
+            limit=limit,
+        )
+
+        if not orphaned_renders:
+            return
+
+        # Restore the render -> node binding. The render UUID is
+        # deterministic, see `Config.render`.
+        configs = models.Config.objects.get_all(
+            filters={
+                "uuid": dm_filters.In(
+                    str(r.master) for r in orphaned_renders if r.master
+                ),
+            }
+        )
+        render_nodes = {
+            sys_uuid.uuid5(node, config.path): node
+            for config in configs
+            for node in config.target_nodes()
+        }
+
+        agents = ua_models.UniversalAgent.have_capabilities((cc.RENDER_KIND,))
+        agent_by_node = {a.node: a for a in agents.get(cc.RENDER_KIND, [])}
+
+        for render in orphaned_renders:
+            agent = agent_by_node.get(render_nodes.get(render.uuid))
+            if agent is None:
+                continue
+
+            render.agent = agent.uuid
+            render.node = agent.node
+            render.save()
+            LOG.info(
+                "Orphaned render %s reassigned to agent %s",
+                render.uuid,
+                agent.uuid,
+            )
+
     def _actualize_outdated_config(
         self,
         config: models.Config,
@@ -335,6 +389,11 @@ class ConfigServiceBuilder(basic.BasicService):
                 self._actualize_changed_configs()
             except Exception:
                 LOG.exception("Error actualizing changed configs")
+
+            try:
+                self._actualize_orphaned_renders()
+            except Exception:
+                LOG.exception("Error actualizing orphaned renders")
 
             try:
                 self._actualize_outdated_configs()
