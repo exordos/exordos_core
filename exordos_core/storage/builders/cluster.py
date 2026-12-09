@@ -26,6 +26,7 @@ from restalchemy.dm import filters
 
 from exordos_core.storage import managed
 from exordos_core.storage import state
+from exordos_core.storage import tls
 from exordos_core.storage.dm import models as storage_models
 
 
@@ -64,7 +65,10 @@ class StorageClusterBuilderService(
         )
 
     def prepare_iteration(self) -> tp.Dict[str, tp.Any]:
-        """Select instances assigned to this builder."""
+        """Refresh certificates and select instances assigned to this builder."""
+        with storage_models.StorageCluster._get_engine().session_manager():
+            tls.refresh_storage_credentials(self.ua_service_spec.uuid)
+            tls.prune_unused_certificates()
         return {"clause_filters": {"builder": self.ua_service_spec.uuid}}
 
     def pre_update_instance_resource(self, instance, resource):
@@ -110,6 +114,7 @@ class StorageClusterBuilderService(
                 driver_spec=rawstor_specs.RawstorNodeAgentSpec.restore_from_simple_view(
                     **instance.driver_spec.dump_to_simple_view(),
                     mds=cluster.driver_spec.endpoint,
+                    tls=tls.bundle("ost", instance.uuid, instance.agent),
                 ),
                 status=instance.status,
             )
