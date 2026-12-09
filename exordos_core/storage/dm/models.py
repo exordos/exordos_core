@@ -153,19 +153,16 @@ class Cluster(StorageCluster, StorageInstanceMixin):
         return "storage_cluster_instance"
 
     def get_resource_ignore_fields(self):
-        return set(super().get_resource_ignore_fields()) | {
-            "nodes",
-            "size",
-            "cpu",
-            "ram",
-        }
+        # nodes is a target field below: managed OST VMs are retired from the
+        # stored snapshot once the cluster row is gone.
+        return set(super().get_resource_ignore_fields()) | {"size", "cpu", "ram"}
 
     def get_resource_target_fields(self) -> tp.Collection[str]:
         """Return the collection of target fields.
 
         Refer to the Resource model for more details about target fields.
         """
-        return frozenset(("uuid", "driver_spec"))
+        return frozenset(("uuid", "driver_spec", "nodes"))
 
     def is_ready_to_delete(self):
         # The cluster row is already gone. Keep MDS running until the agents
