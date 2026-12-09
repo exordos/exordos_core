@@ -18,12 +18,12 @@ from types import SimpleNamespace
 from unittest import mock
 import uuid
 
-import pytest
-
 from gcl_sdk.agents.universal.drivers import pool
+import pytest
 from restalchemy.api import constants as ra_c
 
 from exordos_core.storage import managed
+from exordos_core.storage.builders import cluster as builder_module
 from exordos_core.storage.dm import models
 from exordos_core.user_api.storage.api import controllers
 
@@ -140,6 +140,31 @@ def test_managed_node_cleanup_uses_only_deterministic_vm_ids():
         managed.delete_nodes(target)
     for node in nodes.values():
         node.delete.assert_called_once()
+
+
+def test_cluster_deletion_retires_managed_vms_from_its_snapshot():
+    target = cluster()
+    resource = models.Cluster.restore_from_simple_view(
+        **target.dump_to_simple_view()
+    ).to_ua_resource()
+    service = builder_module.StorageClusterBuilderService(
+        uuid=uuid.uuid4(), orch_client=mock.MagicMock()
+    )
+    service._instance_model = models.Cluster
+    with mock.patch.object(builder_module.managed, "delete_nodes") as delete:
+        service.pre_delete_instance_resource(resource)
+    (retired,) = delete.call_args.args
+    assert (retired.uuid, retired.nodes) == (target.uuid, target.nodes)
+
+
+def test_node_deletion_does_not_retire_vms():
+    service = builder_module.StorageClusterBuilderService(
+        uuid=uuid.uuid4(), orch_client=mock.MagicMock()
+    )
+    service._instance_model = models.Node
+    with mock.patch.object(builder_module.managed, "delete_nodes") as delete:
+        service.pre_delete_instance_resource(mock.MagicMock())
+    delete.assert_not_called()
 
 
 def test_managed_size_and_count_are_create_only_in_openapi():

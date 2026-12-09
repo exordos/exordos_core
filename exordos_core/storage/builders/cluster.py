@@ -24,6 +24,7 @@ from gcl_sdk.agents.universal.services import common as sdk_svc_common
 from gcl_sdk.paas.services import builder as sdk_paas_builder
 from restalchemy.dm import filters
 
+from exordos_core.storage import managed
 from exordos_core.storage import state
 from exordos_core.storage.dm import models as storage_models
 
@@ -70,6 +71,13 @@ class StorageClusterBuilderService(
         if isinstance(instance, storage_models.Volume):
             # The cluster may have moved to another Core agent.
             resource.agent = instance.agent
+
+    def pre_delete_instance_resource(self, resource):
+        # Called only after every OST of the cluster has been stopped.
+        if self._instance_model is storage_models.Cluster:
+            managed.delete_nodes(
+                storage_models.Cluster.restore_from_simple_view(**resource.value)
+            )
 
     def enable_schedule_paas_objects(self):
         # Derivatives use the SDK's SchedulableToAgentMixin helper directly.

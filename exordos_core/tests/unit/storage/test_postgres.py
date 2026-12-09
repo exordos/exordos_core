@@ -808,11 +808,18 @@ def test_managed_ost_vm_creation_and_drained_cleanup_use_real_models(empty_datab
         assert all(
             ost.driver_spec.location == f"lvm://rawstor-{ost.uuid}" for ost in osts
         )
-        assert not state.finish_cluster_deletion(cluster)
         assert len(compute.Node.objects.get_all()) == 2
         for ost in osts:
             ost.delete()
-        assert state.finish_cluster_deletion(cluster)
+        # The builder retires the VMs once the cluster row is gone and drained.
+        deleted = models.Cluster.objects.get_one(
+            filters={"uuid": dm_filters.EQ(cluster.uuid)}
+        ).to_ua_resource()
+        service = cluster_builder.StorageClusterBuilderService(
+            uuid=uuid.uuid4(), orch_client=mock.MagicMock()
+        )
+        service._instance_model = models.Cluster
+        service.pre_delete_instance_resource(deleted)
         assert not compute.Node.objects.get_all()
         assert not compute.Volume.objects.get_all()
 
