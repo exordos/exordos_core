@@ -61,9 +61,10 @@ class TestCluster:
         cluster = _cluster()
 
         # Unlike a hypervisor Pool, a storage cluster has no
-        # machine-scheduling fields to propagate to the agent.
+        # machine-scheduling fields to propagate to the agent. nodes only
+        # stays in the instance snapshot to retire managed OST VMs.
         assert cluster.get_resource_target_fields() == frozenset(
-            ("uuid", "driver_spec")
+            ("uuid", "driver_spec", "nodes")
         )
 
     def test_get_filter_clause_matches_by_builder(self):

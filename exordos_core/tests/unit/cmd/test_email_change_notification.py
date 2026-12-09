@@ -87,7 +87,10 @@ def test_email_change_requires_recipient_support_and_internal_http():
         in settings
     )
     core = yaml.safe_load(
-        environment.get_template("core.yaml.j2").render(version="test")
+        environment.get_template("core.yaml.j2").render(
+            version="test",
+            images={"rawstor_ost_raw_zst": "urn:images:rawstor-ost"},
+        )
     )
     names = {p["name"] for p in core["resources"]["$core.iam.permissions"].values()}
     assert "iam.user.change_email" in names
