@@ -14,6 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+from collections import abc
 import random
 import typing as tp
 import uuid as sys_uuid
@@ -134,7 +135,7 @@ class Volume(
         types.Enum([s.value for s in ua_pool.VolumeStatus]),
         default=ua_pool.VolumeStatus.NEW.value,
     )
-    # Changing a disk's tier/ephemeral tier after creation would mean
+    # Changing a disk's tier/ephemeral policy after creation would mean
     # migrating it to a different storage pool, which isn't implemented -
     # read-only makes that unsupported change fail loudly instead of
     # being silently accepted with no actual effect on where the disk
@@ -148,6 +149,26 @@ class Volume(
 
     # Internal field for scheduling purposes
     pool = properties.property(types.AllowNone(types.UUID()), default=None)
+
+    def update_dm(self, values):
+        if "size" in values:
+            validate_volume_growth(self.size, values["size"])
+        super().update_dm(values)
+
+
+class DiskShrinkNotSupportedError(ra_e.ValidationErrorException):
+    message = "Shrinking disks is unsupported"
+
+
+class InvalidDiskSizeError(ra_e.ValidationErrorException):
+    message = "Disk size must be a positive integer"
+
+
+def validate_volume_growth(old_size, new_size):
+    if isinstance(new_size, bool) or not isinstance(new_size, int) or new_size < 1:
+        raise InvalidDiskSizeError()
+    if new_size < old_size:
+        raise DiskShrinkNotSupportedError()
 
 
 class UnscheduledVolume(models.ModelWithUUID, orm.SQLStorableMixin):
@@ -164,14 +185,29 @@ class ImmutableDiskPolicyError(ra_e.ValidationErrorException):
     message = "Changing tier or ephemeral of an existing disk is unsupported"
 
 
+class InvalidDiskSpecError(ra_e.ValidationErrorException):
+    message = "Disk specification must be an object and its disks must be a list"
+
+
 def validate_disk_policy_update(old_spec, new_spec):
     def disks(spec):
         value = spec.as_simple_view() if hasattr(spec, "as_simple_view") else spec
+        if not isinstance(value, abc.Mapping):
+            raise InvalidDiskSpecError()
         if value.get("kind") == "root_disk":
             return [value]
-        return value.get("disks", [])
+        entries = value.get("disks", [])
+        if not isinstance(entries, (list, tuple)):
+            raise InvalidDiskSpecError()
+        return entries
 
-    for old, new in zip(disks(old_spec), disks(new_spec)):
+    new_disks = disks(new_spec)
+    for disk in new_disks:
+        if not isinstance(disk, abc.Mapping):
+            raise InvalidDiskSizeError()
+        validate_volume_growth(0, disk.get("size"))
+    for old, new in zip(disks(old_spec), new_disks):
+        validate_volume_growth(old["size"], new["size"])
         if any(
             old.get(field, default) != new.get(field, default)
             for field, default in (("tier", "WARM"), ("ephemeral", True))
@@ -435,13 +471,20 @@ class MachineVolume(
         default=ic.DiskTier.WARM.value,
     )
     ephemeral = properties.property(types.Boolean(), default=True)
-    # Name of the storage pool (within this compute pool) the scheduler
-    # placed the volume on - needed to re-locate it by name (rather than
-    # by tier/ephemeral, which several pools could match) when
-    # allocating extra capacity for a resize or a reused volume.
+    # Local libvirt pool name, or stable StoragePool UUID for a cluster disk.
     storage_pool = properties.property(
         types.AllowNone(types.String(max_length=255)), default=None
     )
+    # Record the selected backend independently of mutable local pool names.
+    storage_backend = properties.property(
+        types.Enum(["local", "rawstor"]), default="local"
+    )
+    # Pinned when a cluster disk is placed: the hypervisor attaches it by
+    # these values, so they must not depend on later storage lookups.
+    storage_location = properties.property(
+        types.AllowNone(types.String(max_length=255)), default=None
+    )
+    storage_policy = properties.property(types.Dict(), default=dict)
     status = properties.property(
         types.Enum([s.value for s in ua_pool.VolumeStatus]),
         default=ua_pool.VolumeStatus.NEW.value,
@@ -453,6 +496,38 @@ class MachineVolume(
     def set_active(self):
         self.status = ua_pool.VolumeStatus.ACTIVE.value
         self.save()
+
+    # Fields that change what the storage_volumes row mirrors. A new size is
+    # not among them: it is published after admission (Volume.sync_disk).
+    _STORAGE_FIELDS = (
+        "project_id",
+        "storage_pool",
+        "storage_backend",
+        "storage_location",
+        "storage_policy",
+    )
+
+    def _mirror_storage_volume(self, session, relevant):
+        if relevant and (self.storage_backend == "rawstor" or self._left_rawstor):
+            # Imported here: the storage models depend on the compute models.
+            from exordos_core.storage.dm import models as storage_models
+
+            storage_models.Volume.sync_disk(self, session=session)
+
+    def insert(self, session=None):
+        with self._get_engine().session_manager(session=session) as session:
+            super().insert(session=session)
+            self._left_rawstor = False
+            self._mirror_storage_volume(session, True)
+
+    def update(self, session=None, force=False):
+        with self._get_engine().session_manager(session=session) as session:
+            relevant = force or any(
+                self.properties[n].is_dirty() for n in self._STORAGE_FIELDS
+            )
+            self._left_rawstor = self.properties["storage_backend"].is_dirty()
+            super().update(session=session, force=force)
+            self._mirror_storage_volume(session, relevant)
 
 
 class UnscheduledNode(models.ModelWithUUID, orm.SQLStorableMixin):
