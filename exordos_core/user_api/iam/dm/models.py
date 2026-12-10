@@ -1032,6 +1032,41 @@ class RoleBinding(
     )
 
 
+class ProjectMember(models.ModelWithRequiredUUID):
+    name = properties.property(
+        types.Username(min_length=1, max_length=128),
+        read_only=True,
+    )
+    first_name = properties.property(
+        ra_types.AllowNone(types.Name(min_length=0, max_length=128)),
+        default=None,
+        read_only=True,
+    )
+    last_name = properties.property(
+        ra_types.AllowNone(types.Name(min_length=0, max_length=128)),
+        default=None,
+        read_only=True,
+    )
+
+    @classmethod
+    def list_for_project(cls, project_uuid, fields):
+        columns = ['binding."user" AS uuid']
+        source = f"{RoleBinding.__tablename__} AS binding"
+        profile_fields = fields & {"name", "first_name", "last_name"}
+        if profile_fields:
+            columns.extend(f"profile.{field}" for field in sorted(profile_fields))
+            source += (
+                f" JOIN {User.__tablename__} AS profile"
+                ' ON profile.uuid = binding."user"'
+            )
+        session = contexts.Context().get_session()
+        return session.execute(
+            f"SELECT DISTINCT {', '.join(columns)} FROM {source} "
+            "WHERE binding.project = %s ORDER BY uuid",
+            (project_uuid,),
+        ).fetchall()
+
+
 class Introspection(
     models.ModelWithUUID,
     models.ModelWithTimestamp,

@@ -132,12 +132,20 @@ class AddUserToProjectAction(routes.Action):
     __controller__ = controllers.ProjectController
 
 
+class ProjectMemberRoute(routes.Route):
+    """Handler for /v1/iam/projects/<uuid>/members/ endpoint"""
+
+    __controller__ = controllers.ProjectMemberController
+    __allow_methods__ = [routes.FILTER]
+
+
 class ProjectRoute(routes.Route):
     """Handler for /v1/iam/projects/ endpoint"""
 
     __controller__ = controllers.ProjectController
 
     add_user = routes.action(AddUserToProjectAction, invoke=True)
+    members = routes.route(ProjectMemberRoute, resource_route=True)
 
 
 class GetRolePermissionsAction(routes.Action):
