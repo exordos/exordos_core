@@ -352,6 +352,58 @@ class SecretServiceBuilder(basic.BasicService):
         # Now they are new configs
         self._actualize_new_ssh_keys(changed_keys)
 
+    def _actualize_orphaned_host_keys(
+        self,
+        limit: int = c.DEFAULT_SQL_LIMIT,
+    ) -> None:
+        """Reassign host SSH keys orphaned by node deletion.
+
+        When a node is deleted its host key resources are unassigned
+        (`agent` is reset to NULL) to survive the agent deletion. If the
+        node is recreated later with the same UUID, nothing reassigns the
+        resources back, so they would stay IN_PROGRESS forever.
+        """
+        orphaned_keys = ua_models.TargetResource.objects.get_all(
+            filters={
+                "kind": dm_filters.EQ(sc.SSH_KEY_TARGET_KIND),
+                "agent": dm_filters.Is(None),
+            },
+            limit=limit,
+        )
+
+        if not orphaned_keys:
+            return
+
+        # Restore the host key -> node binding. The host key resource UUID
+        # is deterministic, see `SSHKey.to_host_resource`.
+        keys = models.SSHKey.objects.get_all(
+            filters={
+                "uuid": dm_filters.In(str(r.master) for r in orphaned_keys if r.master),
+            }
+        )
+        key_nodes = {
+            sys_uuid.uuid5(key.uuid, str(node)): node
+            for key in keys
+            for node in key.target_nodes()
+        }
+
+        agents = ua_models.UniversalAgent.have_capabilities((sc.SSH_KEY_TARGET_KIND,))
+        agent_by_node = {a.node: a for a in agents.get(sc.SSH_KEY_TARGET_KIND, [])}
+
+        for host_key in orphaned_keys:
+            agent = agent_by_node.get(key_nodes.get(host_key.uuid))
+            if agent is None:
+                continue
+
+            host_key.agent = agent.uuid
+            host_key.node = agent.node
+            host_key.save()
+            LOG.info(
+                "Orphaned host SSH key %s reassigned to agent %s",
+                host_key.uuid,
+                agent.uuid,
+            )
+
     def _actualize_outdated_ssh_key(
         self,
         key: models.SSHKey,
@@ -443,6 +495,11 @@ class SecretServiceBuilder(basic.BasicService):
             self._actualize_changed_ssh_keys()
         except Exception:
             LOG.exception("Error actualizing changed SSH keys")
+
+        try:
+            self._actualize_orphaned_host_keys()
+        except Exception:
+            LOG.exception("Error actualizing orphaned host SSH keys")
 
         try:
             self._actualize_outdated_ssh_keys()
