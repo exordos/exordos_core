@@ -541,6 +541,13 @@ _CORE_AGENT_SECTIONS: dict[str, dict[str, str | None]] = {
         "em_core_secret_rsa_keys": "exordos_core.secret.dm.models:RSAKey",
         "em_core_security_rules": "exordos_core.user_api.security.dm.models:Rule",
     },
+    "model_parents": {
+        "em_core_network_lb_vhosts": "parent,em_core_network_lb",
+        "em_core_network_lb_vhosts_routes": (
+            "parent,em_core_network_lb_vhosts"
+        ),
+        "em_core_network_lb_backend_pools": "parent,em_core_network_lb",
+    },
     "filters": {
         "em_core_iam_idp": "project_id:12345678-c625-4fee-81d5-f691897b8142",
         # Written by earlier images. A manifest declares the project its
