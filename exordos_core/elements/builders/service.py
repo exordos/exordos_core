@@ -22,6 +22,7 @@ from gcl_sdk.agents.universal.dm import models as ua_models
 from gcl_sdk.paas.services import builder
 
 from exordos_core.common.dm import targets
+from exordos_core.compute.dm import models as compute_models
 from exordos_core.elements import constants as cc
 from exordos_core.elements.dm import res_models
 
@@ -37,10 +38,6 @@ class CommonBuilder(builder.PaaSBuilder):
 
 
 class ServiceNodeBuilder(CommonBuilder):
-    should_update_on_tracked_change = staticmethod(
-        targets.should_update_on_node_set_change
-    )
-
     def __init__(
         self,
         instance_model: tp.Type[res_models.Service] = res_models.Service,
@@ -48,10 +45,60 @@ class ServiceNodeBuilder(CommonBuilder):
         super().__init__(instance_model)
 
     def can_create_instance_resource(self, instance: res_models.Service) -> bool:
-        return (
-            super().can_create_instance_resource(instance)
-            and instance.target.is_tracked_ready()
+        return super().can_create_instance_resource(instance) and bool(
+            instance.target.registered_target_nodes(instance.project_id)
         )
+
+    def can_update_instance_resource(
+        self, instance: res_models.Service, resource: ua_models.TargetResource
+    ) -> bool:
+        return super().can_update_instance_resource(instance, resource) and (
+            instance.target.registered_target_nodes(instance.project_id) is not None
+        )
+
+    def can_actualize_outdated_instance_resource(
+        self, instance: res_models.Service
+    ) -> bool:
+        return super().can_actualize_outdated_instance_resource(instance) and (
+            instance.target.registered_target_nodes(instance.project_id) is not None
+        )
+
+    def can_actualize_instance_with_outdated_tracked(
+        self,
+        instance: res_models.Service,
+        tracked_instances: tp.Collection[compute_models.NodeSet],
+    ) -> bool:
+        node_set = next(iter(tracked_instances), None)
+        if node_set is None:
+            return False
+
+        resource_id = ua_models.RI(
+            kind=node_set.get_resource_kind(), uuid=node_set.uuid
+        )
+        return (
+            resource_id in instance.get_tracked_resources()
+            and node_set.has_expected_member_count()
+            and targets.all_agents_registered(node_set.member_uuids())
+        )
+
+    def actualize_instance_derivatives_with_outdated_tracked(
+        self,
+        instance: res_models.Service,
+        tracked_instances: tp.Collection[compute_models.NodeSet],
+        derivative_pairs: tp.Collection[
+            tuple[
+                ua_models.TargetResourceKindAwareMixin,
+                ua_models.TargetResourceKindAwareMixin | None,
+            ]
+        ],
+    ) -> tp.Collection[ua_models.TargetResourceKindAwareMixin]:
+        node_set = next(iter(tracked_instances))
+        paas_collection = builder.PaaSCollection(
+            paas_objects=tuple(
+                builder.PaaSResourcePair(*pair) for pair in derivative_pairs
+            )
+        )
+        return self._build_for_nodes(instance, paas_collection, node_set.member_uuids())
 
     def create_paas_objects(
         self, instance: res_models.Service
@@ -62,40 +109,41 @@ class ServiceNodeBuilder(CommonBuilder):
         for the instance.
         """
 
-        return self.actualize_paas_objects(
-            instance, builder.PaaSCollection(paas_objects=tuple())
-        )
+        nodes = instance.target.registered_target_nodes(instance.project_id)
+        if not nodes:
+            raise RuntimeError("Target stopped being ready before derivative creation")
+        return self._build_for_nodes(instance, builder.PaaSCollection(()), nodes)
 
     def actualize_paas_objects(
         self,
         instance: res_models.Service,
         paas_collection: builder.PaaSCollection,
     ) -> tp.Collection[ua_models.TargetResourceKindAwareMixin]:
-        """Basic update, all derivatives are non-unique"""
+        nodes = instance.target.registered_target_nodes(instance.project_id)
+        if nodes is None:
+            raise RuntimeError("Target stopped being ready before derivative update")
+        return self._build_for_nodes(instance, paas_collection, nodes)
 
-        nodes = instance.target.target_nodes()
+    def _build_for_nodes(
+        self,
+        instance: res_models.Service,
+        paas_collection: builder.PaaSCollection,
+        nodes: list[sys_uuid.UUID],
+    ) -> tp.Collection[ua_models.TargetResourceKindAwareMixin]:
+
         actuals = {
             pair.target.uuid: pair.actual for pair in paas_collection.paas_objects
         }
-        existing_agents = {
-            node
-            for pair in paas_collection.paas_objects
-            for node in nodes
-            if self.service_uuid_by_node_path(node, pair.target.path)
-            == pair.target.uuid
-        }
-        ready_agents = targets.registered_agents(nodes)
-        if instance.service_type.kind.startswith("monopoly"):
-            nodes = sorted(
-                nodes,
-                key=lambda node: (
-                    node not in existing_agents,
-                    node not in ready_agents,
-                    node,
-                ),
-            )[:1]
+        if nodes and instance.service_type.kind.startswith("monopoly"):
+            # Keep the current node even if the service path changes.
+            existing = (
+                node
+                for target in paas_collection.targets()
+                for node in nodes
+                if self.service_uuid_by_node_path(node, target.path) == target.uuid
+            )
+            nodes = [next(existing, nodes[0])]
 
-        ready_nodes = [node for node in nodes if node in ready_agents]
         actual_resources = [
             res_models.ServiceNode(
                 uuid=CommonBuilder.service_uuid_by_node_path(
@@ -105,22 +153,19 @@ class ServiceNodeBuilder(CommonBuilder):
                 agent_uuid=node_uuid,
                 name=instance.name,
                 path=instance.path,
+                target_status=instance.target_status,
                 user=instance.user,
                 group=instance.group,
                 service_type=instance.service_type,
                 before=[i.get_dp_obj() for i in instance.before],
                 after=[i.get_dp_obj() for i in instance.after],
             )
-            for node_uuid in ready_nodes
+            for node_uuid in nodes
         ]
 
-        if (
-            nodes
-            and len(ready_nodes) == len(nodes)
-            and all(
-                actuals.get(resource.uuid) and actuals[resource.uuid].status == "ACTIVE"
-                for resource in actual_resources
-            )
+        if actual_resources and all(
+            resource.is_applied_by(actuals.get(resource.uuid))
+            for resource in actual_resources
         ):
             instance.status = cc.ServiceStatus.ACTIVE.value
         else:

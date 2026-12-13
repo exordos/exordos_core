@@ -25,6 +25,7 @@ from restalchemy.dm import filters as dm_filters
 from restalchemy.storage import exceptions as ra_exceptions
 
 from exordos_core.common import constants as c
+from exordos_core.common.dm import targets
 from exordos_core.compute.dm import models as nm
 from exordos_core.secret import constants as sc
 from exordos_core.secret.dm import models
@@ -250,15 +251,16 @@ class SecretServiceBuilder(basic.BasicService):
         key: models.SSHKey,
         target_nodes: tp.List[nm.Node],
     ) -> None:
-        # Validate the owners exist
-        # FIXME(akremenetsky): Only nodes as owners are supported for now.
-        # It will be updated when sets appear.
-
-        # FIXME(akremenetsky): Seems the key may be deleted since its
-        # owners are absent. May be it will be better to control this
-        # behavior via an additional option in the target model but for
-        # now just delete this config.
-        if not key.target.are_owners_alive():
+        target = key.target
+        if isinstance(target, targets.NodeSetTarget):
+            # TODO: Validate project access for SSH key targets in a PR that
+            # changes SSH key handling.
+            # SSH keys require at least one existing member of the NodeSet.
+            # A member may have joined after the node batch was loaded.
+            owners_alive = bool(target_nodes) or bool(target.target_nodes())
+        else:
+            owners_alive = target.are_owners_alive()
+        if not owners_alive:
             LOG.error("SSH key %s has no owners, delete it.", key.uuid)
             key.delete()
             return

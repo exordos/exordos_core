@@ -15,11 +15,14 @@
 #    under the License.
 
 import typing as tp
+from unittest import mock
 import uuid as sys_uuid
 
 from gcl_iam.tests.functional import clients as iam_clients
 from gcl_sdk.agents.universal.dm import models as ua_models
 
+from exordos_core.common.dm import targets
+from exordos_core.compute.dm import models as compute_models
 from exordos_core.secret import service
 from exordos_core.secret.dm import models
 from exordos_core.tests.functional import stubs
@@ -116,6 +119,68 @@ class TestSecretsServiceBuilder:
         assert len(keys) == 0
 
         agent.delete()
+
+    def test_new_ssh_key_is_deleted_for_empty_node_set(
+        self,
+        user_api,
+        node_set_factory: tp.Callable,
+        ssh_key_factory: tp.Callable,
+    ):
+        node_set = compute_models.NodeSet.restore_from_simple_view(
+            **node_set_factory(replicas=0)
+        )
+        node_set.insert()
+        key = models.SSHKey.restore_from_simple_view(
+            **ssh_key_factory(
+                target_node=sys_uuid.uuid4(), target_public_key="PUBLIC_KEY"
+            )
+        )
+        key.target = targets.NodeSetTarget.from_node_set(node_set.uuid)
+        key.insert()
+
+        self._service._iteration()
+
+        assert models.SSHKey.objects.get_one_or_none({"uuid": key.uuid}) is None
+        assert not stubs.TargetResource.objects.get_all()
+
+    def test_new_ssh_key_waits_when_first_node_appears_during_lookup(
+        self,
+        user_api,
+        node_set_factory: tp.Callable,
+        node_factory_with_model: tp.Callable,
+        ssh_key_factory: tp.Callable,
+    ):
+        node_set = compute_models.NodeSet.restore_from_simple_view(
+            **node_set_factory(replicas=1)
+        )
+        node_set.insert()
+        _, node = node_factory_with_model(node_set=node_set.uuid)
+        key = models.SSHKey.restore_from_simple_view(
+            **ssh_key_factory(target_node=node.uuid, target_public_key="PUBLIC_KEY")
+        )
+        key.target = targets.NodeSetTarget.from_node_set(node_set.uuid)
+        key.insert()
+
+        target_nodes = targets.NodeSetTarget.target_nodes
+
+        def lookup_members(target):
+            members = target_nodes(target)
+            if not members:
+                node.insert()
+            return members
+
+        with mock.patch.object(targets.NodeSetTarget, "target_nodes", lookup_members):
+            self._service._iteration()
+
+        assert models.SSHKey.objects.get_one({"uuid": key.uuid}).status == "NEW"
+        assert not stubs.TargetResource.objects.get_all()
+
+        ua_models.UniversalAgent(uuid=node.uuid, node=node.uuid, name="agent").insert()
+        self._service._iteration()
+
+        host_key = stubs.TargetResource.objects.get_one({"kind": "ssh_key_target"})
+        assert host_key.agent == node.uuid
+        assert models.SSHKey.objects.get_one({"uuid": key.uuid}).status == "IN_PROGRESS"
 
     def test_in_progress_ssh_keys(
         self,

@@ -16,17 +16,57 @@
 import uuid
 from unittest import mock
 
+import pytest
+
+from exordos_core.common.dm import targets
 from exordos_core.config import service
+from exordos_core.config.dm import models
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"content": "old content"},
+        {"path": "/etc/old"},
+        {"mode": "0600"},
+        {"owner": "nobody"},
+        {"group": "nogroup"},
+        {"on_change": models.OnChangeNoAction()},
+        {"on_change": models.OnChangeShell.from_command("old-command")},
+        {"status": "IN_PROGRESS"},
+    ],
+)
+def test_render_requires_matching_active_state(change):
+    fields = {"uuid": uuid.uuid4(), "path": "/etc/config", "content": "new content"}
+    target = models.Render(
+        **fields, on_change=models.OnChangeShell.from_command("new-command")
+    )
+    actual_fields = {
+        **fields,
+        "on_change": models.OnChangeShell.from_command("new-command"),
+        "status": "ACTIVE",
+    }
+    assert target.is_applied_by(models.Render(**actual_fields))
+    assert not target.is_applied_by(models.Render(**(actual_fields | change)))
+    assert not target.is_applied_by(None)
 
 
 def test_config_waits_when_no_registered_agents():
     builder = service.ConfigServiceBuilder()
-    config = mock.Mock()
-    config.target.are_owners_alive.return_value = True
-    config.target.is_tracked_ready.return_value = True
-    config.target_nodes.return_value = [uuid.uuid4()]
-    with mock.patch.object(service.targets, "registered_agents", return_value=set()):
+    config = models.Config(
+        name="waiting",
+        project_id=uuid.uuid4(),
+        path="/etc/waiting",
+        target=targets.NodeTarget(node=uuid.uuid4()),
+        body=models.TextBodyConfig(content="waiting"),
+    )
+    with (
+        mock.patch.object(targets.NodeTarget, "are_owners_alive", return_value=True),
+        mock.patch.object(targets, "registered_agents", return_value=set()),
+    ):
         assert not builder.can_create_instance_resource(config)
+        assert not builder.can_update_instance_resource(config, mock.Mock())
+        assert not builder.can_actualize_outdated_instance_resource(config)
 
 
 def test_config_deletes_when_owners_are_dead():

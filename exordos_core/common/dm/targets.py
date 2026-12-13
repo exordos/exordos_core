@@ -39,10 +39,25 @@ def registered_agents(node_uuids: tp.Collection[sys_uuid.UUID]) -> set[sys_uuid.
     }
 
 
+def all_agents_registered(nodes: tp.Collection[sys_uuid.UUID]) -> bool:
+    return registered_agents(nodes) == set(nodes)
+
+
 class AbstractTarget(types_dynamic.AbstractKindModel, models.SimpleViewMixin):
     def target_nodes(self) -> tp.List[sys_uuid.UUID]:
         """Returns list of target nodes where config should be deployed."""
         return []
+
+    def registered_target_nodes(
+        self, project_id: sys_uuid.UUID
+    ) -> list[sys_uuid.UUID] | None:
+        """Return the target nodes once all their agents are registered.
+
+        Return None while the target is unavailable or an agent is missing.
+        An empty list means the target is ready and has no members.
+        """
+        nodes = self.target_nodes()
+        return nodes if all_agents_registered(nodes) else None
 
     def owners(self) -> tp.List[sys_uuid.UUID]:
         """Return list of owners objects where config bind to.
@@ -57,12 +72,6 @@ class AbstractTarget(types_dynamic.AbstractKindModel, models.SimpleViewMixin):
 
     def are_owners_alive(self) -> bool:
         raise NotImplementedError()
-
-    def tracked_resources(self) -> tp.Collection[ua_models.RI]:
-        return ()
-
-    def is_tracked_ready(self) -> bool:
-        return True
 
 
 class NodeTarget(AbstractTarget):
@@ -104,6 +113,31 @@ class NodeSetTarget(AbstractTarget):
     def target_nodes(self) -> tp.List[sys_uuid.UUID]:
         return [node.uuid for node in self._fetch_nodes()]
 
+    def registered_target_nodes(
+        self, project_id: sys_uuid.UUID
+    ) -> list[sys_uuid.UUID] | None:
+        """Return the full NodeSet membership once its resource and agents exist.
+
+        Return None until the NodeSet can be reconciled. Return an empty list
+        for an empty NodeSet whose expected member count is zero.
+        """
+        node_set_resource = ua_models.TargetResource.objects.get_one_or_none(
+            filters={"uuid": self.node_set, "kind": "node_set"}
+        )
+        if node_set_resource is None:
+            return None
+
+        # TODO: Authorize NodeSet bindings at API and driver entry points,
+        # including explicit cross-project access, then remove project_id here.
+        node_set = nm.NodeSet.objects.get_one_or_none(
+            filters={"uuid": self.node_set, "project_id": project_id}
+        )
+        if node_set is None or not node_set.has_expected_member_count():
+            return None
+
+        nodes = node_set.member_uuids()
+        return nodes if all_agents_registered(nodes) else None
+
     def owners(self) -> tp.List[sys_uuid.UUID]:
         """It's the simplest case with an ordinary node config.
 
@@ -125,30 +159,14 @@ class NodeSetTarget(AbstractTarget):
             is not None
         )
 
-    def tracked_resources(self) -> tp.Collection[ua_models.RI]:
-        return (ua_models.RI(kind="node_set", uuid=self.node_set),)
 
-    def is_tracked_ready(self) -> bool:
-        return (
-            ua_models.TargetResource.objects.get_one_or_none(
-                filters={
-                    "uuid": dm_filters.EQ(self.node_set),
-                    "kind": dm_filters.EQ("node_set"),
-                }
-            )
-            is not None
-        )
+class NodeSetTrackingMixin:
+    target: AbstractTarget
 
+    __tracked_instances_model_map__ = {"node_set": nm.NodeSet}
 
-def should_update_on_node_set_change(
-    instance: ua_models.InstanceMixin,
-    tracked_instances: tp.Collection[ua_models.InstanceMixin],
-) -> bool:
-    target = getattr(instance, "target", None)
-    project_id = getattr(instance, "project_id", None)
-    return isinstance(target, NodeSetTarget) and any(
-        isinstance(node_set, nm.NodeSet)
-        and node_set.uuid == target.node_set
-        and node_set.project_id == project_id
-        for node_set in tracked_instances
-    )
+    def get_tracked_resources(self) -> tp.Collection[ua_models.RI]:
+        target = self.target
+        if isinstance(target, NodeSetTarget):
+            return (ua_models.RI(kind="node_set", uuid=target.node_set),)
+        return ()

@@ -20,7 +20,8 @@ import typing as tp
 from gcl_sdk.agents.universal.dm import models as ua_models
 from gcl_sdk.paas.dm import services as srv_models
 
-from exordos_core.compute.dm import models as compute_models
+from exordos_core.common.dm import targets as ct
+from exordos_core.elements import constants as cc
 from exordos_core.elements.dm import models
 
 LOG = logging.getLogger(__name__)
@@ -55,20 +56,34 @@ class ServiceNode(
             )
         )
 
+    def is_applied_by(self, actual: "ServiceNode | None") -> bool:
+        """Return whether the agent reports this exact service as active."""
+        return (
+            actual is not None
+            and actual.status == cc.ServiceStatus.ACTIVE
+            and actual.uuid == self.uuid
+            and actual.name == self.name
+            and actual.path == self.path
+            and actual.user == self.user
+            and actual.group == self.group
+            and actual.target_status == self.target_status
+            and actual.service_type.dump_to_simple_view()
+            == self.service_type.dump_to_simple_view()
+            and [item.dump_to_simple_view() for item in actual.before]
+            == [item.dump_to_simple_view() for item in self.before]
+            and [item.dump_to_simple_view() for item in actual.after]
+            == [item.dump_to_simple_view() for item in self.after]
+        )
+
 
 class Service(
     models.Service,
+    ct.NodeSetTrackingMixin,
     ua_models.InstanceWithDerivativesMixin,
 ):
     __derivative_model_map__ = {
         "service_agent_node": ServiceNode,
     }
-    __tracked_instances_model_map__ = {
-        "node_set": compute_models.NodeSet,
-    }
-
-    def get_tracked_resources(self) -> tp.Collection[ua_models.RI]:
-        return self.target.tracked_resources()
 
     @classmethod
     def get_resource_kind(cls) -> str:

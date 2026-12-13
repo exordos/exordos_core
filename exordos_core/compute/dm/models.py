@@ -208,6 +208,12 @@ class NodeSet(
         default=nc.NodeStatus.NEW.value,
     )
 
+    def member_uuids(self) -> list[sys_uuid.UUID]:
+        return sorted(sys_uuid.UUID(uid) for uid in self.nodes)
+
+    def has_expected_member_count(self) -> bool:
+        return len(self.nodes) == self.replicas
+
     def get_agents_private_keys(self):
         enc_keys = ua_models.NodeEncryptionKey.objects.get_all(
             filters={"uuid": dm_filters.In(self.nodes.keys())}

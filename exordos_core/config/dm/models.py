@@ -27,7 +27,6 @@ from exordos_core.common import audit as audit_models
 from exordos_core.common import constants as c
 from exordos_core.common.dm import models as cm
 from exordos_core.common.dm import targets as ct
-from exordos_core.compute.dm import models as compute_models
 from exordos_core.config import constants as cc
 
 
@@ -121,6 +120,21 @@ class Render(
             ("uuid", "content", "path", "mode", "owner", "group", "on_change")
         )
 
+    def is_applied_by(self, actual: "Render | None") -> bool:
+        """Return whether the agent reports this exact render as active."""
+        return (
+            actual is not None
+            and actual.status == cc.ConfigStatus.ACTIVE
+            and actual.uuid == self.uuid
+            and actual.content == self.content
+            and actual.path == self.path
+            and actual.mode == self.mode
+            and actual.owner == self.owner
+            and actual.group == self.group
+            and actual.on_change.dump_to_simple_view()
+            == self.on_change.dump_to_simple_view()
+        )
+
     @classmethod
     def from_ua_resource(cls, resource: ua_models.Resource) -> "Render":
         render = super().from_ua_resource(resource)
@@ -132,14 +146,12 @@ class Config(
     cm.ModelWithFullAsset,
     models.ModelWithTags,
     audit_models.AuditLogSQLStorableMixin,
+    ct.NodeSetTrackingMixin,
     ua_models.InstanceWithDerivativesMixin,
 ):
     __tablename__ = "config_configs"
     __derivative_model_map__ = {
         cc.RENDER_KIND: Render,
-    }
-    __tracked_instances_model_map__ = {
-        "node_set": compute_models.NodeSet,
     }
 
     path = properties.property(
@@ -187,9 +199,6 @@ class Config(
     @classmethod
     def get_resource_kind(cls) -> str:
         return cc.CONFIG_KIND
-
-    def get_tracked_resources(self) -> tp.Collection[ua_models.RI]:
-        return self.target.tracked_resources()
 
     def target_nodes(self) -> tp.List[sys_uuid.UUID]:
         return self.target.target_nodes()
