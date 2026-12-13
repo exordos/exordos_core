@@ -113,8 +113,12 @@ All source files must include Apache 2.0 license header:
 
 ### Documentation
 
+- Before designing, changing, or reviewing a non-API worker, read
+  [DESIGN.md](DESIGN.md) and the linked SDK
+  documentation for its role. Identify what triggers reconciliation and which
+  instances it affects before writing code.
 - Before working on element/manifest/reconciliation internals, read
-  `docs/core-developer-guide/index.md` (element/resource model, `ElementEngine`,
+  `docs/core-developer-guide/core-guide.md` (element/resource model, `ElementEngine`,
   reconciliation loop, manifest value rendering).
 - Before debugging a stuck element, node, or config delivery, read
   `docs/usage/troubleshooting.md`.
