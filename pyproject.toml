@@ -31,7 +31,7 @@ dependencies = [
     "Jinja2>=3.1.5,<4.0.0",  # BSD License (BSD-3-Clause)
     "izulu>=0.50.0,<1.0.0",  # MIT License
     "gcl_iam>=1.5.0,<2.0.0",  # Apache-2.0
-    "gcl_sdk[libvirt] @ git+https://github.com/exordos/gcl_sdk.git@f7be8a6cbd24412d69945c16d3a0bd853caebecd",  # Apache-2.0
+    "gcl_sdk[libvirt] @ git+https://github.com/exordos/gcl_sdk.git@d6aab71e7df011945b1d160cafce67275020affd",  # Apache-2.0
     "gcl_certbot_plugin>=0.0.12,<1.0.0",  # Apache-2.0
     "pyotp>=2.9.0,<3.0.0",  # MIT License
     "pyyaml>=6.0.0,<7.0.0",  # MIT
