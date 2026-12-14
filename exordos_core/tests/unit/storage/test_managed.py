@@ -14,7 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from types import SimpleNamespace
+import types
 from unittest import mock
 import uuid
 
@@ -60,7 +60,7 @@ def test_managed_vms_wait_for_storage_agent_and_reconcile_idempotently(cpu, ram)
             "objects",
             mock.Mock(
                 get_one_or_none=mock.Mock(
-                    return_value=SimpleNamespace(value="urn:images:ost")
+                    return_value=types.SimpleNamespace(value="urn:images:ost")
                 )
             ),
         ),
@@ -106,7 +106,7 @@ def test_managed_vms_wait_for_storage_agent_and_reconcile_idempotently(cpu, ram)
             assert all(d["tier"] == "WARM" and d["ephemeral"] for d in disks)
             node.default_network = {"ipv4": f"10.100.0.{20 + index}"}
             agents.append(
-                SimpleNamespace(
+                types.SimpleNamespace(
                     uuid=uuid.uuid4(),
                     node=node.uuid,
                     status="ACTIVE",

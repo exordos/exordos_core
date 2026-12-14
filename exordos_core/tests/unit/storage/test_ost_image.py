@@ -16,13 +16,13 @@
 
 import importlib.util
 import json
-from pathlib import Path
-from types import SimpleNamespace
+import pathlib
+import types
 from unittest import mock
 
 import pytest
 
-PATH = Path(__file__).parents[4] / "exordos/images/ost/prepare.py"
+PATH = pathlib.Path(__file__).parents[4] / "exordos/images/ost/prepare.py"
 spec = importlib.util.spec_from_file_location("prepare_ost", PATH)
 prepare = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prepare)
@@ -34,7 +34,7 @@ VG = f"rawstor-{OST_UUID}"
 
 def commands(physical_volumes=(), mounted=False, signature=False):
     def run(command, **kwargs):
-        return SimpleNamespace(
+        return types.SimpleNamespace(
             returncode=(0 if signature else 2) if command[0] == "blkid" else 0
         )
 
