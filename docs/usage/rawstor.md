@@ -336,7 +336,7 @@ object and manages its vhost attachment. During resize it waits for Core to grow
 the object before refreshing vhost. Core confirms size from the RawStor object;
 hypervisor refresh failures do not block discovery. Core deletes
 an object only after both the desired and observed hypervisor attachments are
-gone. Accounts are retained when their last object is deleted.
+gone.
 
 ## Managed OST virtual machines
 
