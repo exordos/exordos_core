@@ -15,6 +15,7 @@
 #    under the License.
 
 from contextlib import contextmanager
+from contextlib import nullcontext
 import enum
 from functools import partial
 import logging
@@ -44,6 +45,7 @@ from exordos_core.common import utils as cm_utils
 from exordos_core.common.dm import models as cm
 from exordos_core.common.dm import targets as ct
 from exordos_core.elements import constants as cc
+from exordos_core.elements import endpoints
 from exordos_core.elements.dm import utils
 from exordos_core.vs.dm import models as vs_models
 
@@ -393,6 +395,18 @@ class Manifest(
         self.apply_imports(element)
         self.apply_resources(element)
         self.apply_exports(element)
+        element_engine.load_from_database()
+        affected = {element.link}
+        affected.update(
+            imp.element.link
+            for imp in Import.objects.get_all(
+                filters={"from_element": ra_filters.EQ(element.uuid)}
+            )
+        )
+        for link in sorted(affected):
+            for resource in element_engine.get_namespace(link).get_resources():
+                if resource.original is resource:
+                    endpoints.EndpointReferences(resource, element_engine).validate()
         return self, element
 
     @staticmethod
@@ -811,9 +825,20 @@ class Resource(
             self.validate_value_update(values["value"])
         super().update_dm(values)
 
-    def render_target_state(self, engine=None):
+    def render_target_state(self, engine=None, *, references=None, allocate=False):
         engine = engine or element_engine
-        res = self._recursive_render(self.value, engine)
+        if references is None:
+            references = endpoints.EndpointReferences(self, engine)
+        resolver = partial(self._get_link_value, engine=engine)
+        res = self._recursive_render(
+            self.value,
+            engine,
+            resolve_link=partial(
+                references.resolve_link, fallback=resolver, allocate=allocate
+            )
+            if references.links
+            else resolver,
+        )
         # uuid is mandatory to find already created resources in services
         if "uuid" not in res:
             res["uuid"] = str(self.uuid)
@@ -856,28 +881,17 @@ class Resource(
         return self.actual_resource
 
     def actualize(self):
-        try:
-            target_state = self.render_target_state()
-        except KeyError as e:
-            LOG.warning(
-                "Target state is not available for resource %s by reason: %s",
-                self,
-                e.args[0] if e.args else repr(e),
-            )
-            return
-        self.actual_resource = self._find_actual_resource()
-        hash = sdk_utils.calculate_hash(target_state)
-        self.full_hash = self.calculate_full_hash(target_state)
-        if self.target_resource is not None and (
-            self.target_resource.hash == hash
-            and self.target_resource.full_hash == self.full_hash
-            and self.target_resource.tracked_at == self.updated_at
-        ):
-            LOG.debug("Target resource %s is actual state.", self.target_resource)
-            return
+        references = endpoints.EndpointReferences(self, element_engine)
+        declaration_changed = (
+            self.target_resource is not None
+            and self.target_resource.tracked_at != self.updated_at
+        )
+        if not references.links and not declaration_changed:
+            return self._actualize(references)
+
         with _element_session() as session:
             if self._lock_current_declaration(session):
-                self._publish_target_state(target_state, hash)
+                self._actualize(references, sync_uses=True)
 
     def _lock_current_declaration(self, session):
         # A manifest upgrade can replace this declaration while it is being rendered.
@@ -889,6 +903,44 @@ class Resource(
             ).fetchone()
             is not None
         )
+
+    def _actualize(self, references, *, sync_uses=False):
+        try:
+            with (
+                sql_utils.savepoint("render_endpoints")
+                if references.links
+                else nullcontext()
+            ):
+                target_state = self.render_target_state(
+                    references=references, allocate=sync_uses
+                )
+        except (KeyError, exceptions.ValidateException) as e:
+            if sync_uses:
+                endpoints.sync_resource_uses(self.uuid, set())
+            LOG.warning(
+                "Target state is not available for resource %s by reason: %s",
+                self,
+                e.args[0] if e.args else repr(e),
+            )
+            return
+        if sync_uses:
+            endpoints.sync_resource_uses(self.uuid, references.uses)
+        self.actual_resource = self._find_actual_resource()
+        hash = sdk_utils.calculate_hash(target_state)
+        self.full_hash = self.calculate_full_hash(target_state)
+        if self.target_resource is not None and (
+            self.target_resource.hash == hash
+            and self.target_resource.full_hash == self.full_hash
+            and self.target_resource.tracked_at == self.updated_at
+        ):
+            LOG.debug("Target resource %s is actual state.", self.target_resource)
+            return
+        if sync_uses:
+            self._publish_target_state(target_state, hash)
+        else:
+            with _element_session() as session:
+                if self._lock_current_declaration(session):
+                    self._publish_target_state(target_state, hash)
 
     def _publish_target_state(self, target_state, hash):
         if self.target_resource is None:
@@ -1415,6 +1467,10 @@ class Service(
         ),
         required=True,
     )
+    endpoints = properties.property(
+        ra_types.TypedDict(endpoints.EndpointSpec()),
+        default=dict,
+    )
     user = properties.property(
         ra_types.String(min_length=1, max_length=255),
         default="root",
@@ -1450,6 +1506,21 @@ class Service(
         ),
         default=[],
     )
+
+    def insert(self, session=None):
+        endpoints.validate_endpoints(self.endpoints, self.target.kind)
+        engine = engines.engine_factory.get_engine()
+        with engine.session_manager(session=session) as session:
+            endpoints.validate_target_protocols(self, session)
+            return super().insert(session=session)
+
+    def update(self, session=None, force=False):
+        endpoints.validate_endpoints(self.endpoints, self.target.kind)
+        engine = engines.engine_factory.get_engine()
+        with engine.session_manager(session=session) as session:
+            if force or self.is_dirty():
+                endpoints.validate_target_protocols(self, session)
+            return super().update(session=session, force=force)
 
     def target_nodes(self) -> tp.List[sys_uuid.UUID]:
         return self.target.target_nodes()

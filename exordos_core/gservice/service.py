@@ -57,6 +57,7 @@ from exordos_core.network.border.dm import models as border_models
 from exordos_core.network.lb.builders import iaas as net_lb_iaas
 from exordos_core.network.lb.builders import paas as net_lb_paas
 from exordos_core.network.lb.dm import models as lb_models
+from exordos_core.network.link import service as link_service
 from exordos_core.secret import service as secret_service
 from exordos_core.secret.builders import service as secret_builder_svc
 from exordos_core.telemetry import service as telemetry_service
@@ -192,6 +193,7 @@ class GeneralService(basic.BasicService):
             iter_min_period=iter_min_period,
         )
 
+        link_svc = link_service.LinkService(iter_min_period=iter_min_period)
         cfg_service = config_service.ConfigServiceBuilder(
             iter_min_period=iter_min_period,
         )
@@ -253,6 +255,7 @@ class GeneralService(basic.BasicService):
             node_builder,
             volume_builder,
             machine_pool_agent,
+            link_svc,
             cfg_service,
             service_builder,
             net_lb_iaas_builder,
