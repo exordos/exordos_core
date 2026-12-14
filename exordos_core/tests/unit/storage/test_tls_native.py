@@ -4,13 +4,13 @@
 """Optional end-to-end check against the packaged RawStor daemons."""
 
 import os
-from pathlib import Path
+import pathlib
 import signal
 import socket
 import ssl
 import subprocess
 import time
-from types import SimpleNamespace
+import types
 import uuid
 
 from cryptography import x509
@@ -27,7 +27,7 @@ from exordos_core.common import spiffe
     reason="Requires RawStor 0.3.8 native daemons",
 )
 def test_native_mds_ost_tls_and_leaf_reload(tmp_path):
-    binaries = Path(os.environ["RAWSTOR_TLS_TEST_BIN"])
+    binaries = pathlib.Path(os.environ["RAWSTOR_TLS_TEST_BIN"])
     ca = spiffe.create_authority(rawstor_pki.TRUST_DOMAIN)
     processes = []
     streams = []
@@ -132,8 +132,8 @@ def test_native_mds_ost_tls_and_leaf_reload(tmp_path):
                 storage_policy={"mirrors": 1, "failure_domain": "ost"},
                 size=1,
             )
-            cluster = SimpleNamespace(
-                load_driver=lambda: SimpleNamespace(bindings=client)
+            cluster = types.SimpleNamespace(
+                load_driver=lambda: types.SimpleNamespace(bindings=client)
             )
             job.dump_to_dp(cluster)
             job.dump_to_dp(cluster)
@@ -173,7 +173,7 @@ def test_native_mds_ost_tls_and_leaf_reload(tmp_path):
             job.update_on_dp(cluster)
             assert target.spec().size == 2 << 30
             replacement = credentials("mds/" + str(mds))
-            current = Path(server_files.directory) / "current"
+            current = pathlib.Path(server_files.directory) / "current"
             old = current.with_name("old")
             current.rename(old)
             current.symlink_to(old.name)
@@ -190,12 +190,12 @@ def test_native_mds_ost_tls_and_leaf_reload(tmp_path):
             staged.replace(current)
             server.send_signal(signal.SIGUSR1)
             context = ssl.create_default_context(
-                cafile=str(Path(client.directory) / "current/ca.crt")
+                cafile=str(pathlib.Path(client.directory) / "current/ca.crt")
             )
             context.check_hostname = False
             context.load_cert_chain(
-                str(Path(client.directory) / "current/cert.crt"),
-                str(Path(client.directory) / "current/cert.key"),
+                str(pathlib.Path(client.directory) / "current/cert.crt"),
+                str(pathlib.Path(client.directory) / "current/cert.key"),
             )
             expected = x509.load_pem_x509_certificate(
                 replacement["cert"].encode()

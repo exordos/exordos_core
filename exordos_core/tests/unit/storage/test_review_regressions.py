@@ -1,7 +1,7 @@
 #    Copyright 2026 Genesis Corporation.
 #    Licensed under the Apache License, Version 2.0 (the "License").
 
-from contextlib import contextmanager
+import contextlib
 import sys
 import types
 from unittest import mock
@@ -29,7 +29,7 @@ def isolated_tls_transport(monkeypatch, rawstor_bindings):
 
     from exordos_core.storage import tls
 
-    @contextmanager
+    @contextlib.contextmanager
     def client(_):
         yield rawstor
 
