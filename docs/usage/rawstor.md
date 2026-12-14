@@ -194,12 +194,12 @@ is derived from this same inventory; pool figures must never be added together.
 
 Admission accounts for mirrors and distinct failure domains, rounds down to
 whole chunks, and reserves pending disks against every possible destination.
-API mutations, scheduling and capacity reconciliation share a PostgreSQL
-transaction lock. Completed MDS objects are sampled before OST budgets so a
+API mutations, scheduling and capacity reconciliation can run concurrently.
+Completed MDS objects are sampled before OST budgets so a
 new allocation cannot escape both the physical and pending ledgers. Once an
 object appears in the MDS inventory its pending reservation is removed.
 Unreachable OSTs contribute zero available space; samples older than 60 seconds
-cannot admit new disks. There is no oversubscription.
+cannot admit new disks.
 
 The estimate is conservative for pending disks and is a placement upper bound
 for completed inventory. MDS performs the final placement and can reject an
@@ -319,10 +319,10 @@ mode; setting any `RAWSTOR_TLS_*` options in insecure mode is rejected.
 
 ## Object lifecycle ownership
 
-The Core agent handles account registration and object creation, growth and
+The Core agent handles object creation, growth and
 deletion through `storage_volume` resources. The hypervisor only discovers the
 object and manages its vhost attachment. During resize it waits for Core to grow
 the object before refreshing vhost. Core confirms size from the RawStor object;
 hypervisor refresh failures do not block discovery. Core deletes
 an object only after both the desired and observed hypervisor attachments are
-gone. Accounts are retained when their last object is deleted.
+gone.

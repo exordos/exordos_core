@@ -828,7 +828,7 @@ requires-dist = [
     { name = "gcl-certbot-plugin", specifier = ">=0.0.12,<1.0.0" },
     { name = "gcl-iam", specifier = ">=1.5.0,<2.0.0" },
     { name = "gcl-looper", specifier = ">=1.2.3,<2.0.0" },
-    { name = "gcl-sdk", extras = ["libvirt"], specifier = ">=3.9.0,<4.0.0" },
+    { name = "gcl-sdk", extras = ["libvirt"], git = "https://github.com/exordos/gcl_sdk.git?rev=ad6f26da83dfa53dd722330d2b8fb6ea1e7055ae" },
     { name = "izulu", specifier = ">=0.50.0,<1.0.0" },
     { name = "jinja2", specifier = ">=3.1.5,<4.0.0" },
     { name = "mkdocs-glightbox", marker = "extra == 'docs'" },
@@ -984,8 +984,8 @@ wheels = [
 
 [[package]]
 name = "gcl-sdk"
-version = "3.9.0"
-source = { registry = "https://pypi.org/simple" }
+version = "3.10.1.dev5+gad6f26da8"
+source = { git = "https://github.com/exordos/gcl_sdk.git?rev=ad6f26da83dfa53dd722330d2b8fb6ea1e7055ae#ad6f26da83dfa53dd722330d2b8fb6ea1e7055ae" }
 dependencies = [
     { name = "bjoern" },
     { name = "cryptography" },
@@ -998,10 +998,6 @@ dependencies = [
     { name = "renameat2", marker = "sys_platform == 'linux'" },
     { name = "restalchemy" },
     { name = "xxhash" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/b8/a9/40cf4960624998983667bd105a81ba7917d1379121d158f2633e8dbd10fe/gcl_sdk-3.9.0.tar.gz", hash = "sha256:1eef60b3e5c4d85aa15c1e7860f037fa5fbdd2ed1547621315dc016f8c7c8ba7", size = 461609, upload-time = "2026-12-08T12:11:26.177Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/60/34/54f80c4888068c1160a3b37fc4b031c143f9754b09786f2ece6af59080a5/gcl_sdk-3.9.0-py3-none-any.whl", hash = "sha256:0b137a5f4f6ab85ef04118ecf584bcabc50d1dd4d53ecd27a7f286036e6327ea", size = 431126, upload-time = "2026-12-08T12:11:24.682Z" },
 ]
 
 [package.optional-dependencies]
