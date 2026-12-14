@@ -291,7 +291,7 @@ def test_object_job_keeps_its_capacity_reserved_after_the_disk_is_gone():
         volumes.get_all.return_value = []
         # Only the object job is left: the SQL disk and its attachment are gone.
         targets.get_all.side_effect = lambda filters: (
-            [job] if "storage_volume" in filters["kind"].value else []
+            [job] if "storage_volume" in filters.clauses[0]["kind"].value else []
         )
         actual.get_all.return_value = []
         select.collect_storage_pool_candidates([], require_fresh=False)

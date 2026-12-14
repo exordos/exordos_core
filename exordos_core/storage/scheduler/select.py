@@ -52,6 +52,41 @@ def capacity_is_fresh(cluster):
     return 0 <= time.time() - cluster.capacity_info.get("reported_at", 0) <= 60
 
 
+def _reservations_by_cluster(clusters):
+    owners = {str(p.uuid): c.uuid for c in clusters for p in c.storage_pools}
+    reservations = {c.uuid: {} for c in clusters}
+    if not owners:
+        return reservations
+    local_pool_names = {}
+
+    def reserve(identifier, value, size):
+        if placement.references_remote_pool(value, owners, local_pool_names):
+            promised = reservations[owners[str(value["storage_pool"])]]
+            key = str(identifier)
+            promised[key] = max(promised.get(key, 0), size << 30)
+
+    volumes = compute_models.MachineVolume.objects.get_all(
+        filters={"storage_pool": dm_filters.In(list(owners))}
+    )
+    for volume in volumes:
+        reserve(
+            volume.uuid,
+            {
+                "storage_pool": volume.storage_pool,
+                "pool": volume.pool,
+                "storage_backend": volume.storage_backend,
+            },
+            volume.size,
+        )
+    # Object jobs may outlive both the SQL disk and its attachment.
+    for model in (ua_models.TargetResource, ua_models.Resource):
+        for resource in model.objects.get_all(
+            filters=storage_capacity.volume_resource_filter(owners)
+        ):
+            reserve(resource.uuid, resource.value, resource.value["size"])
+    return reservations
+
+
 def collect_storage_pool_candidates(
     local_pools: tp.Iterable[ua_pool.AbstractStoragePool],
     staged=None,
@@ -74,111 +109,66 @@ def collect_storage_pool_candidates(
     ]
     if not enabled or not allow_remote:
         return candidates
-    clusters = list(_active_clusters())
-    if assigned_name and not any(
-        str(p.uuid) == assigned_name for c in clusters for p in c.storage_pools
-    ):
-        try:
-            pool_uuid = uuid.UUID(assigned_name)
-        except ValueError:
-            pool_uuid = None
-        if pool_uuid is not None:
-            matches = storage_models.StoragePool.objects.get_all(
-                filters={"uuid": dm_filters.EQ(pool_uuid)}
-            )
-            if matches:
-                owners = storage_models.StorageCluster.objects.get_all(
-                    filters={"uuid": dm_filters.EQ(matches[0].cluster)}
-                )
-                if owners and all(c.uuid != owners[0].uuid for c in clusters):
-                    clusters.append(owners[0])
-    resources = []
-    if clusters:
-        for model in (ua_models.TargetResource, ua_models.Resource):
-            # The object job outlives the attachment: its space is held until
-            # the Core agent acknowledges the deletion.
-            resources.extend(
-                model.objects.get_all(
-                    filters={"kind": dm_filters.In(("pool_volume", "storage_volume"))}
-                )
-            )
-    local_pool_names = {}
+    if assigned_name is not None:
+        if any(p.name == assigned_name for p, _ in candidates):
+            return candidates
+        assigned = find_storage_pool_by_name_with_clusters([], assigned_name)
+        if assigned is None:
+            return candidates
+        clusters = [assigned[1]]
+    else:
+        clusters = _active_clusters()
+
+    eligible = []
     for cluster in clusters:
-        if cluster.storage_pools:
-            info = cluster.capacity_info
-            if require_fresh and (
-                cluster.status != "ACTIVE" or not capacity_is_fresh(cluster)
+        if not cluster.storage_pools:
+            continue
+        if require_fresh and (
+            cluster.status != "ACTIVE" or not capacity_is_fresh(cluster)
+        ):
+            if (
+                defer_pending_assignment
+                and assigned_name is not None
+                and cluster.status in ("ACTIVE", "IN_PROGRESS", "ERROR")
             ):
-                # A cluster in ERROR may recover on the next agent report.
-                # Failing admission here would delete or break the volume.
-                if (
-                    defer_pending_assignment
-                    and cluster.status in ("ACTIVE", "IN_PROGRESS", "ERROR")
-                    and any(
-                        str(pool.uuid) == assigned_name
-                        for pool in cluster.storage_pools
-                    )
-                ):
-                    raise CapacityReportPending(assigned_name)
-                continue
-            volumes = compute_models.MachineVolume.objects.get_all(
-                filters={
-                    "storage_pool": dm_filters.In(
-                        [str(p.uuid) for p in cluster.storage_pools]
-                    )
-                }
+                raise CapacityReportPending(assigned_name)
+            continue
+        eligible.append(cluster)
+
+    # Sibling pools share a physical budget, even for a single-pool resize.
+    reservations = _reservations_by_cluster(eligible)
+    for cluster in eligible:
+        info = cluster.capacity_info
+        promised = reservations[cluster.uuid]
+        for key, size in (staged or {}).get(str(cluster.uuid), {}).items():
+            promised[key] = max(promised.get(key, 0), size)
+        observed = info.get("objects", {})
+        pending = [
+            max(
+                0,
+                size
+                - observed.get(uuid, 0)
+                - (admission_size if uuid == str(exclude_volume) else 0),
             )
-            pool_ids = {str(p.uuid) for p in cluster.storage_pools}
-            promised = {
-                str(v.uuid): v.size << 30
-                for v in volumes
-                if placement.references_remote_pool(
-                    {
-                        "storage_pool": v.storage_pool,
-                        "pool": v.pool,
-                        "storage_backend": v.storage_backend,
-                    },
-                    pool_ids,
-                    local_pool_names,
-                )
+            for uuid, size in promised.items()
+        ]
+        for pool in cluster.storage_pools:
+            if assigned_name is not None and str(pool.uuid) != assigned_name:
+                continue
+            policy = {
+                "mirrors": pool.driver_spec.mirrors,
+                "failure_domain": pool.driver_spec.failure_domain,
             }
-            # A deleted SQL volume may still have a desired or actual allocation.
-            # Keep its reservation until reconciliation removes those resources.
-            for resource in resources:
-                if placement.references_remote_pool(
-                    resource.value, pool_ids, local_pool_names
-                ):
-                    key = str(resource.uuid)
-                    promised[key] = max(
-                        promised.get(key, 0), resource.value["size"] << 30
-                    )
-            for key, size in (staged or {}).get(str(cluster.uuid), {}).items():
-                promised[key] = max(promised.get(key, 0), size)
-            observed = info.get("objects", {})
-            pending = [
-                max(
-                    0,
-                    size
-                    - observed.get(uuid, 0)
-                    - (admission_size if uuid == str(exclude_volume) else 0),
+            available = (
+                storage_capacity.available_by_policy(
+                    info.get("nodes", []), policy, pending
                 )
-                for uuid, size in promised.items()
-            ]
-            for pool in cluster.storage_pools:
-                policy = {
-                    "mirrors": pool.driver_spec.mirrors,
-                    "failure_domain": pool.driver_spec.failure_domain,
-                }
-                available = (
-                    storage_capacity.available_by_policy(
-                        info.get("nodes", []), policy, pending
-                    )
-                    >> 30
-                )
-                pool.capacity_usable = available
-                pool.capacity_provisioned = 0
-                pool.available_actual = available
-        candidates.extend((p, cluster) for p in cluster.storage_pools)
+                >> 30
+            )
+            pool.capacity_usable = available
+            pool.capacity_provisioned = 0
+            pool.available_actual = available
+            candidates.append((pool, cluster))
     return candidates
 
 
@@ -281,10 +271,14 @@ def find_storage_pool_by_name_with_clusters(
         pool_uuid = uuid.UUID(name)
     except ValueError:
         return None
-    clusters = list(_active_clusters())
-    matches = [(p, c) for c in clusters for p in c.storage_pools if str(p.uuid) == name]
-    if matches:
-        return matches[0] if len(matches) == 1 else None
+    cluster = _registered_cluster(pool_uuid)
+    if cluster is None:
+        return None
+    matches = [p for p in cluster.storage_pools if str(p.uuid) == name]
+    return (matches[0], cluster) if len(matches) == 1 else None
+
+
+def _registered_cluster(pool_uuid):
     registrations = storage_models.StoragePool.objects.get_all(
         filters={"uuid": dm_filters.EQ(pool_uuid)}
     )
@@ -293,8 +287,4 @@ def find_storage_pool_by_name_with_clusters(
     owners = storage_models.StorageCluster.objects.get_all(
         filters={"uuid": dm_filters.EQ(registrations[0].cluster)}
     )
-    if not owners:
-        return None
-    cluster = owners[0]
-    matches = [p for p in cluster.storage_pools if str(p.uuid) == name]
-    return (matches[0], cluster) if len(matches) == 1 else None
+    return owners[0] if owners else None

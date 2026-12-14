@@ -14,9 +14,8 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from types import SimpleNamespace
-from unittest.mock import Mock
-from unittest.mock import patch
+import types
+from unittest import mock
 import uuid
 
 from gcl_sdk.agents.universal.drivers import pool as ua_pool
@@ -31,27 +30,29 @@ from exordos_core.tests.unit.compute import (
 
 @pytest.mark.parametrize("size", [12, 30])
 def test_resize_charges_only_the_pinned_pool(size):
-    service = builder.PoolBuilderService(uuid.uuid4(), Mock())
+    service = builder.PoolBuilderService(uuid.uuid4(), mock.Mock())
     pinned = ua_pool.ThinStoragePool(
         pool_type="dir", name="pinned", capacity_usable=20, capacity_provisioned=10
     )
     other = ua_pool.ThinStoragePool(pool_type="dir", name="other", capacity_usable=1000)
-    volume = SimpleNamespace(
+    volume = types.SimpleNamespace(
         uuid=uuid.uuid4(),
         size=size,
         tier="WARM",
         ephemeral=True,
         storage_pool="pinned",
         storage_backend="local",
-        pool=SimpleNamespace(storage_pools=[pinned, other]),
+        pool=types.SimpleNamespace(storage_pools=[pinned, other]),
         status="ACTIVE",
-        node_volume=Mock(),
-        save=Mock(),
+        node_volume=mock.Mock(),
+        save=mock.Mock(),
     )
-    actual = SimpleNamespace(size=10)
+    actual = types.SimpleNamespace(size=10)
     fits = size - actual.size <= pinned.available
-    with patch.object(models.MachineVolume, "from_ua_resource", return_value=actual):
-        assert service._can_update_volume(volume, Mock()) is fits
+    with mock.patch.object(
+        models.MachineVolume, "from_ua_resource", return_value=actual
+    ):
+        assert service._can_update_volume(volume, mock.Mock()) is fits
     assert volume.storage_pool == "pinned"
     assert other.capacity_provisioned == 0
     if fits:
@@ -65,12 +66,12 @@ pytestmark = pytest.mark.usefixtures("enable_rawstor")
 
 
 def test_resize_rejects_duplicate_pool_names():
-    service = builder.PoolBuilderService(uuid.uuid4(), Mock())
+    service = builder.PoolBuilderService(uuid.uuid4(), mock.Mock())
     pools = [
         ua_pool.ThinStoragePool(pool_type="dir", name="duplicate", capacity_usable=size)
         for size in (10, 100)
     ]
-    volume = SimpleNamespace(
+    volume = types.SimpleNamespace(
         uuid=uuid.uuid4(),
         tier="WARM",
         ephemeral=True,
@@ -78,7 +79,9 @@ def test_resize_rejects_duplicate_pool_names():
         storage_backend="local",
     )
     assert (
-        service._select_storage_pool(SimpleNamespace(storage_pools=pools), volume, 1)
+        service._select_storage_pool(
+            types.SimpleNamespace(storage_pools=pools), volume, 1
+        )
         is None
     )
     assert all(pool.capacity_provisioned == 0 for pool in pools)
@@ -90,7 +93,9 @@ def no_storage_clusters(monkeypatch):
 
     monkeypatch.setattr(select, "_active_clusters", lambda: [])
     for model in (select.ua_models.TargetResource, select.ua_models.Resource):
-        monkeypatch.setattr(model, "objects", Mock(get_all=Mock(return_value=[])))
+        monkeypatch.setattr(
+            model, "objects", mock.Mock(get_all=mock.Mock(return_value=[]))
+        )
 
 
 @pytest.mark.parametrize(
@@ -107,7 +112,7 @@ def test_builder_does_not_charge_own_cluster_reservation_twice(
 
     from exordos_core.storage.scheduler import select
 
-    service = builder.PoolBuilderService(uuid.uuid4(), Mock())
+    service = builder.PoolBuilderService(uuid.uuid4(), mock.Mock())
     storage_pool = ua_pool.ThinStoragePool(
         uuid=uuid.uuid4(),
         name="persistent",
@@ -118,7 +123,7 @@ def test_builder_does_not_charge_own_cluster_reservation_twice(
             mirrors=2, failure_domain="server"
         ),
     )
-    cluster = SimpleNamespace(
+    cluster = types.SimpleNamespace(
         status="ACTIVE",
         uuid=uuid.uuid4(),
         storage_pools=[storage_pool],
@@ -136,14 +141,14 @@ def test_builder_does_not_charge_own_cluster_reservation_twice(
             ],
         },
     )
-    volume = SimpleNamespace(
+    volume = types.SimpleNamespace(
         uuid=uuid.uuid4(),
         size=target_size,
         tier="COLD",
         ephemeral=False,
         storage_pool=str(storage_pool.uuid),
         storage_backend="rawstor",
-        pool=SimpleNamespace(
+        pool=types.SimpleNamespace(
             storage_pools=[],
             driver_spec=ua_pool.ExordosLocalHyperDriverSpec(
                 connection_uri="test:///default", node=uuid.uuid4()
@@ -156,7 +161,7 @@ def test_builder_does_not_charge_own_cluster_reservation_twice(
     reservations = [volume]
     if other_size:
         reservations.append(
-            SimpleNamespace(
+            types.SimpleNamespace(
                 uuid=uuid.uuid4(),
                 size=other_size,
                 storage_pool=str(storage_pool.uuid),
@@ -165,16 +170,17 @@ def test_builder_does_not_charge_own_cluster_reservation_twice(
             )
         )
     with (
-        patch.object(select, "_active_clusters", return_value=[cluster]),
-        patch.object(
+        mock.patch.object(select, "_active_clusters", return_value=[cluster]),
+        mock.patch.object(select, "_registered_cluster", return_value=cluster),
+        mock.patch.object(
             select.compute_models.MachineVolume,
             "objects",
-            Mock(get_all=Mock(return_value=reservations)),
+            mock.Mock(get_all=mock.Mock(return_value=reservations)),
         ),
     ):
         assert (
             service._has_enough_space_in_pool(
-                volume.pool, volume, SimpleNamespace(size=actual_size)
+                volume.pool, volume, types.SimpleNamespace(size=actual_size)
             )
             is allowed
         )
@@ -191,21 +197,21 @@ def test_builder_does_not_charge_own_cluster_reservation_twice(
 
 @pytest.mark.parametrize("resizing", [False, True])
 def test_admission_uses_one_capacity_snapshot(resizing):
-    service = builder.PoolBuilderService(uuid.uuid4(), Mock())
+    service = builder.PoolBuilderService(uuid.uuid4(), mock.Mock())
     pool = ua_pool.ThinStoragePool(pool_type="dir", name="local", capacity_usable=10)
-    volume = SimpleNamespace(
-        pool=Mock(), size=2, storage_pool="local", storage_backend="local"
+    volume = types.SimpleNamespace(
+        pool=mock.Mock(), size=2, storage_pool="local", storage_backend="local"
     )
-    with patch.object(
+    with mock.patch.object(
         service, "_select_storage_pool", side_effect=[(pool, None), None]
     ) as select:
         if resizing:
-            with patch.object(
+            with mock.patch.object(
                 models.MachineVolume,
                 "from_ua_resource",
-                return_value=SimpleNamespace(size=1),
+                return_value=types.SimpleNamespace(size=1),
             ):
-                assert service._can_update_volume(volume, Mock())
+                assert service._can_update_volume(volume, mock.Mock())
         else:
             assert service._can_create_volume(volume)
     select.assert_called_once()
@@ -214,18 +220,18 @@ def test_admission_uses_one_capacity_snapshot(resizing):
 
 @pytest.mark.parametrize("updating", [False, True])
 def test_disabled_rawstor_preserves_assigned_volume(updating):
-    service = builder.PoolBuilderService(uuid.uuid4(), Mock())
-    volume = Mock(storage_backend="rawstor", index=0, size=8, status="IN_PROGRESS")
+    service = builder.PoolBuilderService(uuid.uuid4(), mock.Mock())
+    volume = mock.Mock(storage_backend="rawstor", index=0, size=8, status="IN_PROGRESS")
     volume.node_volume.status = "IN_PROGRESS"
     with (
-        patch.object(builder.features, "rawstor_enabled", return_value=False),
-        patch.object(service, "_select_storage_pool", return_value=None) as select,
-        patch.object(
-            models.MachineVolume, "from_ua_resource", return_value=Mock(size=4)
+        mock.patch.object(builder.features, "rawstor_enabled", return_value=False),
+        mock.patch.object(service, "_select_storage_pool", return_value=None) as select,
+        mock.patch.object(
+            models.MachineVolume, "from_ua_resource", return_value=mock.Mock(size=4)
         ),
     ):
         if updating:
-            assert not service._can_update_volume(volume, Mock())
+            assert not service._can_update_volume(volume, mock.Mock())
         else:
             assert not service._can_create_volume(volume)
         select.assert_not_called()
@@ -243,12 +249,12 @@ def test_disabled_rawstor_preserves_assigned_volume(updating):
 def test_rawstor_assignment_waits_for_usable_capacity(updating, cluster_status):
     import time
 
-    service = builder.PoolBuilderService(uuid.uuid4(), Mock())
+    service = builder.PoolBuilderService(uuid.uuid4(), mock.Mock())
     cluster = placement_tests._storage_cluster(
         "remote", "COLD", False, capacity_usable=16
     )
     pool = cluster.storage_pools[0]
-    volume = Mock(
+    volume = mock.Mock(
         uuid=uuid.uuid4(),
         storage_backend="rawstor",
         storage_pool=str(pool.uuid),
@@ -257,7 +263,7 @@ def test_rawstor_assignment_waits_for_usable_capacity(updating, cluster_status):
         status="IN_PROGRESS",
     )
     volume.pool.storage_pools = []
-    volume.pool.driver_spec = Mock(spec=ua_pool.ExordosLocalHyperDriverSpec)
+    volume.pool.driver_spec = mock.Mock(spec=ua_pool.ExordosLocalHyperDriverSpec)
     volume.node_volume.status = "IN_PROGRESS"
     cluster.status = cluster_status
     if cluster_status == "ACTIVE":
@@ -265,22 +271,22 @@ def test_rawstor_assignment_waits_for_usable_capacity(updating, cluster_status):
 
     def reconcile():
         if updating:
-            return service._can_update_volume(volume, Mock())
+            return service._can_update_volume(volume, mock.Mock())
         return service._can_create_volume(volume)
 
     with (
-        patch.object(
-            builder.storage_select, "_active_clusters", return_value=[cluster]
+        mock.patch.object(
+            builder.storage_select, "_registered_cluster", return_value=cluster
         ),
-        patch.object(
+        mock.patch.object(
             builder.storage_select.compute_models.MachineVolume,
             "objects",
-            Mock(get_all=Mock(return_value=[volume])),
+            mock.Mock(get_all=mock.Mock(return_value=[volume])),
         ),
-        patch.object(
-            models.MachineVolume, "from_ua_resource", return_value=Mock(size=4)
+        mock.patch.object(
+            models.MachineVolume, "from_ua_resource", return_value=mock.Mock(size=4)
         ),
-        patch.object(builder.storage_models.Volume, "sync_disk") as sync_disk,
+        mock.patch.object(builder.storage_models.Volume, "sync_disk") as sync_disk,
     ):
         assert not reconcile()
         sync_disk.assert_not_called()

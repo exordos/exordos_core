@@ -53,6 +53,9 @@ class SchedulerService(basic.BasicService):
         self._pool_weighters = pool_weighters
         self._machine_filters = machine_filters
         self._machine_weighters = machine_weighters
+        self._storage_reservations = {}
+        self._idle_volume_allocations = {}
+        self._placement_preview = False
 
     def _get_pool_builders(
         self, limit: int = nc.DEF_SQL_LIMIT
@@ -205,12 +208,14 @@ class SchedulerService(basic.BasicService):
             volume.tier,
             volume.ephemeral,
             size,
-            staged=getattr(self, "_storage_reservations", {}),
+            staged=self._storage_reservations,
             exclude_volume=volume.uuid,
-            allow_remote=isinstance(pool.pool.driver_spec, ua_pool.ExordosLocalHyperDriverSpec),
+            allow_remote=isinstance(
+                pool.pool.driver_spec, ua_pool.ExordosLocalHyperDriverSpec
+            ),
         )
         if result is not None:
-            if getattr(self, "_placement_preview", False) and result[1] is not None:
+            if self._placement_preview and result[1] is not None:
                 return copy.deepcopy(result[0]), result[1]
             return result
 
@@ -227,7 +232,7 @@ class SchedulerService(basic.BasicService):
         if result is None:
             raise ValueError(f"Unknown storage pool {name!r} in pool {pool.pool.uuid}")
 
-        if getattr(self, "_placement_preview", False) and result[1] is not None:
+        if self._placement_preview and result[1] is not None:
             return copy.deepcopy(result[0]), result[1]
         return result
 
@@ -237,8 +242,6 @@ class SchedulerService(basic.BasicService):
         storage_pool, cluster = self._select_storage_pool(pool, volume)
         storage_pool.allocate_capacity(volume.size)
         if cluster is not None:
-            if not hasattr(self, "_storage_reservations"):
-                self._storage_reservations = {}
             self._storage_reservations.setdefault(str(cluster.uuid), {})[
                 str(volume.uuid)
             ] = volume.size << 30
@@ -293,10 +296,9 @@ class SchedulerService(basic.BasicService):
             return self._build_machine_volume(pool, volume)
 
         volumes = []
-        exact_volumes = []
         for pool_volume in pool.volumes:
-            assigned = self._existing_storage_pool(pool, pool_volume)
-            if assigned is not None and assigned[1] is not None:
+            # A RawStor object belongs to its original project and disk.
+            if pool_volume.storage_backend == "rawstor":
                 continue
             # We can take less than required size and resize it later
             # NOTE(akremenetsky): Need to think about target fileds for
@@ -311,70 +313,25 @@ class SchedulerService(basic.BasicService):
             # actually is - skip it rather than guessing, and let a
             # fresh volume be created instead.
             existing = self._existing_storage_pool(pool, pool_volume)
-            if existing is None:
+            if existing is None or existing[1] is not None:
                 continue
-            actual_pool, _owner_cluster = existing
+            actual_pool = existing[0]
             if actual_pool.ephemeral != volume.ephemeral:
                 continue
-
-            volumes.append(pool_volume)
 
             # Classify by the tier of the pool the volume is actually on,
             # not the tier it was originally requested with: a soft-match
             # fallback (see _select_storage_pool) can place a volume on a
             # pool with different tier/ephemeral than pool_volume.tier/
             # .ephemeral, which only ever record the original request.
-            if (
-                actual_pool.tier == volume.tier
-                and actual_pool.ephemeral == volume.ephemeral
-            ):
-                exact_volumes.append(pool_volume)
+            volumes.append((pool_volume, actual_pool))
 
-        # Prefer a volume already on the requested tier/ephemeral policy,
-        # but reusing one from a different tier (soft match, like storage
-        # pool placement above) beats downloading the image again onto a
-        # brand new volume - try exact matches first, then anything else,
-        # and only give up on every candidate before creating a new one.
-        exact_volumes.sort(key=lambda v: volume.size - v.size)
-        other_volumes = sorted(
-            (v for v in volumes if v not in exact_volumes),
-            key=lambda v: volume.size - v.size,
+        # Prefer the requested tier, then the smallest required growth.
+        volumes.sort(
+            key=lambda pair: (pair[1].tier != volume.tier, volume.size - pair[0].size)
         )
-
-        for pool_volume in exact_volumes + other_volumes:
+        for pool_volume, storage_pool in volumes:
             need_size = volume.size - pool_volume.size
-            # Already resolvable, or classification above would have
-            # skipped this candidate.
-            storage_pool, owner_cluster = self._find_storage_pool_by_name(
-                pool,
-                pool_volume.storage_pool,
-                assigned_backend=pool_volume.storage_backend,
-            )
-
-            if (
-                need_size
-                and owner_cluster is not None
-                and (
-                    owner_cluster.status != "ACTIVE"
-                    or not storage_select.capacity_is_fresh(owner_cluster)
-                )
-            ):
-                continue
-
-            if need_size and owner_cluster is not None:
-                selected = storage_select.select_storage_pool_with_clusters(
-                    [],
-                    volume.tier,
-                    volume.ephemeral,
-                    need_size,
-                    assigned_name=str(storage_pool.uuid),
-                    staged=getattr(self, "_storage_reservations", {}),
-                    exclude_volume=pool_volume.uuid,
-                )
-                if selected is None:
-                    continue
-                storage_pool, owner_cluster = selected
-
             # Not enough space for the resize - try the next candidate
             # instead of giving up on reuse altogether.
             if need_size and storage_pool.available < need_size:
@@ -382,10 +339,6 @@ class SchedulerService(basic.BasicService):
 
             # Allocate additional space for the volume
             storage_pool.allocate_capacity(need_size)
-            if owner_cluster is not None:
-                self._storage_reservations.setdefault(str(owner_cluster.uuid), {})[
-                    str(pool_volume.uuid)
-                ] = volume.size << 30
 
             # Remove the volume from the pool
             pool.volumes.remove(pool_volume)
@@ -409,7 +362,7 @@ class SchedulerService(basic.BasicService):
         owners = [(volume, volume.node_volume) for volume in idle_volumes]
         reservations = {
             cluster: dict(objects)
-            for cluster, objects in getattr(self, "_storage_reservations", {}).items()
+            for cluster, objects in self._storage_reservations.items()
         }
         try:
             return [
@@ -454,14 +407,11 @@ class SchedulerService(basic.BasicService):
             (volume, volume.node_volume, volume.pool, volume.machine)
             for volume in idle_volumes
         ]
-        reservations = copy.deepcopy(getattr(self, "_storage_reservations", {}))
-        previous_pool = getattr(node.node, "pool", None)
+        reservations = copy.deepcopy(self._storage_reservations)
         try:
             volume_allocations = self._allocate_node_volumes(node, pool)
             with sql_utils.savepoint(name="new_machine_assignment"):
                 machine.pool = pool.pool.uuid
-                node.node.pool = pool.pool.uuid
-                node.node.save()
                 machine.save()
                 for volume in volume_allocations:
                     volume.pool = pool.pool.uuid
@@ -476,7 +426,6 @@ class SchedulerService(basic.BasicService):
                 volume.node_volume = owner
                 volume.pool = original_pool
                 volume.machine = original_machine
-            node.node.pool = previous_pool
             raise
 
         LOG.info(
@@ -502,9 +451,7 @@ class SchedulerService(basic.BasicService):
         candidate = copy.deepcopy(pool)
         preview = copy.copy(self)
         preview._placement_preview = True
-        preview._storage_reservations = copy.deepcopy(
-            getattr(self, "_storage_reservations", {})
-        )
+        preview._storage_reservations = copy.deepcopy(self._storage_reservations)
         try:
             allocations = preview._allocate_node_volumes(node, candidate)
         except ValueError:
@@ -516,8 +463,6 @@ class SchedulerService(basic.BasicService):
             ):
                 original.capacity_provisioned = planned.capacity_provisioned
             pool.volumes[:] = candidate.volumes
-            if not hasattr(self, "_idle_volume_allocations"):
-                self._idle_volume_allocations = {}
             self._idle_volume_allocations.update(
                 {str(v.node_volume): v for v in allocations}
             )
@@ -608,8 +553,8 @@ class SchedulerService(basic.BasicService):
             machine_bundle = idle_machines[index]
 
             pool = pools.get(machine_bundle.machine.pool)
-            reservations = copy.deepcopy(getattr(self, "_storage_reservations", {}))
-            allocations = dict(getattr(self, "_idle_volume_allocations", {}))
+            reservations = copy.deepcopy(self._storage_reservations)
+            allocations = dict(self._idle_volume_allocations)
             capacities = (
                 [(sp, sp.capacity_provisioned) for sp in pool.pool.storage_pools]
                 if pool is not None
@@ -836,9 +781,9 @@ class SchedulerService(basic.BasicService):
 
             # Place the volume into the same pool as the machine.
             key = str(volume.uuid)
-            allocations = getattr(self, "_idle_volume_allocations", {})
+            allocations = self._idle_volume_allocations
             cached = allocations.get(key)
-            reservations = copy.deepcopy(getattr(self, "_storage_reservations", {}))
+            reservations = copy.deepcopy(self._storage_reservations)
             capacities = [
                 (sp, sp.capacity_provisioned) for sp in pool.pool.storage_pools
             ]

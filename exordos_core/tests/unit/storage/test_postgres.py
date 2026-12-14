@@ -835,7 +835,7 @@ def test_idle_assignment_savepoint_rolls_back_partial_writes(database, monkeypat
         assert local.capacity_provisioned == 6
 
 
-@pytest.mark.parametrize("failed_save", ["node", "machine", "volume"])
+@pytest.mark.parametrize("failed_save", ["machine", "volume"])
 def test_new_vm_assignment_savepoint_rolls_back_partial_writes(
     database, monkeypatch, failed_save
 ):
@@ -886,9 +886,7 @@ def test_new_vm_assignment_savepoint_rolls_back_partial_writes(
             ram=1024,
             project_id=uuid.uuid4(),
             target_power_state="ON",
-            pool=None,
         )
-        node.save = lambda: save("node", node.uuid)
         monkeypatch.setattr(
             compute.Machine, "save", lambda self: save("machine", self.uuid)
         )
@@ -906,13 +904,14 @@ def test_new_vm_assignment_savepoint_rolls_back_partial_writes(
         with pytest.raises(RuntimeError, match="persistence failed"):
             scheduler._place_node_into_pool(bundle, pool)
         assert session.execute("SELECT * FROM new_vm_assignment_probe").fetchall() == []
-        assert node.pool is None and local.capacity_provisioned == 0
+        assert not hasattr(node, "pool")
+        assert local.capacity_provisioned == 0
         assert pool.pool.avail_cores == 8 and pool.pool.avail_ram == 8192
 
         fail[0] = False
         scheduler._place_node_into_pool(bundle, pool)
         with session.execute("SELECT * FROM new_vm_assignment_probe") as cursor:
-            assert len(cursor.fetchall()) == 4
+            assert len(cursor.fetchall()) == 3
         assert local.capacity_provisioned == 7
         assert pool.pool.avail_cores == 7 and pool.pool.avail_ram == 7168
 
@@ -1246,3 +1245,38 @@ def test_pending_report_is_skipped_for_concurrently_deleted_cluster(
     builder._iteration()
     assert models.StorageCluster.objects.get_all() == []
     assert not ua_models.TargetResource.objects.get_all(filters={"uuid": cluster.uuid})
+
+
+def test_capacity_reads_only_candidate_pool_resources(database):
+    agent = ua_models.UniversalAgent(
+        uuid=uuid.uuid4(),
+        node=uuid.uuid4(),
+        name="storage-test",
+        capabilities={"capabilities": []},
+        facts={"facts": []},
+    )
+    agent.insert()
+    first, second, unrelated = (uuid.uuid4() for _ in range(3))
+    for model in (ua_models.Resource, ua_models.TargetResource):
+        expected = set()
+        for kind, pool in (
+            ("storage_volume", first),
+            ("pool_volume", second),
+            ("pool_volume", unrelated),
+            ("other", first),
+        ):
+            identifier = uuid.uuid4()
+            resource = model(
+                uuid=identifier,
+                kind=kind,
+                agent=agent.uuid,
+                res_uuid=model.gen_res_uuid(identifier, kind),
+                value={"storage_pool": str(pool), "size": 1},
+            )
+            resource.insert()
+            if pool != unrelated and kind != "other":
+                expected.add(identifier)
+        rows = model.objects.get_all(
+            filters=select.storage_capacity.volume_resource_filter([first, second])
+        )
+        assert {row.uuid for row in rows} == expected

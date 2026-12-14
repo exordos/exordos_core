@@ -664,6 +664,7 @@ def test_assigned_pool_growth_requires_fresh_capacity(monkeypatch):
     cluster = _storage_cluster("shared", "COLD", False, capacity_usable=50)
     cluster.capacity_info["reported_at"] = 0
     selected = cluster.storage_pools[0]
+    monkeypatch.setattr(storage_select, "_registered_cluster", lambda _: cluster)
     monkeypatch.setattr(storage_select, "_active_clusters", lambda: [cluster])
     assert (
         storage_select.select_storage_pool_with_clusters(
@@ -684,6 +685,7 @@ def test_fresh_inactive_assigned_cluster_cannot_grow(monkeypatch, status):
     cluster = _storage_cluster("shared", "COLD", False, capacity_usable=50)
     cluster.status = status
     selected = cluster.storage_pools[0]
+    monkeypatch.setattr(storage_select, "_registered_cluster", lambda _: cluster)
     monkeypatch.setattr(storage_select, "_active_clusters", lambda: [cluster])
     assert (
         storage_select.select_storage_pool_with_clusters(
@@ -792,6 +794,7 @@ def test_resize_retains_unobserved_old_bytes(monkeypatch):
     cluster = _storage_cluster("shared", "COLD", False, capacity_usable=10)
     selected = cluster.storage_pools[0]
     identifier = sys_uuid.uuid4()
+    monkeypatch.setattr(storage_select, "_registered_cluster", lambda _: cluster)
     monkeypatch.setattr(storage_select, "_active_clusters", lambda: [cluster])
     monkeypatch.setattr(
         models.MachineVolume,
@@ -933,6 +936,7 @@ def test_existing_remote_volume_is_not_reused_after_local_name_collision(
     volume = _machine_volume("image", 6, "WARM", True, str(remote_pool.uuid))
     volume.storage_backend = "rawstor"
     pool = _machine_pool_bundle([local], [volume])
+    monkeypatch.setattr(storage_select, "_registered_cluster", lambda _: cluster)
     monkeypatch.setattr(storage_select, "_active_clusters", lambda: [cluster])
     selected = scheduler._existing_storage_pool(pool, volume)
     assert selected[1] is cluster
@@ -955,6 +959,7 @@ def test_builder_keeps_remote_assignment_when_local_pool_name_collides(monkeypat
         storage_pool=str(remote.uuid),
         storage_backend="rawstor",
     )
+    monkeypatch.setattr(storage_select, "_registered_cluster", lambda _: cluster)
     monkeypatch.setattr(storage_select, "_active_clusters", lambda: [cluster])
     builder = object.__new__(pool_builder.PoolBuilderService)
     assert builder._select_storage_pool(pool.pool, volume, 1)[1] is cluster
@@ -962,7 +967,7 @@ def test_builder_keeps_remote_assignment_when_local_pool_name_collides(monkeypat
     assert builder._select_storage_pool(pool.pool, volume, 1) == (local, None)
 
 
-@pytest.mark.parametrize("failed_save", ["node", "machine", "volume"])
+@pytest.mark.parametrize("failed_save", ["machine", "volume"])
 @pytest.mark.parametrize("backend", ["local", "remote", "reusable"])
 def test_new_vm_persistence_failure_restores_allocations(
     scheduler, monkeypatch, failed_save, backend
@@ -990,8 +995,6 @@ def test_new_vm_persistence_failure_restores_allocations(
             ram=1024,
             project_id=sys_uuid.uuid4(),
             target_power_state="ON",
-            pool=None,
-            save=mock.Mock(),
         ),
         [
             _requested_volume("image", 6, "WARM", True),
@@ -1010,13 +1013,11 @@ def test_new_vm_persistence_failure_restores_allocations(
     )
     monkeypatch.setattr(models.Machine, "save", machine_save)
     monkeypatch.setattr(models.MachineVolume, "save", volume_save)
-    if failed_save == "node":
-        node.node.save.side_effect = RuntimeError("node save failed")
 
     with pytest.raises(RuntimeError, match="save failed"):
         scheduler._place_node_into_pool(node, pool)
 
-    assert node.node.pool is None
+    assert not hasattr(node.node, "pool")
     assert pool.pool.avail_cores == 8 and pool.pool.avail_ram == 8192
     assert scheduler._storage_reservations == {str(cluster.uuid): {"existing": 1 << 30}}
     assert local.capacity_provisioned == (4 if backend == "reusable" else 0)
@@ -1027,11 +1028,9 @@ def test_new_vm_persistence_failure_restores_allocations(
         and reusable.pool is None
     )
 
-    node.node.save.side_effect = machine_save.side_effect = volume_save.side_effect = (
-        None
-    )
+    machine_save.side_effect = volume_save.side_effect = None
     scheduler._place_node_into_pool(node, pool)
-    assert node.node.pool == pool.pool.uuid
+    assert not hasattr(node.node, "pool")
     assert pool.pool.avail_cores == 7 and pool.pool.avail_ram == 7168
     if backend == "remote":
         assert (
@@ -1104,3 +1103,42 @@ def test_nil_project_can_select_rawstor(scheduler, monkeypatch):
     selected, owner = scheduler._select_storage_pool(bundle, volume)
     assert owner is cluster
     assert selected is cluster.storage_pools[0]
+
+
+def test_assigned_budget_includes_siblings_without_scanning_other_clusters(monkeypatch):
+    cluster = _storage_cluster("shared", "COLD", False, 10)
+    selected = cluster.storage_pools[0]
+    sibling = _storage_cluster("sibling", "COLD", False, 10).storage_pools[0]
+    cluster.storage_pools = [selected, sibling]
+    monkeypatch.setattr(storage_select, "_registered_cluster", lambda _: cluster)
+    monkeypatch.setattr(
+        storage_select, "_active_clusters", mock.Mock(side_effect=AssertionError)
+    )
+    storage_select.ua_models.Resource.objects.get_all.return_value = [
+        types.SimpleNamespace(
+            uuid=sys_uuid.uuid4(), value={"storage_pool": str(sibling.uuid), "size": 6}
+        )
+    ]
+    candidates = storage_select.collect_storage_pool_candidates(
+        [], assigned_name=str(selected.uuid)
+    )
+    assert candidates == [(selected, cluster)]
+    assert selected.available == 4
+    assert sibling.available == 10
+
+
+def test_candidate_queries_batch_all_pools_once(monkeypatch):
+    clusters = [_storage_cluster(name, "COLD", False, 10) for name in ("one", "two")]
+    monkeypatch.setattr(storage_select, "_active_clusters", lambda: clusters)
+    storage_select.collect_storage_pool_candidates([])
+    ids = [str(c.storage_pools[0].uuid) for c in clusters]
+    models.MachineVolume.objects.get_all.assert_called_once_with(
+        filters={"storage_pool": storage_select.dm_filters.In(ids)}
+    )
+    for model in (
+        storage_select.ua_models.TargetResource,
+        storage_select.ua_models.Resource,
+    ):
+        model.objects.get_all.assert_called_once_with(
+            filters=storage_select.storage_capacity.volume_resource_filter(ids)
+        )
