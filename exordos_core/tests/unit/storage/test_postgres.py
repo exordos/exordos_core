@@ -20,8 +20,8 @@ Set EXORDOS_STORAGE_TEST_DB to a dedicated PostgreSQL administrator DSN.
 Each run creates and drops its own database, leaving other databases untouched.
 """
 
-import importlib.util
 import contextlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -66,8 +66,9 @@ def migration(filename):
 @pytest.fixture(autouse=True)
 def storage_control_credentials(monkeypatch):
     """Keep storage SQL tests independent of certificate issuance and delivery."""
-    from exordos_core.storage import tls
     from gcl_sdk.agents.universal.drivers import rawstor_tls
+
+    from exordos_core.storage import tls
 
     @contextlib.contextmanager
     def bindings(_):
@@ -1321,7 +1322,7 @@ def test_storage_credentials_renew_without_topology_edits(
 
     monkeypatch.setattr(tls, "bundle", renewed)
     builder._iteration()
-    for old, workload in zip(before, ("mds", "ost")):
+    for old, workload in zip(before, ("mds", "ost"), strict=False):
         new = target_for(old, old.kind)
         assert (
             new.hash != old.hash and new.master == old.uuid and new.agent == old.agent

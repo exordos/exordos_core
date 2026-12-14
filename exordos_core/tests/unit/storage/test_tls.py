@@ -46,7 +46,7 @@ def test_infrastructure_id_has_no_client_policy(kind):
 
 
 def test_client_cannot_grant_another_volume():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="scoped"):
         rawstor_pki.permissions(
             f"spiffe://rawstor.local/account/{uuid.uuid4()}/client/{uuid.uuid4()}",
             uuid.uuid4(),
@@ -166,9 +166,8 @@ def test_node_delivers_private_tls_without_exposing_it_in_public_model():
     from gcl_sdk.agents.universal.drivers import rawstor_node
     from gcl_sdk.agents.universal.drivers import rawstor_specs
 
-    from exordos_core.storage.dm import models
-
     from exordos_core.storage.builders import cluster as cluster_builder
+    from exordos_core.storage.dm import models
 
     node = models.Node(
         uuid=uuid.uuid4(),

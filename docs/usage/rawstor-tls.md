@@ -60,7 +60,7 @@ OST agents receive only their OST service certificate. They check local service
 liveness through systemd; MDS observes network availability. OST agents do not
 receive administrative credentials.
 
-The Core agent owns account registration and object creation, growth and deletion.
+The Core agent owns object creation, growth and deletion.
 Its administrative credentials stay on Core. Since RawStor 0.3.6, admin and
 MDS identities cannot open or read account objects on OSTs. VM data access uses
 the per-volume client identity. Hypervisors receive only the

@@ -32,14 +32,13 @@ def permissions(spiffe_id, object_id=None):
         match = re.fullmatch(r"account/([0-9a-f-]{36})/client/([0-9a-f-]{36})", path)
         if (
             not match
-            or not uuid.UUID(match[1]).int
             or str(uuid.UUID(match[1])) != match[1]
             or not uuid.UUID(match[2]).int
             or str(uuid.UUID(match[2])) != match[2]
             or str(uuid.UUID(match[2])) != str(object_id)
         ):
             raise ValueError(
-                "RawStor clients must be scoped to a non-nil account and one volume"
+                "RawStor clients must be scoped to an account and one volume"
             )
         # Vhost only reads and writes; Core owns structural object operations.
         text = f"rawstor-access\n0\n{object_id}=3\n".encode()

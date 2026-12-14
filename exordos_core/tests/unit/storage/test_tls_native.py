@@ -24,7 +24,7 @@ from exordos_core.common import spiffe
 
 @pytest.mark.skipif(
     not os.environ.get("RAWSTOR_TLS_TEST_BIN"),
-    reason="Requires RawStor 0.3.7 native daemons",
+    reason="Requires RawStor 0.3.8 native daemons",
 )
 def test_native_mds_ost_tls_and_leaf_reload(tmp_path):
     binaries = Path(os.environ["RAWSTOR_TLS_TEST_BIN"])
@@ -122,7 +122,7 @@ def test_native_mds_ost_tls_and_leaf_reload(tmp_path):
                         raise
                     time.sleep(0.1)
             assert f"ost://127.0.0.1:{ost_port}" in location.locations()
-            account = uuid.uuid4()
+            account = uuid.UUID(int=0)
             job = rawstor_cluster.MetaStorageVolume(
                 uuid=uuid.uuid4(),
                 cluster=uuid.uuid4(),

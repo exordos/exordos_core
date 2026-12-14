@@ -91,6 +91,7 @@ def bundle(kind, resource_uuid, agent, project=None):
 def refresh_storage_credentials(builder_uuid):
     """Wake the instance builder when a published service credential changes."""
     from gcl_sdk.agents.universal.dm import models as ua
+
     from exordos_core.storage.dm import models
 
     for model, kind, workload in (
@@ -117,6 +118,7 @@ def refresh_storage_credentials(builder_uuid):
 def refresh_volume_targets(agent_ids):
     """Republish volume credentials delivered by the compute pool builder."""
     from gcl_sdk.agents.universal.dm import models as ua
+
     from exordos_core.compute.pool.dm import models as compute
 
     for target in ua.TargetResource.objects.get_all(filters={"kind": "pool_volume"}):
