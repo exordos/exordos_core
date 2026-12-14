@@ -30,7 +30,7 @@ from exordos_core.common import spiffe
 from exordos_core.common.dm import targets
 from exordos_core.common.utils import PROJECT_PATH
 from exordos_core.compute.dm import models as compute
-from exordos_core.config import endpoints as transport
+from exordos_core.network.link import service as transport
 from exordos_core.config import service as config_service
 from exordos_core.config.dm import models as configs
 from exordos_core.elements import endpoints

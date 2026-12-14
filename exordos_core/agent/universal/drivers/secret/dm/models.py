@@ -182,15 +182,15 @@ class SPIFFEAuthority(models.ModelWithUUID, orm.SQLStorableMixin):
 
 
     @classmethod
-    def get_or_create(cls, project: uuid.UUID, domain: str):
-        authority_id = uuid.uuid5(project, f"spiffe://{domain}")
+    def get_or_create(cls, project_id: uuid.UUID, domain: str):
+        authority_id = uuid.uuid5(project_id, f"spiffe://{domain}")
         try:
             return cls.objects.get_one(filters={"uuid": filters.EQ(authority_id)})
         except exceptions.RecordNotFound:
             issued = spiffe.create_authority(domain)
             authority = cls(
                 uuid=authority_id,
-                project_id=project,
+                project_id=project_id,
                 trust_domain=domain,
                 key=issued.key.decode(),
                 cert=issued.cert,

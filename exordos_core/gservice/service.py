@@ -42,7 +42,6 @@ from exordos_core.compute.scheduler import service as n_scheduler_service
 from exordos_core.compute.scheduler.driver.filters import affinity
 from exordos_core.compute.scheduler.driver.filters import available
 from exordos_core.compute.scheduler.driver.weighter import relative
-from exordos_core.config import endpoints as link_service
 from exordos_core.config import service as config_service
 from exordos_core.dns_sync import service as dns_sync_service
 from exordos_core.elements.builders import service as service_builder_svc
@@ -58,6 +57,7 @@ from exordos_core.network.border.dm import models as border_models
 from exordos_core.network.lb.builders import iaas as net_lb_iaas
 from exordos_core.network.lb.builders import paas as net_lb_paas
 from exordos_core.network.lb.dm import models as lb_models
+from exordos_core.network.link import service as link_service
 from exordos_core.secret import service as secret_service
 from exordos_core.secret.builders import service as secret_builder_svc
 from exordos_core.telemetry import service as telemetry_service
