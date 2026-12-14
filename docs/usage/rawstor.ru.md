@@ -247,8 +247,8 @@ exordos compute nodes update -u VM_UUID --root-disk 20
 
 ## Версия RawStor
 
-Deb-пакеты и Python binding по умолчанию имеют версию `0.3.7` из
-[RawStor v0.3.7](https://github.com/rawstor/librawstor/releases/tag/v0.3.7).
+Deb-пакеты и Python binding по умолчанию имеют версию `0.3.8` из
+[RawStor v0.3.8](https://github.com/rawstor/librawstor/releases/tag/v0.3.8).
 Core скачивает пакеты релиза при подготовке образа и проверяет закреплённые
 SHA256. CLI скачивает OST, vhost, librawstor и binding из того же релиза.
 `RAWSTOR_VERSION` выбирает релиз, а `RAWSTOR_WHEEL_VERSION` — другую версию binding,
@@ -301,8 +301,8 @@ RawStor обходит эту проверку лишь при явном соч
 ```bash
 rawstor_packages=$(mktemp -d)
 bash exordos/images/download_rawstor.sh "$rawstor_packages" librawstor rawstor-mds
-sudo apt-get install "$rawstor_packages/librawstor_0.3.7_amd64.deb" \
-  "$rawstor_packages/rawstor-mds_0.3.7_amd64.deb"
+sudo apt-get install "$rawstor_packages/librawstor_0.3.8_amd64.deb" \
+  "$rawstor_packages/rawstor-mds_0.3.8_amd64.deb"
 uv sync --extra rawstor
 ```
 
@@ -317,25 +317,11 @@ Binding закреплён на релиз GitHub, но нативные биб�
 
 ## Аккаунты проектов и совместимость обновлений
 
-UUID аккаунта RawStor совпадает с `project_id` в Exordos. Перед созданием первого
-диска проекта в MDS гипервизор идемпотентно регистрирует аккаунт. Адреса объектов
-и vhost передают аккаунт как пользовательскую часть URI, например
-`mds://PROJECT_UUID@core:7776/OBJECT_UUID`. При обнаружении диска проект
-восстанавливается из сохранённого адреса. Нулевой UUID проекта использовать
-нельзя: RawStor резервирует его для списков без фильтрации, а не для владения.
-
-Замеры ёмкости кластера и OST остаются общими для всех проектов. Аккаунт
-автоматически не удаляется при удалении диска: удаление аккаунта RawStor
-удаляет также все его объекты и версии. Эта интеграция запускает RawStor
-в явном режиме insecure. UUID аккаунтов — метаданные владения; контроль
-доступа остаётся на стороне Exordos.
-
-Сборка 44297955553 требует рукопожатия протокола и форматов wire и метаданных,
-учитывающих аккаунты. Обновляйте librawstor, Python binding, MDS, OST и vhost
-вместе. База MDS и метаданные чанков, записанные до появления аккаунтов,
-несовместимы; миграции в RawStor нет. Для этой сборки пересоздайте одноразовый
-кластер разработки. Обновление пакетов само по себе не конвертирует и не
-удаляет существующее хранилище.
+Аккаунт RawStor использует `project_id` Exordos, включая нулевой UUID.
+За выпуск учётных данных отвечает PKI. Адреса объектов и vhost сохраняют
+проект (`mds://PROJECT_UUID@core:7776/OBJECT_UUID`). При расчёте ёмкости
+учитываются все проекты. Обновляйте librawstor, Python binding, MDS, OST
+и vhost вместе до 0.3.8.
 
 ## Режим транспорта
 

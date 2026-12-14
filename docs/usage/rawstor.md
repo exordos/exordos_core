@@ -231,8 +231,8 @@ The guest must expand its partitions and filesystem separately.
 
 ## RawStor version
 
-The default Debian packages and Python binding are version `0.3.7`, from
-[RawStor v0.3.7](https://github.com/rawstor/librawstor/releases/tag/v0.3.7).
+The default Debian packages and Python binding are version `0.3.8`, from
+[RawStor v0.3.8](https://github.com/rawstor/librawstor/releases/tag/v0.3.8).
 Core downloads release packages during image provisioning and checks their
 pinned SHA256 checksums. CLI downloads OST, vhost,
 librawstor and bindings from the same release. Set `RAWSTOR_VERSION` for a release,
@@ -285,8 +285,8 @@ and enable the pinned `rawstor` Python extra:
 ```bash
 rawstor_packages=$(mktemp -d)
 bash exordos/images/download_rawstor.sh "$rawstor_packages" librawstor rawstor-mds
-sudo apt-get install "$rawstor_packages/librawstor_0.3.7_amd64.deb" \
-  "$rawstor_packages/rawstor-mds_0.3.7_amd64.deb"
+sudo apt-get install "$rawstor_packages/librawstor_0.3.8_amd64.deb" \
+  "$rawstor_packages/rawstor-mds_0.3.8_amd64.deb"
 uv sync --extra rawstor
 ```
 
@@ -301,24 +301,10 @@ The core image's installation script performs the binding installation itself.
 
 ## Project accounts and upgrade compatibility
 
-RawStor account UUIDs match Exordos `project_id`. Before creating the first disk
-of a project in an MDS, the Core agent registers that account idempotently.
-Object and vhost locations carry it as URI user information, for example
-`mds://PROJECT_UUID@core:7776/OBJECT_UUID`. Discovery restores the project from
-the saved location. The nil project UUID cannot be used: RawStor reserves it
-for unfiltered listings, not ownership.
-
-Cluster and OST capacity queries remain unfiltered, covering every project in
-the shared physical budget. A account is not automatically removed when a disk
-is deleted: RawStor account removal also deletes that account's objects and
-versions. This integration runs RawStor in explicit insecure mode; account UUIDs are
-ownership metadata, and access control remains in Exordos.
-
-Build 44297955553 requires a protocol handshake and account-aware wire frames
-and metadata. Upgrade librawstor, Python bindings, MDS, OST and vhost together.
-An MDS database or chunk metadata written before accounts is incompatible;
-RawStor provides no migration. Recreate a disposable development cluster for
-this build. Updating packages does not convert or delete existing storage.
+RawStor accounts use the Exordos `project_id`, including the nil UUID. PKI
+handles provisioning. Object and vhost URIs preserve the project for discovery
+(`mds://PROJECT_UUID@core:7776/OBJECT_UUID`). Capacity checks cover all projects.
+Upgrade librawstor, Python bindings, MDS, OST and vhost together to 0.3.8.
 
 ## Transport mode
 

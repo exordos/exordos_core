@@ -37,6 +37,7 @@ def empty_ipam() -> ipam.Ipam:
 @pytest.fixture
 def enable_rawstor():
     from oslo_config import cfg
+
     from exordos_core.common import features  # noqa: F401
 
     cfg.CONF.set_override("rawstor", True, group="features")

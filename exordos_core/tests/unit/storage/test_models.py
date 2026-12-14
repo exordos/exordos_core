@@ -18,6 +18,7 @@ import uuid as sys_uuid
 
 from gcl_sdk.agents.universal.drivers import pool as ua_pool
 import pytest
+from restalchemy.common import exceptions as ra_exc
 from restalchemy.dm import filters as dm_filters
 
 from exordos_core.storage.dm import models
@@ -49,7 +50,7 @@ class TestStorageCluster:
         }
 
     def test_rejects_a_missing_driver_spec(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ra_exc.PropertyRequired, match="driver_spec"):
             models.StorageCluster(uuid=sys_uuid.uuid4(), name="c")
 
 

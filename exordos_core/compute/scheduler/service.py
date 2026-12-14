@@ -27,7 +27,6 @@ from restalchemy.common import contexts
 from restalchemy.dm import filters as dm_filters
 from restalchemy.storage.sql import utils as sql_utils
 
-from exordos_core.common import constants as common_constants
 from exordos_core.compute import constants as nc
 from exordos_core.compute.dm import models
 from exordos_core.compute.scheduler.driver import base
@@ -201,7 +200,6 @@ class SchedulerService(basic.BasicService):
         size = volume.size if size is None else size
         names = [sp.name for sp in pool.pool.storage_pools]
         pools = [sp for sp in pool.pool.storage_pools if names.count(sp.name) == 1]
-        project_can_use_rawstor = volume.project_id != common_constants.ZERO_UUID
         result = storage_select.select_storage_pool_with_clusters(
             pools,
             volume.tier,
@@ -209,8 +207,7 @@ class SchedulerService(basic.BasicService):
             size,
             staged=getattr(self, "_storage_reservations", {}),
             exclude_volume=volume.uuid,
-            allow_remote=project_can_use_rawstor
-            and isinstance(pool.pool.driver_spec, ua_pool.ExordosLocalHyperDriverSpec),
+            allow_remote=isinstance(pool.pool.driver_spec, ua_pool.ExordosLocalHyperDriverSpec),
         )
         if result is not None:
             if getattr(self, "_placement_preview", False) and result[1] is not None:
@@ -515,7 +512,7 @@ class SchedulerService(basic.BasicService):
         if reserve:
             self._storage_reservations = preview._storage_reservations
             for original, planned in zip(
-                pool.pool.storage_pools, candidate.pool.storage_pools
+                pool.pool.storage_pools, candidate.pool.storage_pools, strict=False
             ):
                 original.capacity_provisioned = planned.capacity_provisioned
             pool.volumes[:] = candidate.volumes
