@@ -92,10 +92,6 @@ def no_storage_clusters(monkeypatch):
     from exordos_core.storage.scheduler import select
 
     monkeypatch.setattr(select, "_active_clusters", lambda: [])
-    for model in (select.ua_models.TargetResource, select.ua_models.Resource):
-        monkeypatch.setattr(
-            model, "objects", mock.Mock(get_all=mock.Mock(return_value=[]))
-        )
 
 
 @pytest.mark.parametrize(

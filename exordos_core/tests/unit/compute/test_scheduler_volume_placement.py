@@ -121,13 +121,6 @@ def no_storage_clusters(monkeypatch):
     override this explicitly.
     """
     monkeypatch.setattr(storage_select, "_active_clusters", lambda: [])
-    for model in (
-        storage_select.ua_models.TargetResource,
-        storage_select.ua_models.Resource,
-    ):
-        monkeypatch.setattr(
-            model, "objects", mock.MagicMock(get_all=mock.MagicMock(return_value=[]))
-        )
     monkeypatch.setattr(
         models.MachineVolume,
         "objects",
@@ -701,71 +694,29 @@ def test_fresh_inactive_assigned_cluster_cannot_grow(monkeypatch, status):
     )
 
 
-@pytest.mark.parametrize(
-    "resource_model",
-    [storage_select.ua_models.TargetResource, storage_select.ua_models.Resource],
-)
-def test_orphaned_volume_keeps_capacity_reserved(monkeypatch, resource_model):
-
-    cluster = _storage_cluster("shared", "COLD", False, capacity_usable=10)
-    selected = cluster.storage_pools[0]
-    volume_uuid = sys_uuid.uuid4()
-    resource = types.SimpleNamespace(
-        uuid=volume_uuid, value={"storage_pool": str(selected.uuid), "size": 8}
+@pytest.mark.parametrize("observed,available", [(0, 2), (3, 5), (8, 10)])
+def test_only_missing_disk_size_reduces_dp_free_space(monkeypatch, observed, available):
+    cluster = _storage_cluster("shared", "COLD", False, 10)
+    pool = cluster.storage_pools[0]
+    disk = types.SimpleNamespace(
+        uuid=sys_uuid.uuid4(),
+        size=8,
+        storage_pool=str(pool.uuid),
+        storage_backend="rawstor",
+        pool=None,
     )
     monkeypatch.setattr(storage_select, "_active_clusters", lambda: [cluster])
-    monkeypatch.setattr(
-        resource_model,
-        "objects",
-        mock.MagicMock(get_all=mock.MagicMock(return_value=[resource])),
-    )
-    assert (
-        storage_select.select_storage_pool_with_clusters([], "COLD", False, 3) is None
-    )
-    # SQL, desired, actual and staged entries describe the same allocation.
-    monkeypatch.setattr(
-        models.MachineVolume,
-        "objects",
-        mock.MagicMock(
-            get_all=mock.MagicMock(
-                return_value=[
-                    types.SimpleNamespace(
-                        uuid=volume_uuid,
-                        size=8,
-                        storage_pool=str(selected.uuid),
-                        storage_backend="rawstor",
-                        pool=None,
-                    )
-                ]
-            )
-        ),
-    )
-    other = (
-        storage_select.ua_models.Resource
-        if resource_model is storage_select.ua_models.TargetResource
-        else storage_select.ua_models.TargetResource
-    )
-    monkeypatch.setattr(
-        other,
-        "objects",
-        mock.MagicMock(get_all=mock.MagicMock(return_value=[resource])),
-    )
-    assert (
-        storage_select.select_storage_pool_with_clusters(
-            [],
-            "COLD",
-            False,
-            2,
-            staged={str(cluster.uuid): {str(volume_uuid): 8 << 30}},
-        )
-        is not None
-    )
-    # Once inventory includes the object, do not debit it again.
-    cluster.capacity_info["objects"][str(volume_uuid)] = 8 << 30
-    assert (
-        storage_select.select_storage_pool_with_clusters([], "COLD", False, 3)
-        is not None
-    )
+    models.MachineVolume.objects.get_all.return_value = [disk]
+    if observed:
+        cluster.capacity_info["objects"][str(disk.uuid)] = observed << 30
+    staged = {str(cluster.uuid): {str(disk.uuid): 8 << 30}}
+    storage_select.collect_storage_pool_candidates([], staged)
+    assert pool.available == available
+
+    # A deleted disk no longer contributes any pending allocation.
+    models.MachineVolume.objects.get_all.return_value = []
+    storage_select.collect_storage_pool_candidates([])
+    assert pool.available == 10
 
 
 def test_future_capacity_report_is_not_fresh(monkeypatch):
@@ -820,13 +771,6 @@ def test_resize_retains_unobserved_old_bytes(monkeypatch):
             )
         ),
     )
-    for model in (
-        storage_select.ua_models.TargetResource,
-        storage_select.ua_models.Resource,
-    ):
-        monkeypatch.setattr(
-            model, "objects", mock.MagicMock(get_all=mock.MagicMock(return_value=[]))
-        )
     assert (
         storage_select.select_storage_pool_with_clusters(
             [],
@@ -1114,9 +1058,13 @@ def test_assigned_budget_includes_siblings_without_scanning_other_clusters(monke
     monkeypatch.setattr(
         storage_select, "_active_clusters", mock.Mock(side_effect=AssertionError)
     )
-    storage_select.ua_models.Resource.objects.get_all.return_value = [
+    models.MachineVolume.objects.get_all.return_value = [
         types.SimpleNamespace(
-            uuid=sys_uuid.uuid4(), value={"storage_pool": str(sibling.uuid), "size": 6}
+            uuid=sys_uuid.uuid4(),
+            storage_pool=str(sibling.uuid),
+            size=6,
+            pool=None,
+            storage_backend="rawstor",
         )
     ]
     candidates = storage_select.collect_storage_pool_candidates(
@@ -1135,10 +1083,3 @@ def test_candidate_queries_batch_all_pools_once(monkeypatch):
     models.MachineVolume.objects.get_all.assert_called_once_with(
         filters={"storage_pool": storage_select.dm_filters.In(ids)}
     )
-    for model in (
-        storage_select.ua_models.TargetResource,
-        storage_select.ua_models.Resource,
-    ):
-        model.objects.get_all.assert_called_once_with(
-            filters=storage_select.storage_capacity.volume_resource_filter(ids)
-        )

@@ -1247,36 +1247,23 @@ def test_pending_report_is_skipped_for_concurrently_deleted_cluster(
     assert not ua_models.TargetResource.objects.get_all(filters={"uuid": cluster.uuid})
 
 
-def test_capacity_reads_only_candidate_pool_resources(database):
-    agent = ua_models.UniversalAgent(
-        uuid=uuid.uuid4(),
-        node=uuid.uuid4(),
-        name="storage-test",
-        capabilities={"capabilities": []},
-        facts={"facts": []},
-    )
-    agent.insert()
+def test_capacity_reads_only_candidate_pool_disks(database):
     first, second, unrelated = (uuid.uuid4() for _ in range(3))
-    for model in (ua_models.Resource, ua_models.TargetResource):
-        expected = set()
-        for kind, pool in (
-            ("storage_volume", first),
-            ("pool_volume", second),
-            ("pool_volume", unrelated),
-            ("other", first),
-        ):
-            identifier = uuid.uuid4()
-            resource = model(
-                uuid=identifier,
-                kind=kind,
-                agent=agent.uuid,
-                res_uuid=model.gen_res_uuid(identifier, kind),
-                value={"storage_pool": str(pool), "size": 1},
-            )
-            resource.insert()
-            if pool != unrelated and kind != "other":
-                expected.add(identifier)
-        rows = model.objects.get_all(
-            filters=select.storage_capacity.volume_resource_filter([first, second])
+    cluster = types.SimpleNamespace(
+        uuid=uuid.uuid4(),
+        storage_pools=[types.SimpleNamespace(uuid=pool) for pool in (first, second)],
+    )
+    expected = {}
+    for pool in (first, second, unrelated):
+        disk = compute.MachineVolume(
+            uuid=uuid.uuid4(),
+            project_id=uuid.uuid4(),
+            name="disk",
+            size=3,
+            storage_pool=str(pool),
+            storage_backend="rawstor",
         )
-        assert {row.uuid for row in rows} == expected
+        disk.insert()
+        if pool != unrelated:
+            expected[str(disk.uuid)] = 3 << 30
+    assert select._volume_sizes_by_cluster([cluster]) == {cluster.uuid: expected}

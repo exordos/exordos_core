@@ -18,7 +18,6 @@ import time
 import typing as tp
 import uuid
 
-from gcl_sdk.agents.universal.dm import models as ua_models
 from gcl_sdk.agents.universal.drivers import pool as ua_pool
 from gcl_sdk.agents.universal.drivers import storage_capacity
 from restalchemy.dm import filters as dm_filters
@@ -52,39 +51,27 @@ def capacity_is_fresh(cluster):
     return 0 <= time.time() - cluster.capacity_info.get("reported_at", 0) <= 60
 
 
-def _reservations_by_cluster(clusters):
+def _volume_sizes_by_cluster(clusters):
+    """Desired disk sizes in bytes, grouped by the shared physical budget."""
     owners = {str(p.uuid): c.uuid for c in clusters for p in c.storage_pools}
-    reservations = {c.uuid: {} for c in clusters}
+    sizes = {c.uuid: {} for c in clusters}
     if not owners:
-        return reservations
+        return sizes
+
     local_pool_names = {}
-
-    def reserve(identifier, value, size):
-        if placement.references_remote_pool(value, owners, local_pool_names):
-            promised = reservations[owners[str(value["storage_pool"])]]
-            key = str(identifier)
-            promised[key] = max(promised.get(key, 0), size << 30)
-
     volumes = compute_models.MachineVolume.objects.get_all(
         filters={"storage_pool": dm_filters.In(list(owners))}
     )
     for volume in volumes:
-        reserve(
-            volume.uuid,
-            {
-                "storage_pool": volume.storage_pool,
-                "pool": volume.pool,
-                "storage_backend": volume.storage_backend,
-            },
-            volume.size,
-        )
-    # Object jobs may outlive both the SQL disk and its attachment.
-    for model in (ua_models.TargetResource, ua_models.Resource):
-        for resource in model.objects.get_all(
-            filters=storage_capacity.volume_resource_filter(owners)
-        ):
-            reserve(resource.uuid, resource.value, resource.value["size"])
-    return reservations
+        placement_info = {
+            "storage_pool": volume.storage_pool,
+            "pool": volume.pool,
+            "storage_backend": volume.storage_backend,
+        }
+        if placement.references_remote_pool(placement_info, owners, local_pool_names):
+            cluster_id = owners[str(volume.storage_pool)]
+            sizes[cluster_id][str(volume.uuid)] = volume.size << 30
+    return sizes
 
 
 def collect_storage_pool_candidates(
@@ -136,22 +123,22 @@ def collect_storage_pool_candidates(
         eligible.append(cluster)
 
     # Sibling pools share a physical budget, even for a single-pool resize.
-    reservations = _reservations_by_cluster(eligible)
+    sizes = _volume_sizes_by_cluster(eligible)
     for cluster in eligible:
         info = cluster.capacity_info
-        promised = reservations[cluster.uuid]
+        desired = sizes[cluster.uuid]
         for key, size in (staged or {}).get(str(cluster.uuid), {}).items():
-            promised[key] = max(promised.get(key, 0), size)
+            desired[key] = max(desired.get(key, 0), size)
         observed = info.get("objects", {})
-        pending = [
-            max(
-                0,
-                size
-                - observed.get(uuid, 0)
-                - (admission_size if uuid == str(exclude_volume) else 0),
-            )
-            for uuid, size in promised.items()
-        ]
+        # DP free space already accounts for the observed part of each disk.
+        pending = []
+        for disk_id, size in desired.items():
+            missing = size - observed.get(disk_id, 0)
+            if disk_id == str(exclude_volume):
+                # The caller checks this allocation separately with has_capacity.
+                missing -= admission_size
+            if missing > 0:
+                pending.append(missing)
         for pool in cluster.storage_pools:
             if assigned_name is not None and str(pool.uuid) != assigned_name:
                 continue

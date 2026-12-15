@@ -204,14 +204,11 @@ def test_empty_reachable_ost_can_be_deleted_without_old_report():
         api.StorageNodesController.validate_delete(member, types.SimpleNamespace())
 
 
-@pytest.mark.parametrize("source", ["sql", "target", "actual"])
 @pytest.mark.parametrize(
     "placement,expected",
     [("local", 0), ("remote", 3 << 30), ("missing", 3 << 30)],
 )
-def test_capacity_reserves_only_remote_or_uncertain_volumes(
-    source, placement, expected
-):
+def test_capacity_reserves_only_remote_or_uncertain_volumes(placement, expected):
     from exordos_core.storage.scheduler import select
 
     identifier, owner, volume_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
@@ -220,10 +217,8 @@ def test_capacity_reserves_only_remote_or_uncertain_volumes(
         "pool": str(owner) if placement != "missing" else None,
         "size": 3,
     }
-    if placement == "remote" and source == "sql":
+    if placement == "remote":
         value["storage_backend"] = "rawstor"
-    if placement == "remote" and source != "sql":
-        value["storage_location"] = "mds://core:7776/"
     local_names = [str(identifier)] if placement != "missing" else []
     compute_pool = types.SimpleNamespace(
         storage_pools=[
@@ -237,65 +232,19 @@ def test_capacity_reserves_only_remote_or_uncertain_volumes(
     cluster = types.SimpleNamespace(
         uuid=uuid.uuid4(), storage_pools=[remote_pool], capacity_info={}
     )
-    resource = types.SimpleNamespace(uuid=volume_id, value=value)
     volume = types.SimpleNamespace(uuid=volume_id, **{"storage_backend": None, **value})
     with (
         mock.patch.object(select, "_active_clusters", return_value=[cluster]),
         mock.patch.object(select.compute_models.MachinePool, "objects") as owners,
         mock.patch.object(select.compute_models.MachineVolume, "objects") as volumes,
-        mock.patch.object(select.ua_models.TargetResource, "objects") as targets,
-        mock.patch.object(select.ua_models.Resource, "objects") as actual,
         mock.patch.object(
             select.storage_capacity, "available_by_policy", return_value=10 << 30
         ) as capacity,
     ):
         owners.get_all.return_value = [compute_pool]
-        volumes.get_all.return_value = [volume] if source == "sql" else []
-        targets.get_all.return_value = [resource] if source == "target" else []
-        actual.get_all.return_value = [resource] if source == "actual" else []
+        volumes.get_all.return_value = [volume]
         select.collect_storage_pool_candidates([], require_fresh=False)
     assert capacity.call_args.args[2] == ([expected] if expected else [])
-
-
-def test_object_job_keeps_its_capacity_reserved_after_the_disk_is_gone():
-    from exordos_core.storage.scheduler import select
-
-    identifier, volume_id = uuid.uuid4(), uuid.uuid4()
-    job = types.SimpleNamespace(
-        uuid=volume_id,
-        kind="storage_volume",
-        value={
-            "storage_pool": str(identifier),
-            "storage_location": "mds://core:7776/",
-            "size": 3,
-        },
-    )
-    remote_pool = types.SimpleNamespace(
-        uuid=identifier,
-        driver_spec=types.SimpleNamespace(mirrors=1, failure_domain="ost"),
-    )
-    cluster = types.SimpleNamespace(
-        uuid=uuid.uuid4(), storage_pools=[remote_pool], capacity_info={}
-    )
-    with (
-        mock.patch.object(select, "_active_clusters", return_value=[cluster]),
-        mock.patch.object(select.compute_models.MachinePool, "objects") as owners,
-        mock.patch.object(select.compute_models.MachineVolume, "objects") as volumes,
-        mock.patch.object(select.ua_models.TargetResource, "objects") as targets,
-        mock.patch.object(select.ua_models.Resource, "objects") as actual,
-        mock.patch.object(
-            select.storage_capacity, "available_by_policy", return_value=10 << 30
-        ) as capacity,
-    ):
-        owners.get_all.return_value = []
-        volumes.get_all.return_value = []
-        # Only the object job is left: the SQL disk and its attachment are gone.
-        targets.get_all.side_effect = lambda filters: (
-            [job] if "storage_volume" in filters.clauses[0]["kind"].value else []
-        )
-        actual.get_all.return_value = []
-        select.collect_storage_pool_candidates([], require_fresh=False)
-    assert capacity.call_args.args[2] == [3 << 30]
 
 
 def test_core_storage_hosts_include_core_without_registered_agent(core_node):
