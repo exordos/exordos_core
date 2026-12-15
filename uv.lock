@@ -791,6 +791,9 @@ docs = [
 mypy = [
     { name = "mypy" },
 ]
+rawstor = [
+    { name = "rawstor", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+]
 ruff = [
     { name = "ruff" },
 ]
@@ -825,7 +828,7 @@ requires-dist = [
     { name = "gcl-certbot-plugin", specifier = ">=0.0.12,<1.0.0" },
     { name = "gcl-iam", specifier = ">=1.5.0,<2.0.0" },
     { name = "gcl-looper", specifier = ">=1.2.3,<2.0.0" },
-    { name = "gcl-sdk", extras = ["libvirt"], specifier = ">=3.9.0,<4.0.0" },
+    { name = "gcl-sdk", extras = ["libvirt"], specifier = ">=3.11.0,<4.0.0" },
     { name = "izulu", specifier = ">=0.50.0,<1.0.0" },
     { name = "jinja2", specifier = ">=3.1.5,<4.0.0" },
     { name = "mkdocs-glightbox", marker = "extra == 'docs'" },
@@ -844,6 +847,7 @@ requires-dist = [
     { name = "pytest-timer", marker = "extra == 'test'", specifier = ">=1.0.0,<2.0.0" },
     { name = "pytest-xdist", extras = ["psutil"], marker = "extra == 'test'", specifier = ">=3.6.1,<4.0.0" },
     { name = "pyyaml", specifier = ">=6.0.0,<7.0.0" },
+    { name = "rawstor", marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'rawstor'", url = "https://github.com/rawstor/librawstor/releases/download/v0.3.8/rawstor-0.3.8-cp39-abi3-manylinux1_x86_64.manylinux_2_5_x86_64.whl" },
     { name = "restalchemy", specifier = ">=17.0.0,<18.0.0" },
     { name = "ruamel-yaml", marker = "extra == 'docs'", specifier = "==0.19.1" },
     { name = "ruamel-yaml", marker = "extra == 'test'", specifier = "==0.19.1" },
@@ -853,7 +857,7 @@ requires-dist = [
     { name = "tox-uv", marker = "extra == 'dev'" },
     { name = "zensical", marker = "extra == 'docs'", specifier = ">=0.0.51" },
 ]
-provides-extras = ["dev", "test", "mypy", "ruff", "shellcheck", "docs"]
+provides-extras = ["rawstor", "dev", "test", "mypy", "ruff", "shellcheck", "docs"]
 
 [package.metadata.requires-dev]
 lint = [{ name = "exordos-python-lint", git = "https://github.com/exordos/exordos_ci?rev=5d0a26abee8ade9f73e1995cfb6604ea7c8ec86e" }]
@@ -980,7 +984,7 @@ wheels = [
 
 [[package]]
 name = "gcl-sdk"
-version = "3.9.0"
+version = "3.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "bjoern" },
@@ -995,9 +999,9 @@ dependencies = [
     { name = "restalchemy" },
     { name = "xxhash" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b8/a9/40cf4960624998983667bd105a81ba7917d1379121d158f2633e8dbd10fe/gcl_sdk-3.9.0.tar.gz", hash = "sha256:1eef60b3e5c4d85aa15c1e7860f037fa5fbdd2ed1547621315dc016f8c7c8ba7", size = 461609, upload-time = "2026-12-08T12:11:26.177Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/93/8b/f80dfae4801203a0b18c92bc348a644f417fe5e265cc45594210a9b98738/gcl_sdk-3.11.0.tar.gz", hash = "sha256:5454489a7985da092511beb14a9952bf4edd52d99ca946420ccc1c982de8f2ab", size = 466645, upload-time = "2026-12-15T12:08:08.823Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/60/34/54f80c4888068c1160a3b37fc4b031c143f9754b09786f2ece6af59080a5/gcl_sdk-3.9.0-py3-none-any.whl", hash = "sha256:0b137a5f4f6ab85ef04118ecf584bcabc50d1dd4d53ecd27a7f286036e6327ea", size = 431126, upload-time = "2026-12-08T12:11:24.682Z" },
+    { url = "https://files.pythonhosted.org/packages/ab/62/6456e86eeae5fbd007fa01506e8c1e3eb73902e4066e9a3c1aafd3549c66/gcl_sdk-3.11.0-py3-none-any.whl", hash = "sha256:ffa74c0edebbb88aabc385f01d249051ba08f2b0004ed3ab4e787ab0f2834ba4", size = 435167, upload-time = "2026-12-15T12:08:07.029Z" },
 ]
 
 [package.optional-dependencies]
@@ -2763,6 +2767,14 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/eb/2e/79c822141bfd05a853236b504869ebc6b70159afc570e1d5a20641782eaa/pyyaml_env_tag-1.1.tar.gz", hash = "sha256:2eb38b75a2d21ee0475d6d97ec19c63287a7e140231e4214969d0eac923cd7ff", size = 5737, upload-time = "2025-05-13T15:24:01.64Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/04/11/432f32f8097b03e3cd5fe57e88efb685d964e2e5178a48ed61e841f7fdce/pyyaml_env_tag-1.1-py3-none-any.whl", hash = "sha256:17109e1a528561e32f026364712fee1264bc2ea6715120891174ed1b980d2e04", size = 4722, upload-time = "2025-05-13T15:23:59.629Z" },
+]
+
+[[package]]
+name = "rawstor"
+version = "0.3.8"
+source = { url = "https://github.com/rawstor/librawstor/releases/download/v0.3.8/rawstor-0.3.8-cp39-abi3-manylinux1_x86_64.manylinux_2_5_x86_64.whl" }
+wheels = [
+    { url = "https://github.com/rawstor/librawstor/releases/download/v0.3.8/rawstor-0.3.8-cp39-abi3-manylinux1_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:ed205af90bd95b919b648ee5a8ff65e1b9a6dcedd540db58b2021c0947dac39d" },
 ]
 
 [[package]]

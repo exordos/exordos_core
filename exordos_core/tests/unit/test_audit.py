@@ -32,6 +32,7 @@ from exordos_core.user_api.iam.dm import models as iam
     "module",
     [
         "compute",
+        "storage",
         "config",
         "secret",
         "vs",
