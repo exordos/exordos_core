@@ -21,6 +21,7 @@ import uuid
 from gcl_sdk.agents.universal.drivers import pool
 import pytest
 from restalchemy.api import constants as ra_c
+from restalchemy.common import exceptions as ra_e
 
 from exordos_core.storage import managed
 from exordos_core.storage.builders import cluster as builder_module
@@ -38,6 +39,12 @@ def cluster(nodes=2, size=20, cpu=2, ram=2048):
         ram=ram,
         driver_spec=pool.RawstorStorageClusterDriverSpec(endpoint="mds://core:7776/"),
     )
+
+
+def test_managed_cpu_limit():
+    assert cluster(cpu=4096).cpu == 4096
+    with pytest.raises(ra_e.TypeError, match="4097"):
+        cluster(cpu=4097)
 
 
 def test_zero_nodes_does_not_create_anything():
@@ -72,7 +79,7 @@ def test_managed_vms_wait_for_storage_agent_and_reconcile_idempotently(cpu, ram)
         mock.patch.object(
             managed.compute.Node,
             "insert",
-            new=lambda self: vms.setdefault(self.uuid, self),
+            new=lambda self, local_disks_only: vms.setdefault(self.uuid, self),
         ),
         mock.patch.object(
             models.StorageNode,

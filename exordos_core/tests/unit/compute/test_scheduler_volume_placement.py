@@ -610,6 +610,22 @@ def test_committed_idle_placement_reserves_remote_space(scheduler, monkeypatch):
     )
 
 
+@pytest.mark.parametrize("image", ["img1", None])
+def test_local_only_disk_waits_for_local_capacity(scheduler, monkeypatch, image):
+    remote = _storage_cluster("shared", "WARM", True, capacity_usable=100)
+    monkeypatch.setattr(storage_select, "_active_clusters", lambda: [remote])
+    volume = models.Volume(
+        project_id=sys_uuid.uuid4(), size=10, image=image, local_only=True
+    )
+    with pytest.raises(ValueError, match="No storage pool"):
+        scheduler._place_volume_into_pool(volume, _machine_pool_bundle([], []))
+    local = _storage_pool("local", "COLD", True, capacity_usable=10)
+    placed = scheduler._place_volume_into_pool(
+        volume, _machine_pool_bundle([local], [])
+    )
+    assert placed.storage_pool == "local"
+
+
 def test_unprepared_hypervisor_cannot_receive_remote_disks(scheduler, monkeypatch):
     cluster = _storage_cluster("shared", "COLD", False, capacity_usable=50)
     monkeypatch.setattr(storage_select, "_active_clusters", lambda: [cluster])

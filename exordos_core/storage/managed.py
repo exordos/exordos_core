@@ -78,7 +78,8 @@ def reconcile(cluster):
                 ram=cluster.ram,
                 disk_spec=disk_spec(variable.value, cluster.size),
             )
-            node.insert()
+            # An OST cannot depend on the storage it serves.
+            node.insert(local_disks_only=True)
         address = node.default_network.get("ipv4")
         if not address:
             continue

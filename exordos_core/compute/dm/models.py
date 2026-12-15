@@ -147,6 +147,8 @@ class Volume(
     )
     ephemeral = properties.property(types.Boolean(), default=True, read_only=True)
 
+    local_only = properties.property(types.Boolean(), default=False, read_only=True)
+
     # Internal field for scheduling purposes
     pool = properties.property(types.AllowNone(types.UUID()), default=None)
 
@@ -352,7 +354,7 @@ class Node(
             )
         )
 
-    def insert(self, session=None):
+    def insert(self, session=None, *, local_disks_only=False):
         super().insert(session=session)
 
         for policy in self.placement_policies:
@@ -367,7 +369,9 @@ class Node(
         for sdk_volume in volumes:
             # Need to convert as they are different types (SDK vs DM)
             view = sdk_volume.dump_to_simple_view()
-            volume = Volume.restore_from_simple_view(**view)
+            volume = Volume.restore_from_simple_view(
+                **view, local_only=local_disks_only
+            )
             volume.insert(session=session)
 
         # A key may already exist for this uuid (e.g. it's also

@@ -203,6 +203,8 @@ class SchedulerService(basic.BasicService):
         size = volume.size if size is None else size
         names = [sp.name for sp in pool.pool.storage_pools]
         pools = [sp for sp in pool.pool.storage_pools if names.count(sp.name) == 1]
+        if volume.local_only:
+            pools = [sp for sp in pools if sp.pool_type != "rawstor"]
         result = storage_select.select_storage_pool_with_clusters(
             pools,
             volume.tier,
@@ -210,9 +212,8 @@ class SchedulerService(basic.BasicService):
             size,
             staged=self._storage_reservations,
             exclude_volume=volume.uuid,
-            allow_remote=isinstance(
-                pool.pool.driver_spec, ua_pool.ExordosLocalHyperDriverSpec
-            ),
+            allow_remote=not volume.local_only
+            and isinstance(pool.pool.driver_spec, ua_pool.ExordosLocalHyperDriverSpec),
         )
         if result is not None:
             if self._placement_preview and result[1] is not None:
@@ -316,6 +317,8 @@ class SchedulerService(basic.BasicService):
             if existing is None or existing[1] is not None:
                 continue
             actual_pool = existing[0]
+            if volume.local_only and actual_pool.pool_type == "rawstor":
+                continue
             if actual_pool.ephemeral != volume.ephemeral:
                 continue
 

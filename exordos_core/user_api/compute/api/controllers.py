@@ -78,6 +78,7 @@ class VolumesController(
             fields={
                 "status": {ra_c.ALL: field_p.Permissions.RO},
                 "pool": {ra_c.ALL: field_p.Permissions.HIDDEN},
+                "local_only": {ra_c.ALL: field_p.Permissions.HIDDEN},
                 "index": {ra_c.ALL: field_p.Permissions.HIDDEN},
             },
         ),
