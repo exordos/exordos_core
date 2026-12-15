@@ -340,9 +340,13 @@ gone.
 
 ## Managed OST virtual machines
 
-`e build` also builds the `rawstor-ost` image in the core element. Its provisioning
-script installs the pinned rawstor packages, matching SDK and LVM support. On
-before starting an OST it creates the `rawstor-<OST_UUID>` volume group on the
+Use an Exordos CLI with support for `enabled_if_env`. Only
+`RAWSTOR_ENABLED=true exordos build` builds the `rawstor-ost` image and
+publishes its reference in the core manifest. With the flag unset or set to
+`false`, the build skips both steps.
+
+The image includes the pinned RawStor packages, matching SDK and LVM support.
+Before starting an OST it creates the `rawstor-<OST_UUID>` volume group on the
 second disk (`/dev/vdb`),
 refusing mounted or non-empty disks. Later boots activate and preserve the existing VG.
 The storage agent starts after the data backend is ready.

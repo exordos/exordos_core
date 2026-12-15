@@ -129,12 +129,18 @@ def test_build_configuration_contains_ost_provisioner_and_manifest_reference():
     configuration = yaml.safe_load((root / "exordos/exordos.yaml").read_text())
     images = configuration["build"]["elements"][0]["images"]
     ost = next(image for image in images if image["name"] == "rawstor-ost")
+    assert ost["enabled_if_env"] == "RAWSTOR_ENABLED"
     assert ost["script"] == "images/install_rawstor_ost.sh"
     assert ost["profile"] == "exordos_base"
     assert ost["format"] == "GEN_IMG_FORMAT_RAWSTOR_OST=raw,zst"
     template = jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(
         (root / "exordos/manifests/core.yaml.j2").read_text()
     )
+    disabled = yaml.safe_load(template.render(version="0.3.3", images={}))
+    resources = disabled["resources"]
+    assert "rawstor_ost_image" not in resources["$core.vs.variables"]
+    assert "rawstor_ost_image" not in resources.get("$core.vs.values", {})
+    assert "default_replicas" in resources["$core.vs.variables"]
     manifest = yaml.safe_load(
         template.render(
             version="0.3.3",
