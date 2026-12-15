@@ -1320,3 +1320,27 @@ def test_storage_uniqueness_conflicts(database, duplicate):
             "first" if duplicate == "node" else "second",
             "HOST1" if duplicate == "endpoint" else "host2",
         )
+
+
+@pytest.mark.parametrize(
+    "cls", [controllers.StorageNodesController, controllers.StoragePoolsController]
+)
+def test_member_delete_checks_permission_before_lookup_and_validation(database, cls):
+    api = controller(cls)
+
+    def enforce(rule, do_raise):
+        if rule.perm == "delete":
+            raise PermissionError(rule.perm)
+        return True
+
+    api._enforcer.enforce.side_effect = enforce
+    with (
+        mock.patch.object(
+            api, "get", side_effect=AssertionError("unauthorized lookup")
+        ) as lookup,
+        mock.patch.object(api, "validate_delete") as validate,
+        pytest.raises(PermissionError, match="delete"),
+    ):
+        api.delete(uuid.uuid4())
+    lookup.assert_not_called()
+    validate.assert_not_called()

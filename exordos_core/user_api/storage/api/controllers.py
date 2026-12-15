@@ -433,6 +433,7 @@ class ClusterMemberController(
             return super().update(uuid, **kwargs)
 
     def delete(self, uuid):
+        self._enforce("delete")
         with self.model._get_engine().session_manager():
             member = self.get(uuid=uuid)
             cluster = models.StorageCluster.objects.get_one(
