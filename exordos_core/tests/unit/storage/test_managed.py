@@ -41,10 +41,21 @@ def cluster(nodes=2, size=20, cpu=2, ram=2048):
     )
 
 
-def test_managed_cpu_limit():
-    assert cluster(cpu=4096).cpu == 4096
-    with pytest.raises(ra_e.TypeError, match="4097"):
-        cluster(cpu=4097)
+@pytest.mark.parametrize(
+    "field,valid,invalid",
+    [
+        ("nodes", 0, -1),
+        ("size", 1, 0),
+        ("size", 1000000, 1000001),
+        ("cpu", 1, 0),
+        ("cpu", 4096, 4097),
+        ("ram", 1, 0),
+    ],
+)
+def test_managed_cluster_limits(field, valid, invalid):
+    assert getattr(cluster(**{field: valid}), field) == valid
+    with pytest.raises(ra_e.TypeError):
+        cluster(**{field: invalid})
 
 
 def test_zero_nodes_does_not_create_anything():
@@ -174,17 +185,10 @@ def test_node_deletion_does_not_retire_vms():
     delete.assert_not_called()
 
 
-def test_managed_size_and_count_are_create_only_in_openapi():
-    resource = controllers.StorageClustersController.__resource__
-    schema = resource.generate_schema_object(ra_c.CREATE, "3.0.3")
-    assert schema["properties"]["nodes"]["default"] == 0
-    assert schema["properties"]["size"]["default"] == 10
-    assert not schema["properties"]["nodes"].get("readOnly")
-    assert not schema["properties"]["size"].get("readOnly")
-
-
-@pytest.mark.parametrize("field,default", [("cpu", 2), ("ram", 2048)])
-def test_managed_compute_fields_are_create_only(field, default):
+@pytest.mark.parametrize(
+    "field,default", [("nodes", 0), ("size", 10), ("cpu", 2), ("ram", 2048)]
+)
+def test_managed_cluster_fields_are_create_only(field, default):
     resource = controllers.StorageClustersController.__resource__
     create = resource.generate_schema_object(ra_c.CREATE, "3.0.3")
     assert create["properties"][field]["default"] == default

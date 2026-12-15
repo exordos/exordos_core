@@ -19,10 +19,10 @@ class MigrationStep(migrations.AbstractMigrationStep):
     def upgrade(self, session):
         session.execute(
             "ALTER TABLE storage_clusters "
-            "ADD COLUMN nodes integer NOT NULL DEFAULT 0 CHECK (nodes >= 0), "
-            "ADD COLUMN size integer NOT NULL DEFAULT 10 CHECK (size > 0), "
-            "ADD COLUMN cpu integer NOT NULL DEFAULT 2 CHECK (cpu BETWEEN 1 AND 4096), "
-            "ADD COLUMN ram integer NOT NULL DEFAULT 2048 CHECK (ram > 0)"
+            "ADD COLUMN nodes integer NOT NULL DEFAULT 0, "
+            "ADD COLUMN size integer NOT NULL DEFAULT 10, "
+            "ADD COLUMN cpu integer NOT NULL DEFAULT 2, "
+            "ADD COLUMN ram integer NOT NULL DEFAULT 2048"
         )
 
         session.execute(
