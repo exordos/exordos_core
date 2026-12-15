@@ -711,6 +711,7 @@ def volume_factory():
                 "index",
                 "status",
                 "pool",
+                "local_only",
             ]
         )
         return view
