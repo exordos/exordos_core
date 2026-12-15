@@ -18,13 +18,13 @@ import typing as tp
 import uuid as sys_uuid
 
 from gcl_sdk.agents.universal.clients.orch import base as orch_base
+from gcl_sdk.agents.universal.drivers import pool
 from gcl_sdk.agents.universal.drivers import rawstor_specs
 from gcl_sdk.agents.universal.services import builder as sdk_builder
 from gcl_sdk.agents.universal.services import common as sdk_svc_common
 from gcl_sdk.paas.services import builder as sdk_paas_builder
 from restalchemy.dm import filters
 
-from exordos_core.storage import state
 from exordos_core.storage.dm import models as storage_models
 
 
@@ -75,6 +75,33 @@ class StorageClusterBuilderService(
         # Derivatives use the SDK's SchedulableToAgentMixin helper directly.
         return False
 
+    @staticmethod
+    def _agent_driver_spec(cluster, nodes, policies):
+        """Build the typed aggregate from already fetched domain objects."""
+        spec = cluster.driver_spec.dump_to_simple_view()
+        spec["nodes"] = {
+            str(node.uuid): {
+                "endpoint": node.driver_spec.endpoint,
+                "failure_domain_path": node.driver_spec.failure_domain_path,
+            }
+            for node in nodes
+            if node.agent is None or node.status == "ACTIVE"
+        }
+        spec["pools"] = {
+            str(policy.uuid): {
+                **{
+                    field: getattr(policy, field)
+                    for field in ("name", "tier", "ephemeral")
+                },
+                **{
+                    field: getattr(policy.driver_spec, field)
+                    for field in ("mirrors", "failure_domain")
+                },
+            }
+            for policy in policies
+        }
+        return pool.RawstorStorageClusterAgentSpec.restore_from_simple_view(**spec)
+
     def create_paas_objects(self, instance):
         """Assemble derivatives from SQL inputs without changing domain state."""
         if isinstance(instance, storage_models.Cluster):
@@ -88,7 +115,7 @@ class StorageClusterBuilderService(
                 storage_models.AgentStorageCluster(
                     uuid=instance.uuid,
                     agent=instance.agent,
-                    driver_spec=state.agent_driver_spec(instance, nodes, policies),
+                    driver_spec=self._agent_driver_spec(instance, nodes, policies),
                 )
             ]
         cluster = storage_models.StorageCluster.objects.get_one(
