@@ -1267,3 +1267,56 @@ def test_capacity_reads_only_candidate_pool_disks(database):
         if pool != unrelated:
             expected[str(disk.uuid)] = 3 << 30
     assert select._volume_sizes_by_cluster([cluster]) == {cluster.uuid: expected}
+
+
+@pytest.mark.parametrize("duplicate", ["cluster", "pool", "node", "endpoint"])
+def test_storage_uniqueness_conflicts(database, duplicate):
+    from restalchemy.storage import exceptions
+
+    clusters = controller(controllers.StorageClustersController)
+    cluster = clusters.create(
+        name="shared", driver_spec={"kind": "rawstor", "endpoint": "mds://core:7776/"}
+    )
+    if duplicate == "cluster":
+        with pytest.raises(exceptions.ConflictRecords):
+            clusters.create(
+                name="shared",
+                driver_spec={"kind": "rawstor", "endpoint": "mds://core:7778/"},
+            )
+        return
+    if duplicate == "pool":
+        with pytest.raises(exceptions.ConflictRecords):
+            controller(controllers.StoragePoolsController).create(
+                cluster=cluster.uuid, name="shared-persistent"
+            )
+        return
+
+    nodes = controller(controllers.StorageNodesController)
+
+    def create_node(index, name, host):
+        agent = ua_models.UniversalAgent(
+            uuid=uuid.uuid4(),
+            node=uuid.uuid4(),
+            name=f"agent-{index}",
+            capabilities={"capabilities": ["storage_node"]},
+            facts={"facts": []},
+        )
+        agent.insert()
+        return nodes.create(
+            cluster=cluster.uuid,
+            agent=agent.uuid,
+            name=name,
+            driver_spec={
+                "kind": "rawstor",
+                "endpoint": f"ost://{host}:7777",
+                "failure_domain_path": f"host{index}",
+            },
+        )
+
+    create_node(1, "first", "host1")
+    with pytest.raises(exceptions.ConflictRecords):
+        create_node(
+            2,
+            "first" if duplicate == "node" else "second",
+            "HOST1" if duplicate == "endpoint" else "host2",
+        )

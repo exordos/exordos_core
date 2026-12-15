@@ -58,10 +58,7 @@ def _cluster(spec):
     )
 
 
-def _validate(spec, clusters, exclude_uuid=None, resources=()):
-    controller = controllers.StorageClustersController.__new__(
-        controllers.StorageClustersController
-    )
+def _validate(spec, clusters, current=None, resources=(), identifier=None):
     with (
         mock.patch.object(
             controllers.ua_models.TargetResource,
@@ -79,7 +76,9 @@ def _validate(spec, clusters, exclude_uuid=None, resources=()):
             mock.MagicMock(get_all=mock.MagicMock(return_value=clusters)),
         ),
     ):
-        controller._validate_driver_spec_uniqueness({"driver_spec": spec}, exclude_uuid)
+        return controllers.StorageClustersController._cluster_spec(
+            spec, identifier or sys_uuid.uuid4(), current
+        )
 
 
 def test_rejects_duplicate_mds_port_even_with_another_core_hostname():
@@ -93,13 +92,13 @@ def test_accepts_distinct_mds_ports():
 
 def test_update_excludes_its_own_endpoints():
     cluster = _cluster(_spec())
-    _validate(_spec(), [cluster], cluster.uuid)
+    _validate(_spec(), [cluster], cluster.driver_spec)
 
 
 def test_update_cannot_move_existing_disks_to_another_mds():
     cluster = _cluster(_spec())
     with pytest.raises(storage_exc.ConflictRecords):
-        _validate(_spec(7778), [cluster], cluster.uuid)
+        _validate(_spec(7778), [cluster], cluster.driver_spec)
 
 
 @pytest.mark.parametrize(
@@ -223,7 +222,7 @@ def test_removed_cluster_port_remains_reserved_until_resources_disappear():
     with pytest.raises(storage_exc.ConflictRecords):
         _validate(_spec(), [], resources=[resource])
     _validate(_spec(7778), [], resources=[resource])
-    _validate(_spec(), [], exclude_uuid=resource.uuid, resources=[resource])
+    _validate(_spec(), [], current=_cluster(_spec()).driver_spec, resources=[resource])
 
 
 @pytest.mark.parametrize(
@@ -343,31 +342,9 @@ def test_missing_node_endpoint_is_validated_before_model_access():
 
 def test_cluster_uuid_remains_reserved_when_port_changes():
     identifier = sys_uuid.uuid4()
-    api = controllers.StorageClustersController.__new__(
-        controllers.StorageClustersController
-    )
     resource = types.SimpleNamespace(uuid=identifier, value={"driver_spec": _spec()})
-    with (
-        mock.patch.object(
-            models.StorageCluster,
-            "objects",
-            mock.MagicMock(get_all=mock.MagicMock(return_value=[])),
-        ),
-        mock.patch.object(
-            controllers.ua_models.TargetResource,
-            "objects",
-            mock.MagicMock(get_all=mock.MagicMock(return_value=[resource])),
-        ),
-        mock.patch.object(
-            controllers.ua_models.Resource,
-            "objects",
-            mock.MagicMock(get_all=mock.MagicMock(return_value=[])),
-        ),
-        pytest.raises(storage_exc.ConflictRecords, match="UUID"),
-    ):
-        api._validate_driver_spec_uniqueness(
-            {"uuid": identifier, "driver_spec": _spec(7778)}
-        )
+    with pytest.raises(storage_exc.ConflictRecords, match="UUID"):
+        _validate(_spec(7778), [], resources=[resource], identifier=identifier)
 
 
 def test_core_hosted_mds_and_ost_reserve_each_others_ports(monkeypatch):
@@ -461,29 +438,7 @@ def test_missing_previous_agent_does_not_release_backing_resources(monkeypatch):
 
 @pytest.mark.parametrize("endpoint", ["mds://core:7776", "mds://core:7776/"])
 def test_mds_endpoint_is_stored_in_the_form_the_agent_reports(endpoint):
-    kwargs = {"driver_spec": {"kind": "rawstor", "endpoint": endpoint}}
-    controller = controllers.StorageClustersController.__new__(
-        controllers.StorageClustersController
-    )
-    with (
-        mock.patch.object(
-            controllers.ua_models.TargetResource,
-            "objects",
-            mock.MagicMock(get_all=mock.MagicMock(return_value=[])),
-        ),
-        mock.patch.object(
-            controllers.ua_models.Resource,
-            "objects",
-            mock.MagicMock(get_all=mock.MagicMock(return_value=[])),
-        ),
-        mock.patch.object(
-            models.StorageCluster,
-            "objects",
-            mock.MagicMock(get_all=mock.MagicMock(return_value=[])),
-        ),
-    ):
-        controller._validate_driver_spec_uniqueness(kwargs)
-    stored = kwargs["driver_spec"]["endpoint"]
+    stored = _validate({"kind": "rawstor", "endpoint": endpoint}, []).endpoint
     # RawstorStorageClusterDriver.configure() binds MDS to the endpoint's
     # netloc and restore() reports it back as mds://<netloc>/, so the
     # storage_cluster target hash only settles for this exact spelling.
@@ -492,4 +447,4 @@ def test_mds_endpoint_is_stored_in_the_form_the_agent_reports(endpoint):
 
 def test_registered_endpoint_spelling_without_slash_is_not_a_change():
     cluster = _cluster({"kind": "rawstor", "endpoint": "mds://core:7776"})
-    _validate(_spec(), [cluster], exclude_uuid=cluster.uuid)
+    _validate(_spec(), [cluster], current=cluster.driver_spec)

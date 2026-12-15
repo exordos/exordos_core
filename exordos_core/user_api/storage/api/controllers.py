@@ -167,20 +167,9 @@ class StorageClustersController(
         with models.StorageCluster._get_engine().session_manager():
             kwargs.setdefault("name", "")
             kwargs.setdefault("uuid", sys_uuid.uuid4())
-            self._validate_driver_spec_uniqueness(kwargs)
-            if isinstance(kwargs["driver_spec"], dict):
-                kwargs["driver_spec"] = (
-                    ua_pool.RawstorStorageClusterDriverSpec.restore_from_simple_view(
-                        **kwargs["driver_spec"]
-                    )
-                )
-            kwargs.setdefault("uuid", sys_uuid.uuid4())
-            if models.StorageCluster.objects.get_all(
-                filters={"name": dm_filters.EQ(kwargs["name"])}
-            ):
-                raise storage_exc.ConflictRecords(
-                    model="StorageCluster", msg="Cluster name is already used"
-                )
+            kwargs["driver_spec"] = self._cluster_spec(
+                kwargs.get("driver_spec"), kwargs["uuid"]
+            )
             cluster = super().create(**kwargs)
             for uuid, policy in storage_capacity.default_policies(cluster.uuid).items():
                 policy["name"] = f"{cluster.name[:244]}-{policy['name']}"
@@ -198,19 +187,11 @@ class StorageClustersController(
 
     def update(self, uuid, **kwargs):
         with models.StorageCluster._get_engine().session_manager():
-            current = self.get(uuid=uuid)
             if "driver_spec" in kwargs:
-                kwargs["driver_spec"] = {
-                    **current.driver_spec.dump_to_simple_view(),
-                    **_driver_spec_values(kwargs.get("driver_spec")),
-                }
-                self._validate_driver_spec_uniqueness(kwargs, exclude_uuid=uuid)
-                if isinstance(kwargs["driver_spec"], dict):
-                    kwargs["driver_spec"] = (
-                        ua_pool.RawstorStorageClusterDriverSpec.restore_from_simple_view(
-                            **kwargs["driver_spec"]
-                        )
-                    )
+                current = self.get(uuid=uuid)
+                kwargs["driver_spec"] = self._cluster_spec(
+                    kwargs["driver_spec"], uuid, current.driver_spec
+                )
             return super().update(uuid, **kwargs)
 
     def delete(self, uuid):
@@ -235,9 +216,11 @@ class StorageClustersController(
             # The SDK builder keeps MDS until the agents have stopped every OST.
             cluster.delete()
 
-    def _validate_driver_spec_uniqueness(self, kwargs: dict, exclude_uuid=None) -> None:
-        """Validate the public cluster configuration and unique MDS port."""
-        driver_spec = _driver_spec_values(kwargs.get("driver_spec"))
+    @staticmethod
+    def _cluster_spec(spec, uuid, current=None):
+        driver_spec = _driver_spec_values(spec)
+        if current is not None:
+            driver_spec = {**current.dump_to_simple_view(), **driver_spec}
         if driver_spec.get("kind") != ua_pool.RawstorStorageClusterDriverSpec.KIND:
             raise InvalidRawstorEndpoint(
                 msg="A supported cluster driver kind is required"
@@ -247,59 +230,19 @@ class StorageClustersController(
             raise InvalidRawstorEndpoint(
                 msg=f"Unsupported cluster settings: {', '.join(sorted(unknown))}; configure nodes and pools separately"
             )
-        endpoint = driver_spec.get("endpoint")
-        if endpoint is None:
-            return
-        mds = _validate_endpoint(endpoint, "mds")
+        mds = _validate_endpoint(driver_spec.get("endpoint"), "mds")
         endpoint = _canonical_mds_endpoint(mds)
-        kwargs["driver_spec"] = {**driver_spec, "endpoint": endpoint}
-        _check_core_mds_port(mds.port)
-        # JSONB field filtering is not yet supported by restalchemy.
-        existing_clusters = models.StorageCluster.objects.get_all()
-        for cluster in existing_clusters:
-            if str(cluster.uuid) == str(exclude_uuid):
-                # Existing disks and chunk maps still use these addresses.
-                registered = parse.urlparse(cluster.driver_spec.endpoint)
-                if _canonical_mds_endpoint(registered) != endpoint:
-                    raise storage_exc.ConflictRecords(
-                        model="StorageCluster",
-                        msg="Registered MDS endpoint cannot be changed",
-                    )
-                continue
-            if cluster.driver_spec.KIND != driver_spec["kind"]:
-                continue
-            existing_endpoint = parse.urlparse(cluster.driver_spec.endpoint)
-            if cluster.driver_spec.endpoint == endpoint or (
-                mds.scheme == "mds"
-                and existing_endpoint.scheme == "mds"
-                and existing_endpoint.port == mds.port
-            ):
+        if current is None:
+            _check_core_mds_port(mds.port)
+            if mds.port in _mds_ports(uuid):
                 raise storage_exc.ConflictRecords(
                     model="StorageCluster", msg=f"MDS port={mds.port}"
                 )
-
-        # SQL rows disappear before the agent has stopped MDS. Its target
-        # and actual resources continue to reserve the port during teardown.
-        for model in (ua_models.TargetResource, ua_models.Resource):
-            for resource in model.objects.get_all(
-                filters={"kind": dm_filters.EQ("storage_cluster")}
-            ):
-                if str(resource.uuid) == str(exclude_uuid):
-                    continue
-                if str(resource.uuid) == str(kwargs.get("uuid")):
-                    raise storage_exc.ConflictRecords(
-                        model="StorageCluster",
-                        msg="Cluster UUID is still reconciled; wait for removal",
-                    )
-                spec = resource.value["driver_spec"]
-                if (
-                    spec["kind"] == driver_spec["kind"]
-                    and parse.urlparse(spec["endpoint"]).port == mds.port
-                ):
-                    raise storage_exc.ConflictRecords(
-                        model="StorageCluster",
-                        msg="MDS port is still reconciled; wait for removal",
-                    )
+        elif _canonical_mds_endpoint(parse.urlparse(current.endpoint)) != endpoint:
+            raise storage_exc.ConflictRecords(
+                model="StorageCluster", msg="Registered MDS endpoint cannot be changed"
+            )
+        return ua_pool.RawstorStorageClusterDriverSpec(endpoint=endpoint)
 
 
 def _core_node():
@@ -323,7 +266,8 @@ def _core_storage_hosts():
     return hosts
 
 
-def _mds_ports():
+def _mds_ports(new_cluster_uuid=None):
+    # Agent resources outlive the SQL row while MDS is shutting down.
     ports = {
         parse.urlparse(c.driver_spec.endpoint).port
         for c in models.StorageCluster.objects.get_all()
@@ -332,6 +276,11 @@ def _mds_ports():
         for r in model.objects.get_all(
             filters={"kind": dm_filters.EQ("storage_cluster")}
         ):
+            if new_cluster_uuid is not None and str(r.uuid) == str(new_cluster_uuid):
+                raise storage_exc.ConflictRecords(
+                    model="StorageCluster",
+                    msg="Cluster UUID is still reconciled, wait for removal",
+                )
             ports.add(parse.urlparse(r.value["driver_spec"]["endpoint"]).port)
     return ports
 
@@ -550,7 +499,6 @@ class StorageNodesController(ClusterMemberController):
 
     def validate_member(self, data, cluster, existing=None):
         data = {**data, **data["driver_spec"]}
-        _validate_endpoint(data["endpoint"], "ost")
         agent_uuid = data.get("agent")
         if agent_uuid is not None:
             try:
@@ -582,7 +530,6 @@ class StorageNodesController(ClusterMemberController):
                 raise InvalidRawstorEndpoint(
                     msg="Agent does not support storage_node; run storages nodes init"
                 )
-        if agent_uuid is not None:
             _check_core_ost_port(agent, data["bind_address"])
         path = data.get("failure_domain_path")
         if not isinstance(path, str):
@@ -600,64 +547,52 @@ class StorageNodesController(ClusterMemberController):
             or existing.driver_spec.bind_address != data.get("bind_address", "")
         ):
             _require_no_disks(cluster)
-        # The SQL unique constraint also protects endpoint/name races.
+
+        def check_host(previous_agent, location, bind_address):
+            if agent_uuid is None or previous_agent is None:
+                return
+            if location != data["location"] and (
+                parse.urlparse("ost://" + bind_address).port
+                != parse.urlparse("ost://" + data["bind_address"]).port
+            ):
+                return
+            previous = ua_models.UniversalAgent.objects.get_all(
+                filters={"uuid": dm_filters.EQ(previous_agent)}
+            )
+            if not previous:
+                raise storage_exc.ConflictRecords(
+                    model="StorageNode", msg="An existing OST has an unresolved agent"
+                )
+            if previous[0].node == agent.node:
+                raise storage_exc.ConflictRecords(
+                    model="StorageNode",
+                    msg="OST backing location or bind port already used on this host",
+                )
+
         for node in models.StorageNode.objects.get_all():
             if existing and node.uuid == existing.uuid:
                 continue
-            if agent_uuid is not None and node.agent is not None:
-                previous_agents = ua_models.UniversalAgent.objects.get_all(
-                    filters={"uuid": dm_filters.EQ(node.agent)}
-                )
-                collision = (
-                    node.driver_spec.location == data["location"]
-                    or parse.urlparse("ost://" + node.driver_spec.bind_address).port
-                    == parse.urlparse("ost://" + data["bind_address"]).port
-                )
-                if collision and not previous_agents:
-                    raise storage_exc.ConflictRecords(
-                        model="StorageNode",
-                        msg="An existing OST has an unresolved agent; recover or remove its registration before reusing host resources",
-                    )
-                if collision and previous_agents[0].node == agent.node:
-                    raise storage_exc.ConflictRecords(
-                        model="StorageNode",
-                        msg="OST backing location or bind port already used on this host",
-                    )
-            if _endpoint_identity(node.driver_spec.endpoint) == _endpoint_identity(
-                data["endpoint"]
-            ):
-                raise storage_exc.ConflictRecords(
-                    model="StorageNode", msg="OST already registered"
-                )
-            if node.cluster == cluster.uuid and node.name == data["name"]:
-                raise storage_exc.ConflictRecords(
-                    model="StorageNode", msg="Node name already used in cluster"
-                )
+            check_host(
+                node.agent, node.driver_spec.location, node.driver_spec.bind_address
+            )
+
+        # The SQL row can disappear before the agent stops the OST.
         for resource in _node_resources():
             if existing and resource.uuid == existing.uuid:
                 continue
-            value = {**resource.value, **resource.value["driver_spec"]}
+            spec = resource.value["driver_spec"]
             if str(resource.uuid) == str(data.get("uuid")) or _endpoint_identity(
-                value["endpoint"]
+                spec["endpoint"]
             ) == _endpoint_identity(data["endpoint"]):
                 raise storage_exc.ConflictRecords(
                     model="StorageNode",
-                    msg="OST endpoint or identity is still reconciled; wait for removal",
+                    msg="OST endpoint or identity is still reconciled, wait for removal",
                 )
-            previous_agent = value.get("agent") or resource.agent
-            if agent_uuid is not None and previous_agent is not None:
-                previous_agents = ua_models.UniversalAgent.objects.get_all(
-                    filters={"uuid": dm_filters.EQ(previous_agent)}
-                )
-                if (not previous_agents or previous_agents[0].node == agent.node) and (
-                    value["location"] == data["location"]
-                    or parse.urlparse("ost://" + value["bind_address"]).port
-                    == parse.urlparse("ost://" + data["bind_address"]).port
-                ):
-                    raise storage_exc.ConflictRecords(
-                        model="StorageNode",
-                        msg="OST backing location or port is still reconciled on this host; wait for removal",
-                    )
+            check_host(
+                resource.value.get("agent") or resource.agent,
+                spec["location"],
+                spec["bind_address"],
+            )
 
     @staticmethod
     def validate_delete(member, cluster):
@@ -705,33 +640,9 @@ class StoragePoolsController(ClusterMemberController):
                     data.get(field, before[field]) != before[field]
                     for field in ("tier", "ephemeral")
                 )
-                or _driver_spec_values(data["driver_spec"]) != before["driver_spec"]
+                or data["driver_spec"] != before["driver_spec"]
             ):
                 _require_no_disks(cluster, existing.uuid)
-        # Apply model defaults before validating an add request.
-        data = {**data, **data.get("driver_spec", {"kind": "rawstor"})}
-        policy = {
-            field: data.get(field, default)
-            for field, default in {
-                "tier": "WARM",
-                "ephemeral": True,
-                "mirrors": 2,
-                "failure_domain": "server",
-            }.items()
-        }
-        try:
-            storage_capacity.validate_policy(policy)
-        except (ValueError, TypeError) as error:
-            raise InvalidRawstorEndpoint(msg=str(error))
-        for pool in models.StoragePool.objects.get_all(
-            filters={"cluster": dm_filters.EQ(cluster.uuid)}
-        ):
-            if pool.name == data["name"] and (
-                existing is None or pool.uuid != existing.uuid
-            ):
-                raise storage_exc.ConflictRecords(
-                    model="StoragePool", msg="Pool name already used in cluster"
-                )
 
     def validate_delete(self, member, cluster):
         _require_no_disks(cluster, member.uuid)
