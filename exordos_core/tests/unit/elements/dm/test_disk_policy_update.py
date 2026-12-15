@@ -48,6 +48,9 @@ def test_em_rejects_policy_change_before_saving_target(prefix, model):
         with pytest.raises(compute.DiskShrinkNotSupportedError):
             resource.update_dm({"value": {"disk_spec": {**spec, "size": 9}}})
         assert resource.value["disk_spec"] == spec
+        default_disk = {"kind": "root_disk", "image": spec["image"]}
+        resource.update_dm({"value": {"disk_spec": default_disk}})
+        assert resource.value["disk_spec"] == default_disk
         resource.update_dm({"value": {"disk_spec": {**spec, "size": 12}}})
         assert resource.value["disk_spec"]["size"] == 12
 
@@ -76,12 +79,10 @@ def test_em_rejects_policy_change_before_saving_target(prefix, model):
 
 
 @pytest.mark.parametrize("size", [None, 0, -1, True, "10"])
-def test_missing_or_invalid_updated_disk_size_is_a_validation_error(size):
+def test_invalid_updated_disk_size_is_a_validation_error(size):
     from restalchemy.common import exceptions
 
     old = {"kind": "root_disk", "size": 10}
-    new = {"kind": "root_disk"}
-    if size is not None:
-        new["size"] = size
+    new = {"kind": "root_disk", "size": size}
     with pytest.raises(exceptions.ValidationErrorException):
         compute.validate_disk_policy_update(old, new)

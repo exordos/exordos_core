@@ -195,7 +195,7 @@ def validate_disk_policy_update(old_spec, new_spec):
         if not isinstance(value, abc.Mapping):
             raise InvalidDiskSpecError()
         if value.get("kind") == "root_disk":
-            return [value]
+            return [{"size": ic.DEF_ROOT_DISK_SIZE, **value}]
         entries = value.get("disks", [])
         if not isinstance(entries, (list, tuple)):
             raise InvalidDiskSpecError()

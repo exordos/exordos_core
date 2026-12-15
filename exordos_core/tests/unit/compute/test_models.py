@@ -230,3 +230,17 @@ def test_invalid_disk_spec_container_is_validation_error(model, disk_spec):
     with pytest.raises(models.InvalidDiskSpecError):
         node.update_dm({"name": "changed", "disk_spec": disk_spec})
     assert node.name == "original"
+
+
+@pytest.mark.parametrize("model", [models.Node, models.NodeSet])
+def test_root_disk_update_without_size_uses_sdk_default(model):
+    spec = {"kind": "root_disk", "image": "https://example.com/root.raw"}
+    node = model.restore_from_simple_view(
+        name="vm", project_id=sys_uuid.uuid4(), cores=1, ram=512, disk_spec=spec
+    )
+    restore = type(node.disk_spec).restore_from_simple_view
+    node.update_dm({"disk_spec": restore(**spec)})
+    assert node.disk_spec.size == ic.DEF_ROOT_DISK_SIZE
+    node.update_dm({"disk_spec": restore(**spec, size=ic.DEF_ROOT_DISK_SIZE + 1)})
+    with pytest.raises(models.DiskShrinkNotSupportedError):
+        node.update_dm({"disk_spec": restore(**spec)})
