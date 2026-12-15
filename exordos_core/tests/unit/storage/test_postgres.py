@@ -572,6 +572,13 @@ def test_managed_ost_registration_settings_and_ordered_cluster_shutdown(
         actual.insert()
         driver.finalize()
         builder._iteration()
+        from restalchemy.storage import exceptions
+
+        with pytest.raises(exceptions.ConflictRecords, match="OST endpoint"):
+            node_api.update(node.uuid, driver_spec={"endpoint": "ost://10.0.0.2:7777"})
+        assert (
+            node_api.get(uuid=node.uuid).driver_spec.endpoint == "ost://10.0.0.1:7777"
+        )
         assert node_api.get(uuid=node.uuid).status == "ACTIVE"
         builder._iteration()
         mds_target = target_for(cluster, "storage_cluster")
@@ -619,7 +626,6 @@ def test_managed_ost_registration_settings_and_ordered_cluster_shutdown(
         removed = target_for(cluster, "storage_cluster")
         assert str(node.uuid) not in removed.value["driver_spec"]["nodes"]
         assert not ua_models.TargetResource.objects.get_all(filters={"uuid": node.uuid})
-        from restalchemy.storage import exceptions
 
         with pytest.raises(exceptions.ConflictRecords):
             node_api.create(

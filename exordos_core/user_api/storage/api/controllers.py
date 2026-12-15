@@ -477,23 +477,23 @@ class StorageNodesController(ClusterMemberController):
     def update(self, uuid, **kwargs):
         if "driver_spec" in kwargs:
             spec = _driver_spec_values(kwargs.get("driver_spec"))
+            previous = self.get(uuid=uuid)
             if "endpoint" in spec:
                 endpoint = _validate_endpoint(spec.get("endpoint"), "ost")
                 spec["endpoint"] = _canonical_endpoint(endpoint)
+                if spec["endpoint"] != previous.driver_spec.endpoint:
+                    raise storage_exc.ConflictRecords(
+                        model="StorageNode",
+                        msg="Registered OST endpoint cannot be changed",
+                    )
                 if "bind_address" in spec:
                     spec["bind_address"] = spec[
                         "bind_address"
                     ] or _default_bind_address(endpoint)
             kwargs["driver_spec"] = spec
-            previous = self.get(uuid=uuid)
             if previous.agent is not None and any(
                 field in spec and spec[field] != getattr(previous.driver_spec, field)
-                for field in (
-                    "endpoint",
-                    "bind_address",
-                    "location",
-                    "failure_domain_path",
-                )
+                for field in ("bind_address", "failure_domain_path")
             ):
                 kwargs["status"] = "IN_PROGRESS"
         return super().update(uuid, **kwargs)
@@ -543,9 +543,8 @@ class StorageNodesController(ClusterMemberController):
             raise InvalidRawstorEndpoint(
                 msg="Failure domain path must be dc/row/rack/server (1 to 4 components)"
             )
-        if existing and (
-            existing.driver_spec.endpoint != data["endpoint"]
-            or existing.driver_spec.bind_address != data.get("bind_address", "")
+        if existing and existing.driver_spec.bind_address != data.get(
+            "bind_address", ""
         ):
             _require_no_disks(cluster)
 

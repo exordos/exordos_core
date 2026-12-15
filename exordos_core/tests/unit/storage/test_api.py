@@ -268,7 +268,7 @@ def test_endpoint_rejects_all_userinfo(scheme, userinfo):
 
 
 @pytest.mark.parametrize("agent", [None, sys_uuid.uuid4()])
-def test_endpoint_update_only_reconciles_managed_nodes(agent):
+def test_bind_update_only_reconciles_managed_nodes(agent):
     controller = controllers.StorageNodesController.__new__(
         controllers.StorageNodesController
     )
@@ -282,7 +282,9 @@ def test_endpoint_update_only_reconciles_managed_nodes(agent):
         mock.patch.object(controller, "get", return_value=previous),
         mock.patch.object(controllers.ClusterMemberController, "update") as update,
     ):
-        controller.update(sys_uuid.uuid4(), driver_spec={"endpoint": "ost://new:7777"})
+        controller.update(
+            sys_uuid.uuid4(), driver_spec={"bind_address": "127.0.0.1:7777"}
+        )
     if agent is None:
         assert "status" not in update.call_args.kwargs
     else:
@@ -448,3 +450,21 @@ def test_mds_endpoint_is_stored_in_the_form_the_agent_reports(endpoint):
 def test_registered_endpoint_spelling_without_slash_is_not_a_change():
     cluster = _cluster({"kind": "rawstor", "endpoint": "mds://core:7776"})
     _validate(_spec(), [cluster], current=cluster.driver_spec)
+
+
+@pytest.mark.parametrize("endpoint", ["ost://new:7777", "ost://old:7778"])
+def test_registered_ost_endpoint_is_immutable(endpoint):
+    controller = controllers.StorageNodesController.__new__(
+        controllers.StorageNodesController
+    )
+    previous = types.SimpleNamespace(
+        agent=sys_uuid.uuid4(),
+        driver_spec=types.SimpleNamespace(endpoint="ost://old:7777"),
+    )
+    with (
+        mock.patch.object(controller, "get", return_value=previous),
+        mock.patch.object(controllers.ClusterMemberController, "update") as update,
+        pytest.raises(storage_exc.ConflictRecords, match="OST endpoint"),
+    ):
+        controller.update(sys_uuid.uuid4(), driver_spec={"endpoint": endpoint})
+    update.assert_not_called()
