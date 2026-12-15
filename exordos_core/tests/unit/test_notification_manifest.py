@@ -83,6 +83,7 @@ def test_email_template_links_keep_user_and_confirmation_code(name, path, code_f
     template = manifest["resources"]["$exordos_notification.types.email.templates"][
         name
     ]
+    assert template["content"]["recipient"] == "{{ recipient }}"
     html = (
         jinja2.Environment(undefined=jinja2.StrictUndefined)
         .from_string(template["content"]["bodies"][0])

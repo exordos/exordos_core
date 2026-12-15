@@ -665,6 +665,12 @@ class User(
         registration_event_payload = event_payloads.RegistrationEventPayload(
             site_endpoint=app_endpoint,
             confirmation_code=self.confirmation_code,
+            recipient=self.email,
+            user={
+                "uuid": str(self.uuid),
+                "username": self.username,
+                "email": self.email,
+            },
         )
 
         event_client.send_event(
@@ -684,6 +690,12 @@ class User(
         registration_event_payload = event_payloads.ResetPasswordEventPayload(
             site_endpoint=app_endpoint,
             reset_code=self.confirmation_code,
+            recipient=self.email,
+            user={
+                "uuid": str(self.uuid),
+                "username": self.username,
+                "email": self.email,
+            },
         )
 
         event_client.send_event(

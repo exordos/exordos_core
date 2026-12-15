@@ -17,6 +17,7 @@
 import datetime
 import types
 from unittest import mock
+import uuid
 
 import pytest
 
@@ -44,6 +45,38 @@ def test_project_list_my_returns_each_project_once():
         projects = models.Project.list_my()
 
     assert projects == [first_project, second_project]
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["send_registration_event", "send_reset_password_event"],
+)
+def test_user_notification_includes_recipient_and_template_user(method):
+    user = SimpleNamespace(
+        uuid=uuid.uuid4(),
+        username="realm-user",
+        email="realm-user@example.com",
+        confirmation_code=uuid.uuid4(),
+        create_confirmation_code=mock.Mock(),
+    )
+    event_client = mock.Mock()
+    ctx = SimpleNamespace(
+        context_storage={models.iam_c.STORAGE_KEY_EVENTS_CLIENT: event_client}
+    )
+
+    with mock.patch.object(models.contexts, "get_context", return_value=ctx):
+        getattr(models.User, method)(user, app_endpoint="https://realm.example")
+
+    call = event_client.build_user_event.call_args.kwargs
+    assert call["user"] is user
+    assert call["payload"].recipient == user.email
+    assert call["payload"].user == {
+        "uuid": str(user.uuid),
+        "username": user.username,
+        "email": user.email,
+    }
+    assert call["payload"].site_endpoint == "https://realm.example"
+    event_client.send_event.assert_called_once()
 
 
 @pytest.mark.parametrize("model", [models.ManagedToken, models.Token])
