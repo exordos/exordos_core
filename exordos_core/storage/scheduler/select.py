@@ -116,7 +116,9 @@ def collect_storage_pool_candidates(
     if assigned_name is not None:
         if any(p.name == assigned_name for p, _ in candidates):
             return candidates
-        assigned = find_storage_pool_by_name_with_clusters([], assigned_name)
+        assigned = find_storage_pool_by_name_with_clusters(
+            [], assigned_name, defer_pending_assignment=defer_pending_assignment
+        )
         if assigned is None:
             return candidates
         clusters = [assigned[1]]
@@ -133,7 +135,7 @@ def collect_storage_pool_candidates(
             if (
                 defer_pending_assignment
                 and assigned_name is not None
-                and cluster.status in ("ACTIVE", "IN_PROGRESS", "ERROR")
+                and cluster.status in ("ACTIVE", "IN_PROGRESS", "ERROR", "DISABLED")
             ):
                 raise CapacityReportPending(assigned_name)
             continue
@@ -254,6 +256,8 @@ def find_storage_pool_by_name_with_clusters(
     local_pools: tp.Iterable[ua_pool.AbstractStoragePool],
     name: str,
     assigned_backend=None,
+    *,
+    defer_pending_assignment=False,
 ) -> tp.Optional[PoolCandidate]:
     """Find a pool already assigned to a volume by name.
 
@@ -279,6 +283,10 @@ def find_storage_pool_by_name_with_clusters(
     if cluster is None:
         return None
     matches = [p for p in cluster.storage_pools if str(p.uuid) == name]
+    # A failed MDS query clears the reported pools but leaves the SQL
+    # registration intact. The builder must retry without losing placement.
+    if not matches and defer_pending_assignment:
+        raise CapacityReportPending(name)
     return (matches[0], cluster) if len(matches) == 1 else None
 
 

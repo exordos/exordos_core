@@ -243,7 +243,7 @@ def test_disabled_rawstor_preserves_assigned_volume(updating):
 
 @pytest.mark.usefixtures("enable_rawstor")
 @pytest.mark.parametrize("updating", [False, True])
-@pytest.mark.parametrize("cluster_status", ["ACTIVE", "IN_PROGRESS"])
+@pytest.mark.parametrize("cluster_status", ["ACTIVE", "IN_PROGRESS", "DISABLED"])
 def test_rawstor_assignment_waits_for_usable_capacity(updating, cluster_status):
     import time
 
@@ -263,7 +263,12 @@ def test_rawstor_assignment_waits_for_usable_capacity(updating, cluster_status):
     volume.pool.storage_pools = []
     volume.pool.driver_spec = mock.Mock(spec=ua_pool.ExordosLocalHyperDriverSpec)
     volume.node_volume.status = "IN_PROGRESS"
+    report = cluster.capacity_info.copy()
     cluster.status = cluster_status
+    if cluster_status == "DISABLED":
+        # An MDS outage clears the reported inventory, not the SQL registration.
+        cluster.storage_pools = []
+        cluster.capacity_info = {}
     if cluster_status == "ACTIVE":
         cluster.capacity_info["reported_at"] = 0
 
@@ -295,6 +300,8 @@ def test_rawstor_assignment_waits_for_usable_capacity(updating, cluster_status):
         assert volume.status == volume.node_volume.status == "IN_PROGRESS"
 
         cluster.status = "ACTIVE"
+        cluster.storage_pools = [pool]
+        cluster.capacity_info = report
         cluster.capacity_info["reported_at"] = time.time()
         assert reconcile()
         if updating:
