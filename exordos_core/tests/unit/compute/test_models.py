@@ -244,3 +244,39 @@ def test_root_disk_update_without_size_uses_sdk_default(model):
     node.update_dm({"disk_spec": restore(**spec, size=ic.DEF_ROOT_DISK_SIZE + 1)})
     with pytest.raises(models.DiskShrinkNotSupportedError):
         node.update_dm({"disk_spec": restore(**spec)})
+
+
+@pytest.mark.parametrize("model", [models.Node, models.NodeSet])
+@pytest.mark.parametrize("change", ["shrink", "policy", "grow"])
+def test_reordered_disks_follow_labels(model, change):
+    root = {"size": 10, "image": "https://example.com/root.raw"}
+    a = {"size": 30, "label": "a"}
+    b = {"size": 20, "label": "b"}
+    node = model.restore_from_simple_view(
+        name="vm",
+        project_id=sys_uuid.uuid4(),
+        cores=1,
+        ram=512,
+        disk_spec={"kind": "disks", "disks": [root, a, b]},
+    )
+    updated_a = dict(a)
+    if change == "shrink":
+        updated_a["size"] = 20
+    elif change == "policy":
+        updated_a["tier"] = "COLD"
+    spec = type(node.disk_spec).restore_from_simple_view(
+        kind="disks",
+        disks=[root, {**b, "size": 25 if change == "grow" else 30}, updated_a],
+    )
+    if change == "grow":
+        node.update_dm({"disk_spec": spec})
+        assert node.disk_spec.disks[1]["label"] == "b"
+        return
+    error = (
+        models.DiskShrinkNotSupportedError
+        if change == "shrink"
+        else models.ImmutableDiskPolicyError
+    )
+    with pytest.raises(error):
+        node.update_dm({"disk_spec": spec, "name": "changed"})
+    assert node.name == "vm"

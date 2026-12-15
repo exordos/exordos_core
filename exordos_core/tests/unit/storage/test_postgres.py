@@ -351,6 +351,26 @@ def test_clusters_nodes_pools_and_shared_pending_budget(database, builder, typed
                 for p, _ in select.collect_storage_pool_candidates([])
             }
             assert observed == after
+
+            # Rejected growth stays in MachineVolume but must not block other disks.
+            volume.storage_location = cluster.driver_spec.endpoint
+            volume.update()
+            volume.size = 1000
+            volume.status = "ERROR"
+            volume.update()
+
+            def available():
+                return {
+                    p.ephemeral: p.available
+                    for p, _ in select.collect_storage_pool_candidates([])
+                }
+
+            assert available() == observed
+            # Admitted growth is charged until the next inventory catches up.
+            volume.size = 30
+            volume.update()
+            models.Volume.sync_disk(volume, admitted=True)
+            assert available() == {False: 70, True: 140}
             volume.delete()
         from restalchemy.storage import exceptions
 

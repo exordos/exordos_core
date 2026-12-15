@@ -194,10 +194,10 @@ is derived from this same inventory; pool figures must never be added together.
 
 Admission accounts for mirrors and distinct failure domains, rounds down to
 whole chunks, and reserves pending disks against every possible destination.
-Core reads assigned disks from `MachineVolume` and includes placements made
-in the current scheduling pass. For each disk it subtracts only the requested
-size missing from the MDS inventory. A new disk counts in full until it appears.
-Growing an 8 GiB disk to 10 GiB counts only the additional 2 GiB.
+Core counts assigned disks and placements from the current scheduling pass.
+For existing disks it charges only admitted growth missing from the MDS
+inventory. If MDS reports 8 GiB and Core admits growth to 10 GiB, the pending
+allocation is 2 GiB. Rejected growth does not reduce space for other disks.
 The agent samples MDS objects before reading OST free space.
 Unreachable OSTs contribute zero available space; samples older than 60 seconds
 cannot admit new disks.

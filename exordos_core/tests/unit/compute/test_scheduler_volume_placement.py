@@ -703,6 +703,7 @@ def test_only_missing_disk_size_reduces_dp_free_space(monkeypatch, observed, ava
         size=8,
         storage_pool=str(pool.uuid),
         storage_backend="rawstor",
+        storage_location=None,
         pool=None,
     )
     monkeypatch.setattr(storage_select, "_active_clusters", lambda: [cluster])
@@ -758,6 +759,7 @@ def test_resize_retains_unobserved_old_bytes(monkeypatch):
                         size=8,
                         storage_pool=str(selected.uuid),
                         storage_backend="rawstor",
+                        storage_location=None,
                         pool=None,
                     ),
                     types.SimpleNamespace(
@@ -765,6 +767,7 @@ def test_resize_retains_unobserved_old_bytes(monkeypatch):
                         size=4,
                         storage_pool=str(selected.uuid),
                         storage_backend="rawstor",
+                        storage_location=None,
                         pool=None,
                     ),
                 ]
@@ -1065,6 +1068,7 @@ def test_assigned_budget_includes_siblings_without_scanning_other_clusters(monke
             size=6,
             pool=None,
             storage_backend="rawstor",
+            storage_location=None,
         )
     ]
     candidates = storage_select.collect_storage_pool_candidates(

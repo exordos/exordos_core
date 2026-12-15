@@ -232,7 +232,9 @@ def test_capacity_reserves_only_remote_or_uncertain_volumes(placement, expected)
     cluster = types.SimpleNamespace(
         uuid=uuid.uuid4(), storage_pools=[remote_pool], capacity_info={}
     )
-    volume = types.SimpleNamespace(uuid=volume_id, **{"storage_backend": None, **value})
+    volume = types.SimpleNamespace(
+        uuid=volume_id, storage_location=None, **{"storage_backend": None, **value}
+    )
     with (
         mock.patch.object(select, "_active_clusters", return_value=[cluster]),
         mock.patch.object(select.compute_models.MachinePool, "objects") as owners,

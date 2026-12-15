@@ -144,6 +144,7 @@ def test_builder_does_not_charge_own_cluster_reservation_twice(
         ephemeral=False,
         storage_pool=str(storage_pool.uuid),
         storage_backend="rawstor",
+        storage_location=None,
         pool=types.SimpleNamespace(
             storage_pools=[],
             driver_spec=ua_pool.ExordosLocalHyperDriverSpec(
@@ -162,6 +163,7 @@ def test_builder_does_not_charge_own_cluster_reservation_twice(
                 size=other_size,
                 storage_pool=str(storage_pool.uuid),
                 storage_backend="rawstor",
+                storage_location=None,
                 pool=None,
             )
         )

@@ -51,13 +51,14 @@ def capacity_is_fresh(cluster):
     return 0 <= time.time() - cluster.capacity_info.get("reported_at", 0) <= 60
 
 
-def _volume_sizes_by_cluster(clusters):
-    """Desired disk sizes in bytes, grouped by the shared physical budget."""
-    owners = {str(p.uuid): c.uuid for c in clusters for p in c.storage_pools}
+def _volume_sizes_by_cluster(clusters, exclude_volume=None):
+    """Charge admitted sizes, keeping the current request for its own capacity check."""
+    owners = {str(p.uuid): c for c in clusters for p in c.storage_pools}
     sizes = {c.uuid: {} for c in clusters}
     if not owners:
         return sizes
 
+    pinned = {}
     local_pool_names = {}
     volumes = compute_models.MachineVolume.objects.get_all(
         filters={"storage_pool": dm_filters.In(list(owners))}
@@ -69,8 +70,24 @@ def _volume_sizes_by_cluster(clusters):
             "storage_backend": volume.storage_backend,
         }
         if placement.references_remote_pool(placement_info, owners, local_pool_names):
-            cluster_id = owners[str(volume.storage_pool)]
-            sizes[cluster_id][str(volume.uuid)] = volume.size << 30
+            cluster = owners[str(volume.storage_pool)]
+            key = str(volume.uuid)
+            size = volume.size << 30
+            sizes[cluster.uuid][key] = size
+            if (
+                volume.storage_location
+                and volume.uuid != exclude_volume
+                and size > cluster.capacity_info.get("objects", {}).get(key, 0)
+            ):
+                pinned[volume.uuid] = cluster.uuid
+
+    # MachineVolume includes requested growth even when admission failed.
+    # Only the mirrored size is committed to the storage agent.
+    if pinned:
+        for disk in storage_models.Volume.objects.get_all(
+            filters={"uuid": dm_filters.In(list(pinned))}
+        ):
+            sizes[pinned[disk.uuid]][str(disk.uuid)] = disk.size << 30
     return sizes
 
 
@@ -123,7 +140,7 @@ def collect_storage_pool_candidates(
         eligible.append(cluster)
 
     # Sibling pools share a physical budget, even for a single-pool resize.
-    sizes = _volume_sizes_by_cluster(eligible)
+    sizes = _volume_sizes_by_cluster(eligible, exclude_volume)
     for cluster in eligible:
         info = cluster.capacity_info
         desired = sizes[cluster.uuid]

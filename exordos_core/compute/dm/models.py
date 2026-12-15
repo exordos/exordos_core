@@ -201,15 +201,23 @@ def validate_disk_policy_update(old_spec, new_spec):
             raise InvalidDiskSpecError()
         return entries
 
-    new_disks = disks(new_spec)
-    for disk in new_disks:
+    # The SDK derives volume UUIDs from the root role or the extra disk label.
+    def disk_key(index, disk):
+        if index == 0:
+            return infra_models.DisksSpec.ROOT_LABEL
+        label = disk.get("label")
+        if not isinstance(label, str) or not label:
+            raise InvalidDiskSpecError()
+        return label
+
+    previous = {disk_key(i, disk): disk for i, disk in enumerate(disks(old_spec))}
+    for index, disk in enumerate(disks(new_spec)):
         if not isinstance(disk, abc.Mapping):
             raise InvalidDiskSizeError()
-        validate_volume_growth(0, disk.get("size"))
-    for old, new in zip(disks(old_spec), new_disks, strict=False):
-        validate_volume_growth(old["size"], new["size"])
-        if any(
-            old.get(field, default) != new.get(field, default)
+        old = previous.get(disk_key(index, disk))
+        validate_volume_growth(old["size"] if old else 0, disk.get("size"))
+        if old and any(
+            old.get(field, default) != disk.get(field, default)
             for field, default in (("tier", "WARM"), ("ephemeral", True))
         ):
             raise ImmutableDiskPolicyError()
