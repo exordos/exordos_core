@@ -25,11 +25,13 @@ import typing as tp
 import urllib.parse as urlparse
 import uuid as sys_uuid
 
+from gcl_sdk.infra.dm import models as infra_models
 from oslo_config import cfg
 from restalchemy.dm import filters as dm_filters
 
 from exordos_core.compute.dm import models
 from exordos_core.network import exceptions
+from exordos_core.repo.dm import models as repo_models
 
 LOG = logging.getLogger(__name__)
 _COMPARISON_READS = contextvars.ContextVar("evpn_comparison_reads", default=None)
@@ -110,6 +112,19 @@ evpn_opts = [
         help="Upstream resolvers the host-local DNS responder forwards to",
     ),
     cfg.ListOpt(
+        "flat_prefixes",
+        default=[],
+        help="Operator-selected flat IPv4 subnets reachable from private networks",
+    ),
+    cfg.ListOpt(
+        "protected_prefixes",
+        default=[],
+        help=(
+            "Underlay and management IPv4 prefixes blocked before flat grants; "
+            "include remote infrastructure networks as well as local ones"
+        ),
+    ),
+    cfg.ListOpt(
         "service_addresses",
         default=[],
         help=(
@@ -171,10 +186,11 @@ boot_api_opts = [
         help="Name machines know this installation by",
     ),
 ]
-try:
-    CONF.register_opts(boot_api_opts, "boot_api")
-except cfg.DuplicateOptError:  # pragma: no cover
-    pass
+for _boot_opt in boot_api_opts:
+    try:
+        CONF.register_opt(_boot_opt, "boot_api")
+    except cfg.DuplicateOptError:  # pragma: no cover
+        pass
 
 # Orchestration and status APIs, re-registered for the same reason.
 for _api, _port in (("orch_api", 11011), ("status_api", 11012)):
@@ -392,9 +408,19 @@ def _image_origins(subnet) -> tp.List[str]:
             if node_ids
             else []
         )
+        resolved_images = {}
         for node in nodes:
-            image = getattr(getattr(node, "disk_spec", None), "image", None)
-            origin = unreachable_origin(image)
+            disk_spec = getattr(node, "disk_spec", None)
+            image = getattr(disk_spec, "image", None)
+            if isinstance(disk_spec, infra_models.DisksSpec) and disk_spec.disks:
+                image = disk_spec.disks[0].get("image")
+            if image not in resolved_images:
+                try:
+                    resolved_images[image] = repo_models.resolve_image_uri(image)
+                except ValueError:
+                    LOG.debug("Cannot resolve image %r for proxy origins", image)
+                    resolved_images[image] = None
+            origin = unreachable_origin(resolved_images[image])
             if not origin:
                 continue
             if origin not in granted:

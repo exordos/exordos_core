@@ -73,7 +73,15 @@ def test_the_machine_is_built_with_the_leg_at_index_zero():
 
 def test_reimage_without_a_port_does_not_switch_the_guest_to_netboot():
     builder = pool_builder.PoolBuilderService.__new__(pool_builder.PoolBuilderService)
-    machine = SimpleNamespace(uuid=uuid.uuid4(), name="guest", boot="hd0", image="old")
+    machine = SimpleNamespace(
+        uuid=uuid.uuid4(),
+        name="guest",
+        boot="hd0",
+        image="old",
+        pool=SimpleNamespace(
+            is_cloud=False, driver_spec=SimpleNamespace(KIND="libvirt")
+        ),
+    )
     builder._get_or_fetch_machine_ctx = mock.Mock(
         return_value=(None, SimpleNamespace(image="new"))
     )
@@ -103,7 +111,9 @@ def test_update_before_first_guest_report_preserves_network_boot():
         image="image-url",
         node=SimpleNamespace(uuid=identity, hostname="guest", name="guest"),
         pool=SimpleNamespace(
-            uuid=uuid.uuid4(), driver_spec=SimpleNamespace(KIND="libvirt")
+            uuid=uuid.uuid4(),
+            is_cloud=False,
+            driver_spec=SimpleNamespace(KIND="libvirt"),
         ),
     )
     builder._get_or_fetch_machine_ctx = mock.Mock(
