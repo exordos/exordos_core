@@ -12,6 +12,7 @@ import uuid
 import pytest
 
 from exordos_core.cloud import links
+from exordos_core.cloud import openstack_links
 from exordos_core.network.service import NetworkService
 
 
@@ -98,20 +99,18 @@ def test_link_cleanup_preserves_routes_owned_by_another_gateway():
         port if kind == "port" else None
     )
     cloud.api.network.ips.return_value = []
-    service = links.CloudLinkService()
+    gateway = openstack_links.OpenStackGateway(cloud)
     with (
-        mock.patch.object(
-            service, "_provider", return_value=(cloud, mock.Mock(), subnet)
-        ),
+        mock.patch.object(gateway, "_subnet", return_value=(mock.Mock(), subnet)),
         mock.patch.object(links.ua.TargetResource, "objects") as targets,
         mock.patch.object(links.ua.Resource, "objects") as actual,
-        mock.patch.object(links.catalog.Address, "objects") as addresses,
+        mock.patch.object(openstack_links.catalog.Address, "objects") as addresses,
         mock.patch.object(links.ua.UniversalAgent, "objects") as agents,
         mock.patch.object(links.ua.NodeEncryptionKey, "objects") as keys,
     ):
         for obj in [targets, actual, addresses, agents, keys]:
             obj.get_all.return_value = []
-        assert service._remove(link, endpoint)
+        assert links.CloudLinkService._remove(link, endpoint, gateway)
     cloud.api.network.update_subnet.assert_called_once_with(
         subnet.id, host_routes=[subnet.host_routes[1]]
     )
@@ -120,15 +119,15 @@ def test_link_cleanup_preserves_routes_owned_by_another_gateway():
 
 @pytest.mark.parametrize("destination", ["10.1.0.0/16", "10.1.5.0/24", "10.0.0.0/8"])
 def test_link_rejects_existing_routes_overlapping_peer_prefix(destination):
-    service = links.CloudLinkService()
     cloud = mock.Mock()
+    gateway = openstack_links.OpenStackGateway(cloud)
     subnet = SimpleNamespace(
         id="subnet",
         host_routes=[{"destination": destination, "nexthop": "192.168.1.20"}],
     )
-    with mock.patch.object(service, "_provider", return_value=(cloud, None, subnet)):
+    with mock.patch.object(gateway, "_subnet", return_value=(None, subnet)):
         with pytest.raises(ValueError, match="conflicts"):
-            service._routes(
+            gateway.routes(
                 SimpleNamespace(connection=uuid.uuid4()),
                 {"gateway_ip": "192.168.1.10"},
                 ["10.1.0.0/16"],
@@ -354,3 +353,21 @@ def test_default_network_checks_security_group_binding_permission():
         "network.port_security_group.create"
     )
     assert controller._enforcer.enforce.call_args.kwargs == {"do_raise": True}
+
+
+def test_link_cleanup_visits_all_sites_and_reloads_providers_next_pass():
+    service = links.CloudLinkService()
+    link = SimpleNamespace(status="DELETING")
+    first, second = uuid.uuid4(), uuid.uuid4()
+    endpoints = [SimpleNamespace(connection=c) for c in (first, second, first)]
+    with (
+        mock.patch.object(service, "_bindings", return_value=endpoints),
+        mock.patch.object(service, "_gateway", side_effect=lambda c: object()) as load,
+        mock.patch.object(service, "_remove", side_effect=[False, True, True] * 2) as remove,
+        mock.patch.object(links.orm.SQLStorableMixin, "delete") as delete,
+    ):
+        service.reconcile(link)
+        service.reconcile(link)
+    assert load.call_args_list == [mock.call(first), mock.call(second)] * 2
+    assert [call.args[1] for call in remove.call_args_list] == endpoints * 2
+    delete.assert_not_called()

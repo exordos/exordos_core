@@ -120,21 +120,20 @@ def test_remote_core_group_reconciliation_keeps_other_network_rules(topology):
 
 
 def test_link_cleanup_does_not_update_a_retiring_local_subnet(monkeypatch):
-    from exordos_core.cloud.links import CloudLinkService
+    from exordos_core.cloud import local
     from exordos_core.network import subnet as subnet_module
 
-    service = object.__new__(CloudLinkService)
     endpoint = SimpleNamespace(
-        connection=None, definition={"external_subnet": str(uuid.uuid4())}
+        subnet=uuid.uuid4(), connection=None, definition={"external_subnet": str(uuid.uuid4())}
     )
     subnet = SimpleNamespace(status="DELETING", update=mock.Mock())
-    service._subnet = lambda endpoint: subnet
+    monkeypatch.setattr(local.compute.Subnet, "objects", mock.Mock(get_one=lambda **kw: subnet))
     monkeypatch.setattr(
         subnet_module,
         "effective_routers",
         lambda subnet: [{"to": "10.20.0.0/24", "via": "10.10.0.2"}],
     )
-    service._routes(endpoint, {"gateway_ip": "10.10.0.2"}, [])
+    local.routes(endpoint, {"gateway_ip": "10.10.0.2"}, [])
     subnet.update.assert_not_called()
 
 
@@ -146,8 +145,8 @@ def test_link_cleanup_does_not_update_a_retiring_remote_subnet():
         "status": "DELETING",
         "routers": [{"to": "10.20.0.0/24", "via": "10.10.0.2"}],
     }
-    core_links.routes(
-        cloud, SimpleNamespace(subnet=uuid.uuid4()), {"gateway_ip": "10.10.0.2"}, []
+    core_links.CoreGateway(cloud).routes(
+        SimpleNamespace(subnet=uuid.uuid4()), {"gateway_ip": "10.10.0.2"}, []
     )
     cloud.update.assert_not_called()
 

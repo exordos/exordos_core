@@ -6,9 +6,11 @@
 
 """Manage an SDN-side link gateway through ordinary Core compute resources."""
 
+import ipaddress
 import uuid
 
 from gcl_sdk.agents.universal.dm import models as ua
+import netaddr
 from restalchemy.dm import filters
 
 from exordos_core.compute.dm import models as compute
@@ -39,7 +41,13 @@ def require_unmanaged(node):
         )
 
 
-def reserve(link, endpoint):
+def reserve(link, endpoint, remote_cidrs=()):
+    if not managed(endpoint):
+        return {
+            "endpoint": endpoint.definition.get("endpoint"),
+            "agent": endpoint.definition["agent"],
+        }
+
     definition = endpoint.definition
     with atomic_session(compute.Node._get_engine(), None) as session:
         node = compute.Node.objects.get_one_or_none(
@@ -155,7 +163,9 @@ def reserve(link, endpoint):
     }
 
 
-def booted(endpoint):
+def boot(link, endpoint, state, bundle):
+    if not managed(endpoint):
+        return True
     node = compute.Node.objects.get_one_or_none(
         filters={"uuid": filters.EQ(endpoint.uuid)}
     )
@@ -163,6 +173,8 @@ def booted(endpoint):
 
 
 def fence(endpoint):
+    if not managed(endpoint):
+        return
     node = compute.Node.objects.get_one_or_none(
         filters={"uuid": filters.EQ(endpoint.uuid)}
     )
@@ -170,7 +182,12 @@ def fence(endpoint):
         node.delete()
 
 
-def remove(endpoint):
+def remove(link, endpoint, actual):
+    if not managed(endpoint):
+        return not actual
+    state = link.state.get(str(endpoint.uuid), {})
+    if state.get("gateway_ip"):
+        routes(endpoint, state, [])
     for model, suffix in [
         (elements.Service, "agent-service"),
         (config.Config, "agent-config"),
@@ -184,4 +201,49 @@ def remove(endpoint):
     # Core's normal builders own machine, disk and port teardown.
     if compute.Machine.objects.get_all(filters={"node": filters.EQ(endpoint.uuid)}):
         return False
+    agent = ua.UniversalAgent.objects.get_one_or_none(
+        filters={"uuid": filters.EQ(uuid.uuid5(endpoint.uuid, AGENT_NAME))}
+    )
+    if agent:
+        agent.delete()
     return True
+
+
+def gateway_routes(old, gateway, remote_cidrs):
+    # Own all routes through the dedicated link gateway, preserve other next hops.
+    routes = [r for r in old if r["nexthop"] != gateway]
+    if any(
+        ipaddress.IPv4Network(r["destination"]).overlaps(ipaddress.IPv4Network(cidr))
+        for r in routes
+        for cidr in remote_cidrs
+        if r["destination"] != "0.0.0.0/0"
+    ):
+        raise ValueError("An existing subnet route conflicts with the cloud link")
+    routes += [{"destination": c, "nexthop": gateway} for c in remote_cidrs]
+    return routes
+
+
+def routes(endpoint, state, remote_cidrs):
+    if not managed(endpoint):
+        return
+    from exordos_core.network.subnet import effective_routers
+
+    subnet = compute.Subnet.objects.get_one(
+        filters={"uuid": filters.EQ(endpoint.subnet)}
+    )
+    if not remote_cidrs and subnet.status == "DELETING":
+        return
+    old = [
+        {"destination": str(r["to"]), "nexthop": str(r["via"])}
+        for r in effective_routers(subnet)
+    ]
+    routes = gateway_routes(old, state["gateway_ip"], remote_cidrs)
+    if routes != old:
+        subnet.routers = [
+            {
+                "to": netaddr.IPNetwork(r["destination"]),
+                "via": netaddr.IPAddress(r["nexthop"]),
+            }
+            for r in routes
+        ]
+        subnet.update()

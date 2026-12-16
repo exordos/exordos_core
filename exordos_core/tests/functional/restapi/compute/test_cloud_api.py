@@ -284,7 +284,7 @@ def test_outbound_only_local_endpoint_needs_no_public_address(client):
     link = CloudNetworkLink.objects.get_one(
         filters={"uuid": filters.EQ(result["uuid"])}
     )
-    assert CloudLinkService()._reserve(link, endpoint, []) == {
+    assert CloudLinkService._gateway(endpoint.connection).reserve(link, endpoint, []) == {
         "agent": str(agent.uuid),
         "endpoint": None,
     }
@@ -809,11 +809,14 @@ def test_floating_ip_failure_keeps_gateway_private_ip_reserved(client, monkeypat
         id="port", fixed_ips=[{"ip_address": "10.244.0.50"}], allowed_address_pairs=[]
     )
     cloud.ensure_floating_ip.side_effect = RuntimeError("floating IP quota")
+    from exordos_core.cloud.openstack_links import OpenStackGateway
+
+    gateway = OpenStackGateway(cloud)
     monkeypatch.setattr(
-        service, "_provider", lambda e: (cloud, subnet, SimpleNamespace(id="subnet"))
+        gateway, "_subnet", lambda e: (subnet, SimpleNamespace(id="subnet"))
     )
     with pytest.raises(RuntimeError, match="quota"):
-        service._reserve(link, endpoint, [peer])
+        gateway.reserve(link, endpoint, [str(service._subnet(peer).cidr)])
     reserved = Address.objects.get_one(filters={"uuid": filters.EQ(endpoint.uuid)})
     assert reserved.address == "10.244.0.50"
 
@@ -948,8 +951,8 @@ def test_managed_sdn_endpoint_creates_gateway_and_controls_routes(client):
     state = local.reserve(link, endpoint)
     assert state["endpoint"] == "192.0.2.20"
     assert state["gateway_ip"] == "10.248.0.20"
-    assert not local.booted(endpoint)
-    CloudLinkService()._routes(endpoint, state, ["10.244.0.0/24"])
+    assert not local.boot(link, endpoint, state, {})
+    local.routes(endpoint, state, ["10.244.0.0/24"])
     actual = compute.Subnet.objects.get_one(
         filters={"uuid": filters.EQ(endpoint.subnet)}
     )
@@ -957,7 +960,7 @@ def test_managed_sdn_endpoint_creates_gateway_and_controls_routes(client):
         "to": "10.244.0.0/24",
         "via": "10.248.0.20",
     } in actual.dump_to_simple_view()["routers"]
-    CloudLinkService()._routes(endpoint, state, [])
+    local.routes(endpoint, state, [])
     actual = compute.Subnet.objects.get_one(
         filters={"uuid": filters.EQ(endpoint.subnet)}
     )
@@ -985,7 +988,7 @@ def test_managed_sdn_endpoint_creates_gateway_and_controls_routes(client):
         )
     external_port.delete()  # A lost owned resource is reconstructed by reconciliation.
     assert local.reserve(link, endpoint) == state
-    assert CloudLinkService()._remove(link, endpoint)
+    assert CloudLinkService._remove(link, endpoint, local)
     assert (
         compute.Node.objects.get_one_or_none(
             filters={"uuid": filters.EQ(endpoint.uuid)}
@@ -1056,10 +1059,13 @@ def test_client_cloud_gateway_needs_no_floating_ip_or_transport_ingress(
         allowed_address_pairs=[{"ip_address": "10.244.1.0/24"}],
     )
     service = CloudLinkService()
+    from exordos_core.cloud.openstack_links import OpenStackGateway
+
+    gateway = OpenStackGateway(cloud)
     monkeypatch.setattr(
-        service, "_provider", lambda e: (cloud, subnet, SimpleNamespace(id="subnet"))
+        gateway, "_subnet", lambda e: (subnet, SimpleNamespace(id="subnet"))
     )
-    state = service._reserve(link, endpoint, [peer])
+    state = gateway.reserve(link, endpoint, [str(service._subnet(peer).cidr)])
     assert state["endpoint"] is None
     assert state["gateway_ip"] == "10.244.0.50"
     cloud.ensure_floating_ip.assert_not_called()

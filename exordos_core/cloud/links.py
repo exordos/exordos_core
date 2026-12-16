@@ -5,15 +5,14 @@
 # http://www.apache.org/licenses/LICENSE-2.0
 
 import contextlib
+import functools
 import ipaddress
 import logging
 import uuid
 
 from gcl_looper.services import basic
 from gcl_sdk.agents.universal.dm import models as ua
-from gcl_sdk.cloud import bootstrap
 from gcl_sdk.cloud import openvpn
-import netaddr
 from restalchemy.dm import filters
 from restalchemy.dm import models as dm
 from restalchemy.dm import properties
@@ -23,13 +22,11 @@ from restalchemy.storage.sql import orm
 
 from exordos_core.cloud import local
 from exordos_core.cloud import models
-from exordos_core.cloud.bootstrap import agent_config
 from exordos_core.cloud.locking import provider_lock
 from exordos_core.common.dm.models import ModelWithFullAsset
 from exordos_core.common.exceptions import ValidateException
 from exordos_core.compute.dm import models as compute
 from exordos_core.network.contracts import atomic_session
-from exordos_core.user_api.network.dm import models as catalog
 
 LOG = logging.getLogger(__name__)
 KIND = "cloud_net_link"
@@ -543,156 +540,19 @@ class CloudLinkService(basic.BasicService):
             link.observed(secrets=secrets, status="IN_PROGRESS")
         return secrets
 
-    def _core_provider(self, endpoint):
-        if endpoint.connection is None:
-            return None
+    @staticmethod
+    def _gateway(connection):
+        if connection is None:
+            return local
         from gcl_sdk.cloud.drivers.core import CoreDriver
 
-        cloud, _, _ = self._provider(endpoint)
-        return cloud if isinstance(cloud, CoreDriver) else None
+        from exordos_core.cloud.core_links import CoreGateway
+        from exordos_core.cloud.openstack_links import OpenStackGateway
 
-    def _provider(self, endpoint):
-        cloud = models.connection(endpoint.connection).load_driver()
-        subnet = self._subnet(endpoint)
-        network = compute.Network.objects.get_one(
-            filters={"uuid": filters.EQ(subnet.network)}
-        )
-        from gcl_sdk.cloud.drivers.core import CoreDriver
-
+        cloud = models.connection(connection).load_driver()
         if isinstance(cloud, CoreDriver):
-            return cloud, subnet, cloud.get("subnet", subnet.uuid)
-        external = cloud._find(cloud.networks(), "network", network.uuid)
-        external_subnet = (
-            cloud._find(cloud.subnets(external), "subnet", subnet.uuid)
-            if external
-            else None
-        )
-        return cloud, subnet, external_subnet
-
-    def _reserve(self, link, endpoint, peers):
-        from exordos_core.cloud import core_links
-
-        if remote := self._core_provider(endpoint):
-            return core_links.reserve(remote, link, endpoint)
-        if local.managed(endpoint):
-            return local.reserve(link, endpoint)
-        if endpoint.connection is None:
-            return {
-                "endpoint": endpoint.definition.get("endpoint"),
-                "agent": endpoint.definition["agent"],
-            }
-        cloud, subnet, provider_subnet = self._provider(endpoint)
-        if provider_subnet is None:
-            raise ValueError("Cloud subnet is not ready")
-        transport = link.transport
-        rules = [
-            {
-                "direction": "ingress",
-                "ethertype": "IPv4",
-                "protocol": transport["protocol"],
-                "port_range_min": transport["port"],
-                "port_range_max": transport["port"],
-                "remote_ip_prefix": "0.0.0.0/0",
-            },
-            {
-                "direction": "ingress",
-                "ethertype": "IPv4",
-                "remote_ip_prefix": str(subnet.cidr),
-            },
-            {
-                "direction": "egress",
-                "ethertype": "IPv4",
-                "remote_ip_prefix": "0.0.0.0/0",
-            },
-        ]
-        if endpoint.definition.get("role") == "client":
-            rules = rules[1:]
-        group = cloud.security_group(endpoint.uuid, rules)
-        remote_cidrs = [str(self._subnet(p).cidr) for p in peers]
-        port = cloud.ensure_port(
-            endpoint.uuid,
-            provider_subnet,
-            security_group_ids=[group.id],
-            allowed_address_pairs=[{"ip_address": c} for c in remote_cidrs],
-        )
-        assigned = port.fixed_ips[0]["ip_address"]
-        reservation = catalog.Address.objects.get_one_or_none(
-            filters={"uuid": filters.EQ(endpoint.uuid)}
-        )
-        if reservation and reservation.address != assigned:
-            reservation.delete()
-            reservation = None
-        if reservation is None:
-            catalog.Address(
-                uuid=endpoint.uuid,
-                subnet=subnet.uuid,
-                project_id=link.project_id,
-                kind="reservation",
-                address=assigned,
-            ).insert()
-        if sorted(p["ip_address"] for p in port.allowed_address_pairs or []) != sorted(
-            remote_cidrs
-        ):
-            cloud.api.network.update_port(
-                port.id, allowed_address_pairs=[{"ip_address": c} for c in remote_cidrs]
-            )
-        floating = None
-        if endpoint.definition.get("role") != "client":
-            floating = cloud.ensure_floating_ip(
-                port, endpoint.definition["external_network"]
-            )
-        return {
-            "endpoint": floating.floating_ip_address if floating is not None else None,
-            "gateway_ip": assigned,
-            "port_id": port.id,
-            "agent": str(endpoint.uuid),
-        }
-
-    def _routes(self, endpoint, state, remote_cidrs):
-        from exordos_core.cloud import core_links
-
-        if remote := self._core_provider(endpoint):
-            return core_links.routes(remote, endpoint, state, remote_cidrs)
-        if endpoint.connection is None and not local.managed(endpoint):
-            return
-        if local.managed(endpoint):
-            from exordos_core.network.subnet import effective_routers
-
-            subnet = self._subnet(endpoint)
-            if not remote_cidrs and subnet.status == "DELETING":
-                return
-            old = [
-                {"destination": str(r["to"]), "nexthop": str(r["via"])}
-                for r in effective_routers(subnet)
-            ]
-        else:
-            cloud, _, subnet = self._provider(endpoint)
-            old = list(subnet.host_routes or [])
-        gateway = state["gateway_ip"]
-        # Own all routes through the dedicated link gateway, preserve other next hops.
-        routes = [r for r in old if r["nexthop"] != gateway]
-        if any(
-            ipaddress.IPv4Network(r["destination"]).overlaps(
-                ipaddress.IPv4Network(cidr)
-            )
-            for r in routes
-            for cidr in remote_cidrs
-            if r["destination"] != "0.0.0.0/0"
-        ):
-            raise ValueError("An existing subnet route conflicts with the cloud link")
-        routes += [{"destination": c, "nexthop": gateway} for c in remote_cidrs]
-        if routes != old:
-            if local.managed(endpoint):
-                subnet.routers = [
-                    {
-                        "to": netaddr.IPNetwork(r["destination"]),
-                        "via": netaddr.IPAddress(r["nexthop"]),
-                    }
-                    for r in routes
-                ]
-                subnet.update()
-            else:
-                cloud.api.network.update_subnet(subnet.id, host_routes=routes)
+            return CoreGateway(cloud)
+        return OpenStackGateway(cloud)
 
     @staticmethod
     def _target(endpoint, bundle, agent, generation):
@@ -718,69 +578,8 @@ class CloudLinkService(basic.BasicService):
             target.update()
         return target
 
-    def _boot(self, link, endpoint, state, bundle):
-        from exordos_core.cloud import core_links
-
-        if remote := self._core_provider(endpoint):
-            return core_links.boot(remote, link, endpoint, state, bundle)
-        if local.managed(endpoint):
-            return local.booted(endpoint)
-        if endpoint.connection is None:
-            return True
-        config = models.connection(endpoint.connection)
-        cloud = config.load_driver()
-        agent = ua.UniversalAgent.objects.get_one_or_none(
-            filters={"uuid": filters.EQ(endpoint.uuid)}
-        )
-        if agent is None:
-            ua.UniversalAgent(
-                uuid=endpoint.uuid,
-                node=endpoint.uuid,
-                name="cloud-link-gateway",
-                capabilities={"capabilities": [KIND]},
-                facts={"facts": []},
-            ).insert()
-        key = ua.NodeEncryptionKey.get_or_create(endpoint.uuid)
-        agent_data = bootstrap.agent_user_data(
-            endpoint.uuid,
-            key.private_key,
-            *agent_config(),
-            hostname="cloud-link-" + endpoint.uuid.hex[:8],
-            caps_drivers="OpenVPNCapabilityDriver",
-        )
-        port = cloud.api.network.get_port(state["port_id"])
-        server = cloud.server(
-            endpoint.uuid, uuid.uuid5(config.uuid, "network-gateways")
-        )
-        recovering = link.recovery.get(str(endpoint.uuid))
-        if server and recovering == server.id:
-            cloud.delete_server(server)
-            server = None
-        if server and server.status in {"ERROR", "SHUTOFF"}:
-            cloud.delete_server(server)
-            return False
-        if server is None:
-            for actual in ua.Resource.objects.get_all(
-                filters={"uuid": filters.EQ(endpoint.uuid), "kind": filters.EQ(KIND)}
-            ):
-                actual.delete()
-        server = cloud.ensure_server(
-            endpoint.uuid,
-            name="exordos-gateway-" + endpoint.uuid.hex[:8],
-            pool=uuid.uuid5(config.uuid, "network-gateways"),
-            project=link.project_id,
-            cores=endpoint.definition["gateway_cores"],
-            ram=endpoint.definition["gateway_ram"],
-            image=endpoint.definition["gateway_image"],
-            ports=[port],
-            user_data=openvpn.bootstrap_user_data(endpoint.uuid, bundle, agent_data),
-        )
-        state["server_id"] = server.id
-        if recovering and server.id != recovering:
-            link.complete_recovery(endpoint.uuid, recovering)
-        return server.status == "ACTIVE"
-
-    def _remove(self, link, endpoint):
+    @staticmethod
+    def _remove(link, endpoint, gateway):
         for target in ua.TargetResource.objects.get_all(
             filters={"uuid": filters.EQ(endpoint.uuid), "kind": filters.EQ(KIND)}
         ):
@@ -788,62 +587,10 @@ class CloudLinkService(basic.BasicService):
         actual = ua.Resource.objects.get_all(
             filters={"uuid": filters.EQ(endpoint.uuid), "kind": filters.EQ(KIND)}
         )
-        from exordos_core.cloud import core_links
-
-        if remote := self._core_provider(endpoint):
-            return core_links.remove(remote, link, endpoint)
-        if endpoint.connection is None:
-            if local.managed(endpoint):
-                if link.state.get(str(endpoint.uuid), {}).get("gateway_ip"):
-                    self._routes(endpoint, link.state[str(endpoint.uuid)], [])
-                if not local.remove(endpoint):
-                    return False
-                for obj in actual:
-                    obj.delete()
-                agent = ua.UniversalAgent.objects.get_one_or_none(
-                    filters={
-                        "uuid": filters.EQ(uuid.uuid5(endpoint.uuid, local.AGENT_NAME))
-                    }
-                )
-                if agent:
-                    agent.delete()
-            elif actual:
-                return False
-        else:
-            cloud, _, provider_subnet = self._provider(endpoint)
-            server = cloud.server(
-                endpoint.uuid, uuid.uuid5(endpoint.connection, "network-gateways")
-            )
-            if server:
-                cloud.delete_server(server)
-                return False
-            port = cloud._find(cloud.api.network.ports(), "port", endpoint.uuid)
-            if port:
-                if provider_subnet:
-                    routes = [
-                        r
-                        for r in provider_subnet.host_routes or []
-                        if r["nexthop"] != port.fixed_ips[0]["ip_address"]
-                    ]
-                    cloud.api.network.update_subnet(
-                        provider_subnet.id, host_routes=routes
-                    )
-                for floating in cloud.api.network.ips(port_id=port.id):
-                    cloud._require(floating, "floating_ip")
-                    cloud.api.network.delete_ip(floating.id)
-                cloud.delete_port(port)
-            group = cloud._find(
-                cloud.api.network.security_groups(), "security_group", endpoint.uuid
-            )
-            if group:
-                cloud.api.network.delete_security_group(group.id)
-            for model in [catalog.Address, ua.UniversalAgent, ua.NodeEncryptionKey]:
-                for obj in model.objects.get_all(
-                    filters={"uuid": filters.EQ(endpoint.uuid)}
-                ):
-                    obj.delete()
-            for obj in actual:
-                obj.delete()
+        if not gateway.remove(link, endpoint, actual):
+            return False
+        for obj in actual:
+            obj.delete()
         endpoint.delete()
         return True
 
@@ -852,8 +599,12 @@ class CloudLinkService(basic.BasicService):
 
         native = native_subnets(link)
         bindings = self._bindings(link)
+        # Share clients only for this pass. Load removed sites before survivors.
+        provider = functools.cache(self._gateway)
         if link.status == "DELETING":
-            if all([self._remove(link, e) for e in bindings]):
+            # Process every site even when an earlier one is still draining.
+            removed = [self._remove(link, e, provider(e.connection)) for e in bindings]
+            if all(removed):
                 orm.SQLStorableMixin.delete(link)
             return
         wanted = {uuid.UUID(e["subnet"]) for e in link.endpoints}
@@ -864,26 +615,14 @@ class CloudLinkService(basic.BasicService):
         # Fence removed cloud sites even if an unavailable survivor cannot yet
         # acknowledge the new topology. Keep ownership until route cleanup.
         for endpoint in removed:
-            if local.managed(endpoint):
-                local.fence(endpoint)
-            elif endpoint.connection is not None:
-                from exordos_core.cloud import core_links
-
-                if remote := self._core_provider(endpoint):
-                    core_links.fence(remote, endpoint)
-                    continue
-                cloud = models.connection(endpoint.connection).load_driver()
-                server = cloud.server(
-                    endpoint.uuid, uuid.uuid5(endpoint.connection, "network-gateways")
-                )
-                if server:
-                    cloud.delete_server(server)
+            provider(endpoint.connection).fence(endpoint)
         if len(endpoints) < 2:
             raise ValueError("Cloud link endpoints are missing")
         secrets = self._material(link, endpoints)
+        cidrs = {e.uuid: str(self._subnet(e).cidr) for e in endpoints}
         state = {
-            str(e.uuid): self._reserve(
-                link, e, [p for p in endpoints if p.uuid != e.uuid]
+            str(e.uuid): provider(e.connection).reserve(
+                link, e, [cidrs[p.uuid] for p in endpoints if p.uuid != e.uuid]
             )
             for e in endpoints
         }
@@ -907,14 +646,14 @@ class CloudLinkService(basic.BasicService):
             own = dict(
                 secrets["endpoints"][str(endpoint.uuid)],
                 role=endpoint.definition.get("role", "auto"),
-                cidr=str(self._subnet(endpoint).cidr),
+                cidr=cidrs[endpoint.uuid],
                 gateway_ip=state[str(endpoint.uuid)].get("gateway_ip"),
             )
             peers = [
                 {
                     "id": str(p.uuid),
                     "role": p.definition.get("role", "auto"),
-                    "cidr": str(self._subnet(p).cidr),
+                    "cidr": cidrs[p.uuid],
                     "endpoint": state[str(p.uuid)]["endpoint"],
                 }
                 for p in endpoints
@@ -931,8 +670,9 @@ class CloudLinkService(basic.BasicService):
                 link.mtu,
             )
             current = state[str(endpoint.uuid)]
-            booted = self._boot(link, endpoint, current, bundle)
-            self._routes(endpoint, current, [p["cidr"] for p in peers])
+            gateway = provider(endpoint.connection)
+            booted = gateway.boot(link, endpoint, current, bundle)
+            gateway.routes(endpoint, current, [p["cidr"] for p in peers])
             target = self._target(
                 endpoint,
                 bundle,
@@ -952,7 +692,7 @@ class CloudLinkService(basic.BasicService):
         # survivors retain their bindings until they apply the new configuration.
         if ready:
             for endpoint in removed:
-                if self._remove(link, endpoint):
+                if self._remove(link, endpoint, provider(endpoint.connection)):
                     secrets["endpoints"].pop(str(endpoint.uuid), None)
                     state.pop(str(endpoint.uuid), None)
                 else:

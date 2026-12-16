@@ -9,8 +9,11 @@ import re
 from importlib.metadata import distribution, version
 from urllib.parse import urlsplit, urlunsplit
 
+from gcl_sdk.agents.universal.dm import models as ua
+from gcl_sdk.cloud.bootstrap import agent_user_data
 from gcl_sdk.cloud.bootstrap import validate_agent_config
 from oslo_config import cfg
+from restalchemy.dm import filters
 
 from exordos_core.common.config import CONF
 
@@ -56,3 +59,23 @@ def agent_config():
             )
         )
     return *endpoints, package
+
+
+def gateway_agent_data(identity):
+    """Reuse the agent identity across gateway replacements."""
+    if ua.UniversalAgent.objects.get_one_or_none(filters={"uuid": filters.EQ(identity)}) is None:
+        ua.UniversalAgent(
+            uuid=identity,
+            node=identity,
+            name="cloud-link-gateway",
+            capabilities={"capabilities": ["cloud_net_link"]},
+            facts={"facts": []},
+        ).insert()
+    key = ua.NodeEncryptionKey.get_or_create(identity)
+    return agent_user_data(
+        identity,
+        key.private_key,
+        *agent_config(),
+        hostname="cloud-link-" + identity.hex[:8],
+        caps_drivers="OpenVPNCapabilityDriver",
+    )
