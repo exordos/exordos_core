@@ -88,6 +88,9 @@ class _HostFabricMixin:
         )
         if leftovers:
             return
+        cache = common._RECONCILE_READS.get()
+        if cache is not None:
+            cache.get("hosts", set()).discard(node_uuid)
         try:
             self._get_resource(
                 evpn_models.EvpnHost.get_resource_kind(),

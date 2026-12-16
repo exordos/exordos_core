@@ -1077,6 +1077,43 @@ class _EvpnStand:
 
 
 class TestOvsEvpnE2E(_EvpnStand):
+
+    @pytest.mark.parametrize("operation", ["reschedule", "shared", "delete"])
+    def test_guest_placement_reconciles_host_targets(self, operation):
+        network, _ = self._network()
+        flat, _ = self._flat_network()
+        hosts = [self._pinned_node(flat.uuid, name) for name in ("hyp-a", "hyp-b")]
+        pools = [self._pool(hypervisor_node=h.uuid) for h in hosts]
+        guest = self._pinned_node(network.uuid, "guest")
+        machine = self._machine(guest, pools[0])
+        if operation == "shared":
+            self._machine(self._pinned_node(network.uuid, "peer"), pools[0])
+
+        def agents(kind):
+            return {row.agent for row in _resources(kind)}
+
+        with self._selective_load():
+            for _ in range(3):
+                self._service._iteration()
+            assert agents("evpn_port") == {hosts[0].uuid}
+            if operation != "delete":
+                machine.delete()
+                self._service._iteration()
+                self._machine(guest, pools[1])
+                assert agents("evpn_port") == {hosts[0].uuid}
+                expected = {hosts[1].uuid}
+                if operation == "shared":
+                    expected.add(hosts[0].uuid)
+            else:
+                guest.delete()
+                expected = set()
+            for _ in range(3):
+                self._service._iteration()
+            if expected:
+                assert network.load_driver()._wiring_agent(guest.uuid) == hosts[1].uuid
+            for kind in ("evpn_port", "evpn_nf", "evpn_host"):
+                assert agents(kind) == expected, kind
+
     @pytest.mark.parametrize("overlay", [False, True])
     def test_inline_port_sets_flat_source(self, overlay):
         _, subnet = self._network() if overlay else self._flat_network()

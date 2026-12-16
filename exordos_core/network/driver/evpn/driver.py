@@ -277,6 +277,9 @@ class OvsEvpnNetworkDriver(
                 common.LOG.exception(
                     "Could not prefetch FIP ledger; using individual reads"
                 )
+        cache["guests"] = {
+            getattr(p.node, "uuid", p.node) for p in ports if p.node is not None
+        }
         token = common._COMPARISON_READS.set(cache)
         try:
             yield
@@ -388,6 +391,26 @@ class OvsEvpnNetworkDriver(
             agent_uuid=port.node,
         )
 
+    @staticmethod
+    def _guest_agents(guests):
+        machines = models.Machine.objects.get_all(
+            filters={"node": dm_filters.In([str(node) for node in guests])}
+        )
+        placements = {m.node: m.pool for m in machines if m.pool is not None}
+        if not placements:
+            return {}
+        agents = {
+            pool.uuid: pool.hypervisor_node
+            for pool in models.MachinePool.objects.get_all(
+                filters={
+                    "uuid": dm_filters.In(
+                        [str(pool) for pool in set(placements.values())]
+                    )
+                }
+            )
+        }
+        return {node: agents.get(pool) for node, pool in placements.items()}
+
     def _wiring_agent(self, node_uuid: sys_uuid.UUID) -> tp.Optional[sys_uuid.UUID]:
         """The hypervisor agent that wires the port (``hypervisor_node``).
 
@@ -396,6 +419,13 @@ class OvsEvpnNetworkDriver(
         init --sdn`). The guest's own agent cannot wire it: br-int is on
         the hypervisor.
         """
+        cache = common._COMPARISON_READS.get()
+        if cache is not None and node_uuid in cache["guests"]:
+            agents = common._comparison_read(
+                "agents", lambda: self._guest_agents(cache["guests"])
+            )
+            return agents.get(node_uuid)
+
         machine = models.Machine.objects.get_one_or_none(
             filters={"node": dm_filters.EQ(node_uuid)}
         )
@@ -454,8 +484,12 @@ class OvsEvpnNetworkDriver(
         new_res = self._build_evpn_port(port, subnet).to_ua_resource(master=subnet.uuid)
         res.update_value(new_res)
         res.tracked_at = new_res.tracked_at
-        res.agent = self._wiring_agent(port.node) or res.agent
+        old_agent = res.agent
+        res.agent = self._wiring_agent(port.node) or old_agent
         res.update()
+        if old_agent is not None and old_agent != res.agent:
+            self._collect_host_nfs(old_agent, subnet)
+            self._collect_host(old_agent)
         if res.agent is not None:
             # The port's functions may have just been switched on or off.
             self._ensure_host(res.agent)
@@ -476,13 +510,14 @@ class OvsEvpnNetworkDriver(
             return False
         try:
             subnet = self._find_subnet(port.subnet)
+            agent = self._wiring_agent(port.node) if port.node is not None else None
             new_res = self._build_evpn_port(port, subnet, publish=False).to_ua_resource(
                 master=subnet.uuid
             )
         except Exception:
             common.LOG.exception("Could not compile port %s for comparison", port.uuid)
             return False
-        return res.hash != new_res.hash
+        return res.hash != new_res.hash or (agent is not None and agent != res.agent)
 
     def delete_port(self, port: models.Port) -> None:
         try:

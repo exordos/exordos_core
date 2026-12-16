@@ -185,7 +185,12 @@ def test_comparison_reuses_targets_and_batches_node_names():
     with (
         mock.patch.object(evpn.ua_models.TargetResource, "objects") as resources,
         mock.patch.object(evpn.models.Node, "objects") as nodes,
+        mock.patch.object(evpn.models.Machine, "objects") as machines,
+        mock.patch.object(evpn.models.MachinePool, "objects") as pools,
     ):
+        pool = mock.Mock(uuid=sys_uuid.uuid4(), hypervisor_node=sys_uuid.uuid4())
+        machines.get_all.return_value = [mock.Mock(node=node.uuid, pool=pool.uuid)]
+        pools.get_all.return_value = [pool]
         resources.get_all.return_value = targets
         resources.get_one.return_value = targets[0]
         nodes.get_all.return_value = [node]
@@ -193,11 +198,14 @@ def test_comparison_reuses_targets_and_batches_node_names():
         with driver.reconcile():
             ports = list(driver.list_ports(subnet))
             with driver.compare_ports(subnet, ports):
-                for port, target in zip(ports, targets):
+                for port, target in zip(ports, targets, strict=True):
                     assert driver._get_resource("evpn_port", port.uuid) is target
                     assert driver._guest_name(port) == "guest"
+                    assert driver._wiring_agent(port.node) == pool.hypervisor_node
         resources.get_all.assert_called_once()
         resources.get_one.assert_not_called()
+        machines.get_all.assert_called_once()
+        pools.get_all.assert_called_once()
         nodes.get_all.assert_called_once()
         nodes.get_one_or_none.assert_not_called()
         node.name = "renamed"
