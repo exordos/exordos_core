@@ -22,6 +22,9 @@ class AbstractConnectionSpec(types_dynamic.AbstractKindModel, models.SimpleViewM
             key: item for key, item in value.items() if key not in self.SENSITIVE_FIELDS
         }
 
+    def scope(self):
+        return self.public_view()
+
     def validate_config(self, connection):
         raise NotImplementedError
 
@@ -93,6 +96,15 @@ class OpenStackConnectionSpec(AbstractConnectionSpec):
 
 
 class OpenStackHypervisorSpec(OpenStackConnectionSpec):
+    SETTINGS = frozenset({"volume_type", "key_name"})
+
+    def scope(self):
+        return {
+            key: value
+            for key, value in self.public_view().items()
+            if key not in self.SETTINGS and key != "auth_type"
+        }
+
     volume_type = properties.property(types.String(), default="__DEFAULT__")
     key_name = properties.property(types.AllowNone(types.String()), default=None)
 

@@ -181,16 +181,7 @@ class MachinePool(
         if (stored.is_cloud or self.is_cloud) and (
             stored.driver_spec.KIND != self.driver_spec.KIND
             or self.project_id != stored.project_id
-            or {
-                k: v
-                for k, v in stored.driver_spec.public_view().items()
-                if k not in {"volume_type", "key_name", "auth_type"}
-            }
-            != {
-                k: v
-                for k, v in self.driver_spec.public_view().items()
-                if k not in {"volume_type", "key_name", "auth_type"}
-            }
+            or stored.driver_spec.scope() != self.driver_spec.scope()
         ):
             raise ra_storage_exc.ConflictRecords(
                 model="MachinePool", msg="cloud scope is immutable"
@@ -227,18 +218,17 @@ class MachinePool(
 
     @connection_guard(lambda self: self.uuid)
     def update_driver_settings(self, *, settings, session=None):
-        if not isinstance(settings, dict) or set(settings) - {
-            "volume_type",
-            "key_name",
-        }:
+        if not isinstance(settings, dict) or (
+            settings.keys() - OpenStackHypervisorSpec.SETTINGS
+        ):
             raise ex_exceptions.ValidateException(
                 err="Only volume_type and key_name can be updated as driver settings"
             )
         stored = self.objects.get_one(
             filters={"uuid": dm_filters.EQ(self.uuid)}, session=session
         )
-        if not stored.is_cloud:
-            raise ex_exceptions.ValidateException(err="A cloud hypervisor is required")
+        if not isinstance(stored.driver_spec, OpenStackHypervisorSpec):
+            raise ex_exceptions.ValidateException(err="An OpenStack hypervisor is required")
         values = {**stored.driver_spec.dump_to_simple_view(), **settings}
         stored.driver_spec = type(stored.driver_spec).restore_from_simple_view(**values)
         stored.update(session=session)

@@ -1300,3 +1300,19 @@ def test_openstack_cannot_bind_sg_after_disabling_anti_spoofing(client):
     group = create(client, ("network", "catalog", "security_groups"))
     with pytest.raises(exceptions.BadRequestError):
         create(client, ("network", "port_security_groups"), port=port["uuid"], security_group=group["uuid"])
+
+
+def test_remote_core_rejects_openstack_driver_settings(client):
+    config = connection(client, driver_spec={
+        "kind": "core",
+        "api_url": "https://core.example",
+        "project_id": str(uuid.uuid4()),
+        "hypervisors": [str(uuid.uuid4())],
+        "auth": {"username": "operator", "password": "test"},
+    })
+    path = resource(client, "compute", "hypervisors", config["uuid"])
+    with pytest.raises(exceptions.BadRequestError):
+        client.post(
+            path.rstrip("/") + "/actions/update_driver_settings/invoke",
+            json={"settings": {"volume_type": "fast"}},
+        )
