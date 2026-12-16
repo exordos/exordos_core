@@ -243,7 +243,7 @@ def test_migration_pins_existing_nodesets_without_moving_ports(client):
     body = nodeset(client, uuid.uuid4())
     node = replica(body)
     original = node_ports(client, node)[0]
-    path = Path(__file__).parents[5] / "migrations/0015-paas-networking-485e71.py"
+    path = Path(__file__).parents[5] / "migrations/0020-paas-networking-485e71.py"
     spec = importlib.util.spec_from_file_location("paas_migration", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

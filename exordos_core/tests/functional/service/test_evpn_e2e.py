@@ -1133,7 +1133,7 @@ class TestOvsEvpnE2E(_EvpnStand):
         step = runpy.run_path(
             str(
                 pathlib.Path(__file__).parents[4]
-                / "migrations/0012-evpn-egress-policy-c3a4f1.py"
+                / "migrations/0021-evpn-egress-policy-c3a4f1.py"
             )
         )["migration_step"]
         with engines.engine_factory.get_engine().session_manager() as session:

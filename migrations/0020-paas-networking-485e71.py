@@ -15,7 +15,7 @@ PERMISSION_UUID = str(
 
 class MigrationStep(migrations.AbstractMigrationStep):
     def __init__(self):
-        self._depends = ["0014-network-sdn-9e41c7.py"]
+        self._depends = ["0019-network-sdn-9e41c7.py"]
 
     @property
     def migration_id(self):

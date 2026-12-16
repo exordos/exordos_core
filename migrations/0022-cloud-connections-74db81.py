@@ -9,7 +9,7 @@ from restalchemy.storage.sql import migrations
 
 class MigrationStep(migrations.AbstractMigrationStep):
     def __init__(self):
-        self._depends = ["0012-evpn-egress-policy-c3a4f1.py"]
+        self._depends = ["0021-evpn-egress-policy-c3a4f1.py"]
 
     @property
     def migration_id(self):

@@ -9,7 +9,7 @@ from restalchemy.storage.sql import migrations
 
 class MigrationStep(migrations.AbstractMigrationStep):
     def __init__(self):
-        self._depends = ["0015-paas-networking-485e71.py"]
+        self._depends = ["0020-paas-networking-485e71.py"]
 
     @property
     def migration_id(self):

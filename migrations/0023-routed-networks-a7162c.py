@@ -9,7 +9,7 @@ from restalchemy.storage.sql import migrations
 
 class MigrationStep(migrations.AbstractMigrationStep):
     def __init__(self):
-        self._depends = ["0013-cloud-connections-74db81.py"]
+        self._depends = ["0022-cloud-connections-74db81.py"]
 
     @property
     def migration_id(self):
