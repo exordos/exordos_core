@@ -804,8 +804,7 @@ class _EvpnStand:
         assert _resources("evpn_nf", master=evpn_subnet.uuid) == []
 
     def test_the_services_of_a_network_are_seeded_as_objects(self):
-        # DHCP, the resolver and the proxy are generated NFs owned by the subnet
-        # (dhcp) and the network (dns, proxy); the compiler reads them from there.
+        # DHCP and DNS are stored. The proxy is compiled on demand.
         from exordos_core.user_api.network.dm import models as net_api_models
 
         evpn_net, evpn_subnet = self._network()
@@ -825,10 +824,9 @@ class _EvpnStand:
             for nf in net_api_models.NetworkFunction.objects.get_all()
             if nf.kind in ("dhcp", "dns", "proxy")
         }
-        assert sorted(seeded) == ["dhcp", "dns", "proxy"]
+        assert sorted(seeded) == ["dhcp", "dns"]
         assert str(seeded["dhcp"].owner_subnet) == str(evpn_subnet.uuid)
         assert str(seeded["dns"].owner_network) == str(evpn_net.uuid)
-        assert str(seeded["proxy"].owner_network) == str(evpn_net.uuid)
         for nf in seeded.values():
             self._created.append(nf)
 
@@ -1492,43 +1490,33 @@ class TestOvsEvpnE2E(_EvpnStand):
         } == {target.hash for target in targets}
 
     def test_an_upgrade_reaches_a_quiet_subnet_too(self):
-        # What the installation generates for a subnet is derived from its
-        # own settings, and was refreshed only when a port happened to be
-        # compiled — so an upgrade that changed a default reached a busy
-        # installation and never a quiet one. The sweep is per iteration.
-        from exordos_core.user_api.network.dm import models as net_api_models
+        network, subnet = self._network()
+        flat, _ = self._flat_network()
+        host = self._pinned_node(flat.uuid, "hyp-upgrade")
+        pool = self._pool(hypervisor_node=host.uuid)
+        self._machine(self._pinned_node(network.uuid, "guest-upgrade"), pool)
 
-        # The grants are derived from where the boot API tells a machine to
-        # fetch, so the test has to say where that is.
-        CONF.set_override("gc_boot_api", "http://10.30.0.2:11013", "boot_api")
-        CONF.set_override("kernel", "http://10.30.0.2:8080/bios/vmlinuz", "boot_api")
+        def proxy():
+            return next(
+                row for row in _resources("evpn_nf", master=subnet.uuid)
+                if row.value["kind"] == "proxy"
+            )
 
-        evpn_net, evpn_subnet = self._network()
-        with self._selective_load():
-            self._service._iteration()
-            self._service._iteration()
-
-        proxy = [
-            nf
-            for nf in net_api_models.NetworkFunction.objects.get_all()
-            if nf.kind == "proxy" and str(nf.owner_network or "") == str(evpn_net.uuid)
-        ][0]
-        self._created.append(proxy)
-        # Defaults are derived when compiled, without a stored snapshot.
-        assert proxy.config == {}
-
-        # No port changes; only the loop runs.
-        with self._selective_load():
-            self._service._iteration()
-
-        proxy = net_api_models.NetworkFunction.objects.get_one(
-            filters={"uuid": dm_filters.EQ(proxy.uuid)}
-        )
-        driver = evpn_net.load_driver()
-        assert proxy.render_config(driver._nf_defaults(evpn_subnet)["proxy"])["ports"]
-        assert proxy.config == {}
-        CONF.clear_override("gc_boot_api", "boot_api")
-        CONF.clear_override("kernel", "boot_api")
+        try:
+            with self._selective_load():
+                self._service._iteration()
+                self._service._iteration()
+                before = proxy()
+                # No changes to the guest or port. Only the defaults change.
+                apis = ["example=http://10.30.0.2:8080"]
+                CONF.set_override("proxy_apis", apis, "evpn")
+                self._service._iteration()
+            after = proxy()
+            assert after.uuid == before.uuid
+            assert after.hash != before.hash
+            assert after.value["config"]["apis"] == apis
+        finally:
+            CONF.clear_override("proxy_apis", "evpn")
 
     def test_a_deleted_subnet_takes_its_generated_rows_with_it(self):
         # Subnet-owned functions are collected without allocating group identities.

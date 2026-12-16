@@ -32,7 +32,7 @@ from exordos_core.network.evpn.dm import models as evpn_models
 
 
 class _NetworkFunctionsMixin:
-    """Seeds and compiles per-host DHCP, DNS, and Proxy network function slices."""
+    """Seeds and compiles per-host DHCP, DNS, and proxy network function slices."""
 
     # --- network functions ------------------------------------------------
 
@@ -41,8 +41,8 @@ class _NetworkFunctionsMixin:
     ) -> tp.List[dict]:
         """Descriptors of the functions serving this port.
 
-        DHCP is the subnet's, dns and proxy the network's; all are seeded
-        objects the caller may edit (`_seed_service_nfs`). The subnet's
+        DHCP belongs to the subnet, DNS and proxy to the network. Only
+        DHCP and DNS need stored objects. The subnet's
         ``dhcp`` flag supplies the default; Port's ``dhcp``/``dns`` toggles
         override whether a function is attached.
         """
@@ -315,8 +315,6 @@ class _NetworkFunctionsMixin:
         network there. Subnet-owned slices go with the host's last port on
         the subnet; network-owned ones with its last port on the network.
         """
-        from exordos_core.user_api.network.dm import models as net_api_models
-
         # Not `list_subnets`: that runs the loop's maintenance pass.
         subnets = {
             str(res.value["uuid"])
@@ -331,31 +329,28 @@ class _NetworkFunctionsMixin:
                 }
             )
         } & subnets
-        # Never seed on a delete path.
-        for owner_field, owner_uuid, keep in (
-            ("owner_subnet", subnet.uuid, str(subnet.uuid) in serving),
-            ("owner_network", subnet.network, bool(serving)),
-        ):
-            if keep or owner_uuid is None:
+        # Include the synthetic proxy without seeding rows on the delete path.
+        for nf in self._service_nfs(subnet, seed=False):
+            if nf.owner_subnet is not None:
+                if str(subnet.uuid) in serving:
+                    continue
+            elif serving:
                 continue
-            for nf in net_api_models.NetworkFunction.objects.get_all(
-                filters={owner_field: dm_filters.EQ(owner_uuid)}
-            ):
-                slice_uuid = sys_uuid.uuid5(
-                    common.NF_SLICE_NS, "%s:%s" % (nf.uuid, node_uuid)
+            slice_uuid = sys_uuid.uuid5(
+                common.NF_SLICE_NS, "%s:%s" % (nf.uuid, node_uuid)
+            )
+            cache = common._RECONCILE_READS.get()
+            if cache is not None:
+                cache.get("nf-targets", {}).pop(slice_uuid, None)
+            try:
+                self._get_resource(
+                    evpn_models.EvpnNf.get_resource_kind(), slice_uuid
+                ).delete()
+                common.LOG.info(
+                    "Collected the %s slice of %s on node %s",
+                    nf.kind,
+                    nf.uuid,
+                    node_uuid,
                 )
-                cache = common._RECONCILE_READS.get()
-                if cache is not None:
-                    cache.get("nf-targets", {}).pop(slice_uuid, None)
-                try:
-                    self._get_resource(
-                        evpn_models.EvpnNf.get_resource_kind(), slice_uuid
-                    ).delete()
-                    common.LOG.info(
-                        "Collected the %s slice of %s on node %s",
-                        nf.kind,
-                        nf.uuid,
-                        node_uuid,
-                    )
-                except ra_storage_exc.RecordNotFound:
-                    pass
+            except ra_storage_exc.RecordNotFound:
+                pass
