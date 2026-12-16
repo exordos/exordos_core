@@ -41,6 +41,31 @@ build:
       optional: true
       path:
         env: LOCAL_GENESIS_SDK_PATH
+      # A developer checkout carries its virtualenvs; uploading them fills
+      # the build disk before the image is provisioned.
+      exclude:
+        - .git
+        - .venv
+        - .tox
+        - .claude
+        - build
+        - dist
+
+    # evpn_connector source for the ovs_evpn fabric. Optional: only builds
+    # bringing this in get the EVPN forwarder venv (mirrors the SDK dev path).
+    # gobgpd itself is fetched at provision time in install.sh (its GitHub
+    # release URL 302-redirects, which the build's http-dep fetcher can't follow).
+    - dst: /opt/evpn_connector
+      optional: true
+      path:
+        env: LOCAL_EVPN_CONNECTOR_PATH
+      exclude:
+        - .git
+        - .venv
+        - .tox
+        - .claude
+        - build
+        - dist
 
   # List of elements in the project
   elements:
@@ -74,6 +99,9 @@ build:
           - RAWSTOR_ENABLED
           - RAWSTOR_VERSION
           - RAWSTOR_WHEEL_VERSION
+          # gobgp fetch source override (local mirror for offline/flaky-GitHub
+          # builds); a failed fetch fails the build.
+          - GOBGP_URL
     - manifest: manifests/core_api_https.yaml.j2
     - manifest: manifests/core_notification_email.yaml.j2
     - manifest: manifests/core_audit.yaml.j2
