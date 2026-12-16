@@ -1112,7 +1112,7 @@ class TestOvsEvpnE2E(_EvpnStand):
         migration = runpy.run_path(
             str(
                 pathlib.Path(__file__).parents[4]
-                / "migrations/0014-network-sdn-9e41c7.py"
+                / "migrations/0019-network-sdn-9e41c7.py"
             )
         )["migration_step"]
         with contexts.Context().session_manager() as session:

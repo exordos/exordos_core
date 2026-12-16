@@ -202,7 +202,7 @@ def test_primary_boot_port_keeps_uuid_and_mac_while_source_changes(topology):
 
 
 def test_ovs_backfill_preserves_explicit_values_and_migrates_machine_targets(user_api):
-    path = Path(__file__).parents[4] / "migrations/0014-network-sdn-9e41c7.py"
+    path = Path(__file__).parents[4] / "migrations/0019-network-sdn-9e41c7.py"
     step = runpy.run_path(str(path))["migration_step"]
     pool_ids = [uuid.uuid4() for _ in range(5)]
     specs = [
@@ -348,7 +348,7 @@ def test_boot_network_set_changes_update_targets_without_touching_the_machine(to
 
 def test_flat_machine_targets_survive_migration_roundtrip(topology):
     ids = topology
-    path = Path(__file__).parents[4] / "migrations/0014-network-sdn-9e41c7.py"
+    path = Path(__file__).parents[4] / "migrations/0019-network-sdn-9e41c7.py"
     step = runpy.run_path(str(path))["migration_step"]
     value = {
         "uuid": str(ids["machine"]),

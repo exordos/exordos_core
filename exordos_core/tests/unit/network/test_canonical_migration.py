@@ -22,7 +22,12 @@ def test_sdn_migrations_follow_master():
         "0011-backfill-pool-machine-power-state-f1ad94.py",
         "0012-iam-pkce-3e8a1472.py",
         "0013-realm-scoped-dns-5bd99b.py",
-        "0014-network-sdn-9e41c7.py",
+        "0014-manifest-description-4e83cda1.py",
+        "0015-element-manifest-tags-324ac8.py",
+        "0016-iam-email-change-132dfbf1.py",
+        "0017-spiffe-authorities-2f5766.py",
+        "0018-rawstor-storage-0b42fe.py",
+        "0019-network-sdn-9e41c7.py",
     ]
     assert engine.get_latest_migration() == chain[-1]
     steps = engine.get_all_migrations()
