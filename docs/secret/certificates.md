@@ -179,8 +179,8 @@ does not silently rotate an expiring CA: issuance fails before a leaf could
 outlive it. CA rollover requires an explicit overlap of old and new trusted
 roots and is separate from automatic leaf renewal.
 
-Application-specific authorization extensions and Rawstor integration belong
-to separate profiles layered on this issuer; the generic method does not grant
+Application-specific authorization extensions use separate profiles layered
+on this issuer; the generic method does not grant
 application permissions or accept arbitrary caller-supplied extensions.
 
 The SPIFFE migration refuses to downgrade while signing authorities exist.
@@ -198,3 +198,9 @@ distributed trust roots. Before downgrading:
 
 The migration checks for remaining authorities, not for remaining SPIFFE
 certificate resources; their removal is an operator prerequisite for rollback.
+
+The RawStor integration uses an internal `rawstor` profile over this issuer.
+It is reserved for administrator-owned infrastructure resources and cannot be
+requested through the public certificate API. It adds the RawStor authorization
+extension without exposing arbitrary certificate extensions to callers. See
+[RawStor TLS integration](../usage/rawstor-tls.md) for delivery and renewal.
