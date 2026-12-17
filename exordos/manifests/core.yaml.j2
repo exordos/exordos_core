@@ -1122,7 +1122,28 @@ resources:
       project_id: "12345678-c625-4fee-81d5-f691897b8142"
       description: "The legacy profile"
 
+{% set builds = images | default({}) %}
+{% set ost_image = builds.get("rawstor_ost_raw_zst") or builds.get("rawstor_ost_raw_gz")
+                or builds.get("rawstor_ost_raw") or builds.get("rawstor_ost_qcow2") %}
+{% if ost_image %}
+  $core.vs.values:
+    rawstor_ost_image:
+      name: rawstor_ost_image
+      project_id: "12345678-c625-4fee-81d5-f691897b8142"
+      variable: $core.vs.variables.$rawstor_ost_image:uuid
+      value: "{{ ost_image }}"
+
+{% endif %}
   $core.vs.variables:
+{% if ost_image %}
+    rawstor_ost_image:
+      uuid: "9b7c0dfa-1562-4e87-88d5-e3af8cb10725"
+      name: rawstor_ost_image
+      project_id: "12345678-c625-4fee-81d5-f691897b8142"
+      setter:
+        kind: selector
+        selector_strategy: latest
+{% endif %}
     default_replicas:
       name: "default_replicas"
       project_id: "12345678-c625-4fee-81d5-f691897b8142"
