@@ -131,7 +131,9 @@ def test_build_configuration_contains_ost_provisioner_and_manifest_reference():
     ost = next(image for image in images if image["name"] == "rawstor-ost")
     assert ost["enabled_if_env"] == "RAWSTOR_ENABLED"
     assert ost["script"] == "images/install_rawstor_ost.sh"
-    assert ost["profile"] == "exordos_base"
+    core = next(image for image in images if image["name"] == "exordos-core")
+    assert ost["profile"] == core["profile"]
+    assert ost["profile_version"] == core["profile_version"]
     assert ost["format"] == "GEN_IMG_FORMAT_RAWSTOR_OST=raw,zst"
     template = jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(
         (root / "exordos/manifests/core.yaml.j2").read_text()

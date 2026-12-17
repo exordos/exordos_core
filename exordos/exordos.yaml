@@ -79,7 +79,7 @@ build:
         enabled_if_env: RAWSTOR_ENABLED
         format: GEN_IMG_FORMAT_RAWSTOR_OST=raw,zst
         profile: exordos_base
-        profile_version: "1.3.5"
+        profile_version: "1.3.9"
         script: images/install_rawstor_ost.sh
         override:
           disk_size: "10G"
