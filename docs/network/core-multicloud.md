@@ -6,6 +6,19 @@ Core owns VM, disk and network provisioning on its exported native hypervisors.
 Both control planes use their normal project-scoped APIs; no database access
 between installations is required.
 
+## Provider polling
+
+Core checks local changes on each controller pass (every three seconds by
+default). Changed targets and pending operations stay on this schedule.
+After a timeout, connection failure or transient HTTP error, Core retries
+with jitter and increasing delays of up to one minute. This cap also applies
+to Retry-After. A local change resets the delay.
+
+Stable cloud pools, networks and VPN links are checked independently every
+five minutes. Changes made directly at the provider can therefore take
+about five minutes to appear in Core.
+The first pass after a controller restart checks the provider again.
+
 ## Requirements
 
 Install matching Core and SDK versions with the Core provider on both control
@@ -64,6 +77,21 @@ Create a [logical network](logical-networks.md) and a subnet whose `hypervisors`
 contains the new upper hypervisor UUID. Nodes and NodeSets placed there create
 VMs through the remote Core. Provider UUIDs and ownership markers make retries
 idempotent and keep unrelated remote resources outside cleanup.
+
+For an isolated deployment, use one logical network and one /23 subnet on the
+remote Core hypervisor. Creating a standalone network directly with a Core
+connection returns HTTP 400.
+
+Grant the provider account permission to list, create and delete catalog
+addresses. Core mirrors each private IP reservation in the remote subnet before
+allocating workload ports. Removing a local reservation releases its remote
+counterpart on the next reconciliation. A gateway port holds its own IP.
+
+To add a disk to an existing VM, update the upper Node's `disk_spec` with the
+complete disk list. Keep the root disk first and append a disk with a unique
+`label` and a `size`. The provider creates and attaches it asynchronously.
+Retrying the same request keeps the existing disk. Moving disks between VMs
+and detaching them are unsupported.
 
 ## Private connectivity
 

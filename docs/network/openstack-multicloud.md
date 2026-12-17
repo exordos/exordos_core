@@ -14,6 +14,19 @@ It allocates local segments and manages their connectivity without a separate
 CloudNetworkLink request. Workloads select the logical network; the scheduler
 chooses each replica's site and subnet.
 
+## Provider polling
+
+Core checks local changes on each controller pass (every three seconds by
+default). Changed targets and pending operations stay on this schedule.
+After a timeout, connection failure or transient HTTP error, Core retries
+with jitter and increasing delays of up to one minute. This cap also applies
+to Retry-After. A local change resets the delay.
+
+Stable cloud pools, networks and VPN links are checked independently every
+five minutes. Changes made directly at the provider can therefore take
+about five minutes to appear in Core.
+The first pass after a controller restart checks the provider again.
+
 ## Resources
 
 Create these resources through the authenticated user API:
@@ -58,6 +71,19 @@ automatic addresses and MACs; Core records the observed Neutron binding.
 Once a subnet has a default gateway and uses a Core-managed Neutron router,
 the subnet API rejects changes to that gateway. For a subnet without a managed
 router, Core reconciles changes to the default gateway in Neutron.
+
+Core mirrors each private IP reservation as an unattached Neutron port with
+a fixed IP and disabled administrative state. Allow one port of quota per
+reservation. Gateway ports already hold their IPs. Core releases the port
+on the next reconciliation after the reservation is removed. If Neutron
+rejects a reservation, Core retries before allocating new workload ports
+in that subnet.
+
+Resize Core-managed servers through Core. If Nova is waiting in
+`VERIFY_RESIZE` after a timeout, Core confirms the resize when both the vCPU
+count and RAM match the current request. This also applies to a matching
+resize started manually. If either value differs, review the pending resize
+in Nova and confirm or revert it before further power operations.
 
 ## Private routed connectivity
 

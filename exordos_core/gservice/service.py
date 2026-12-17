@@ -30,9 +30,9 @@ from gcl_sdk.events.services import senders
 from oslo_config import cfg
 from restalchemy.dm import filters as dm_filters
 
+from exordos_core.cloud import agent
+from exordos_core.cloud import links
 from exordos_core.common import features
-from exordos_core.cloud.agent import ControllerPoolAgentDriver
-from exordos_core.cloud.links import CloudLinkService
 from exordos_core.compute import constants as nc
 from exordos_core.compute.builders import node as node_builder_svc
 from exordos_core.compute.builders import node_set as set_builder_svc
@@ -110,11 +110,11 @@ class GeneralService(basic.BasicService):
         volume_builder = volume_builder_svc.VolumeBuilderService(
             iter_min_period=iter_min_period
         )
-        pool_driver = ControllerPoolAgentDriver(
+        pool_driver = agent.ControllerPoolAgentDriver(
             meta_file="/var/lib/exordos/exordos_core/pool_agent_meta.json"
         )
         pool_agent_uuid = sys_uuid.uuid5(ua_utils.system_uuid(), "machine_pool_agent")
-        machine_pool_agent = ua_agent_service.UniversalAgentService(
+        machine_pool_agent = agent.ControllerPoolAgentService(
             agent_uuid=pool_agent_uuid,
             system_uuid=pool_agent_uuid,
             verify_node_on_register=False,
@@ -270,7 +270,7 @@ class GeneralService(basic.BasicService):
             infra_agent,
             n_scheduler,
             n_network,
-            CloudLinkService(iter_min_period=iter_min_period),
+            links.CloudLinkService(iter_min_period=iter_min_period),
             pool_builder_service,
             *storage_services,
             node_builder,

@@ -1,17 +1,16 @@
 # Copyright 2026 Genesis Corporation.
 # Licensed under the Apache License, Version 2.0 (the "License").
 
-from types import SimpleNamespace
+import types
 from unittest import mock
 import uuid
 
+from gcl_sdk.cloud.drivers import openstack
 import pytest
-
-from gcl_sdk.cloud.drivers.openstack import OpenStackDriver
 
 from exordos_core.compute.dm import models
 from exordos_core.network import routed
-from exordos_core.network.driver.cloud import CloudNetworkDriver
+from exordos_core.network.driver import cloud
 from exordos_core.user_api.network.dm import models as catalog
 
 
@@ -50,20 +49,20 @@ class Neutron:
 
 @pytest.fixture
 def topology(monkeypatch):
-    provider = OpenStackDriver.__new__(OpenStackDriver)
-    provider.config = SimpleNamespace(connection=uuid.uuid4())
-    provider.api = SimpleNamespace(network=Neutron())
-    group = SimpleNamespace(uuid=uuid.uuid4())
-    roots = [SimpleNamespace(uuid=uuid.uuid4()) for _ in range(2)]
+    provider = openstack.OpenStackDriver.__new__(openstack.OpenStackDriver)
+    provider.config = types.SimpleNamespace(connection=uuid.uuid4())
+    provider.api = types.SimpleNamespace(network=Neutron())
+    group = types.SimpleNamespace(uuid=uuid.uuid4())
+    roots = [types.SimpleNamespace(uuid=uuid.uuid4()) for _ in range(2)]
     segments = [
-        SimpleNamespace(subnet=uuid.uuid4(), network=root.uuid) for root in roots
+        types.SimpleNamespace(subnet=uuid.uuid4(), network=root.uuid) for root in roots
     ]
     ports = [
-        SimpleNamespace(uuid=uuid.uuid4(), subnet=segment.subnet, ipv4=f"10.{i}.0.10")
+        types.SimpleNamespace(uuid=uuid.uuid4(), subnet=segment.subnet, ipv4=f"10.{i}.0.10")
         for i, segment in enumerate(segments, 1)
     ]
     members = [
-        SimpleNamespace(port=port.uuid, security_group=group.uuid) for port in ports
+        types.SimpleNamespace(port=port.uuid, security_group=group.uuid) for port in ports
     ]
     source = {
         "direction": "ingress",
@@ -86,7 +85,7 @@ def topology(monkeypatch):
     )
     catalog.SecurityGroup.objects.get_one.return_value = group
     catalog.SecurityGroupRule.objects.get_all.return_value = [
-        SimpleNamespace(dump_to_simple_view=lambda: source)
+        types.SimpleNamespace(dump_to_simple_view=lambda: source)
     ]
     models.Network.objects.get_one.side_effect = lambda filters: next(
         root for root in roots if root.uuid == filters["uuid"].value
@@ -106,8 +105,8 @@ def topology(monkeypatch):
     )
     drivers = []
     for root in roots:
-        driver = CloudNetworkDriver.__new__(CloudNetworkDriver)
-        driver.network = SimpleNamespace(
+        driver = cloud.CloudNetworkDriver.__new__(cloud.CloudNetworkDriver)
+        driver.network = types.SimpleNamespace(
             uuid=uuid.uuid4(), owner_network=root.uuid, driver_state={}
         )
         driver.cloud = provider
@@ -140,7 +139,7 @@ def test_remote_group_reference_uses_same_network_scope(topology):
     # Legacy cloud rules retain provider remote_group_id instead of CIDR expansion.
     for driver in drivers:
         driver.network.owner_network = None
-    groups = [driver._security_groups(port)[0] for driver, port in zip(drivers, ports)]
+    groups = [driver._security_groups(port)[0] for driver, port in zip(drivers, ports, strict=True)]
     assert groups[0] != groups[1]
     for group in groups:
         assert neutron.security_group_rules(group)[0].remote_group_id == group
@@ -158,11 +157,11 @@ def test_cloud_segments_of_one_logical_network_share_provider_group(topology):
 @pytest.mark.parametrize("binding,enforce", [(False, True), (True, False)])
 @pytest.mark.parametrize("operation", ["create_port", "update_port"])
 def test_openstack_rejects_security_groups_without_port_security(monkeypatch, binding, enforce, operation):
-    driver = CloudNetworkDriver.__new__(CloudNetworkDriver)
+    driver = cloud.CloudNetworkDriver.__new__(cloud.CloudNetworkDriver)
     driver.cloud = mock.Mock()
     monkeypatch.setattr(catalog.PortSecurityGroup, "objects", mock.Mock())
     catalog.PortSecurityGroup.objects.get_all.return_value = [object()] if binding else []
-    port = SimpleNamespace(uuid=uuid.uuid4(), port_security=False, enforce_security_group=enforce)
+    port = types.SimpleNamespace(uuid=uuid.uuid4(), port_security=False, enforce_security_group=enforce)
     with pytest.raises(ValueError, match="port_security=true"):
         getattr(driver, operation)(port)
     driver.cloud.ensure_port.assert_not_called()
@@ -173,6 +172,37 @@ def test_openstack_rejects_security_groups_without_port_security(monkeypatch, bi
 def test_native_pair_requires_a_provider_that_creates_shared_routers(monkeypatch, kind, expected):
     from exordos_core.cloud import models as cloud_models
 
-    monkeypatch.setattr(cloud_models, "connection", lambda ref: SimpleNamespace(driver_spec=SimpleNamespace(KIND=kind)))
+    monkeypatch.setattr(cloud_models, "connection", lambda ref: types.SimpleNamespace(driver_spec=types.SimpleNamespace(KIND=kind)))
     spec = {"driver_spec": {"driver": "cloud", "connection": str(uuid.uuid4())}}
     assert routed.native_pair(spec, spec) is expected
+
+
+def test_standalone_cleanup_retries_after_network_disappeared(topology):
+    drivers, ports, neutron = topology
+    for driver in drivers:
+        driver.network.owner_network = None
+    own, other = [
+        driver._security_groups(port)[0]
+        for driver, port in zip(drivers, ports, strict=True)
+    ]
+    default = drivers[0]._security_groups(types.SimpleNamespace(
+        uuid=uuid.uuid4(), enforce_security_group=False,
+    ))[0]
+    foreign = neutron.create_security_group(description="operator")
+    neutron.networks = lambda: []
+    neutron.delete_security_group = mock.Mock(side_effect=TimeoutError)
+    with pytest.raises(TimeoutError):
+        drivers[0].delete_network()
+
+    def delete(identifier):
+        assert identifier in (own, default)
+        assert not any(
+            r.get("remote_group_id") for r in neutron.security_group_rules(identifier)
+        )
+        neutron.groups = [group for group in neutron.groups if group.id != identifier]
+
+    neutron.delete_security_group.side_effect = delete
+    drivers[0].delete_network()
+    drivers[0].delete_network()
+    assert {group.id for group in neutron.groups} == {other, foreign.id}
+    assert neutron.security_group_rules(other)

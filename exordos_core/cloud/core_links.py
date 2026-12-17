@@ -10,12 +10,13 @@ import ipaddress
 import uuid
 
 from gcl_sdk.agents.universal.dm import models as ua
+from gcl_sdk.agents.universal.drivers import core_pool
 from gcl_sdk.agents.universal.drivers import pool
-from gcl_sdk.agents.universal.drivers.core_pool import CorePoolDriver
 from gcl_sdk.cloud import openvpn
 from restalchemy.dm import filters
 
-from exordos_core.cloud.bootstrap import gateway_agent_data
+from exordos_core.cloud import bootstrap
+from exordos_core.cloud import reservations
 from exordos_core.compute.dm import models as compute
 from exordos_core.user_api.network.dm import models as catalog
 
@@ -57,6 +58,8 @@ class CoreGateway:
         )
         if str(external["project_id"]) != cloud.project:
             raise ValueError("Remote transport subnet belongs to another project")
+        if addresses := reservations.desired(endpoint.subnet):
+            reservations.core(cloud, subnet, addresses)
         private = cloud.ensure(
             "port",
             endpoint.uuid,
@@ -137,7 +140,7 @@ class CoreGateway:
                 subnet=str(endpoint.subnet),
                 kind="reservation",
                 address=private["ipv4"],
-            ).insert()
+            ).insert(provider_locked=True)
         return {
             "endpoint": transport["ipv4"]
             if endpoint.definition.get("role") != "client"
@@ -150,7 +153,7 @@ class CoreGateway:
 
     def routes(self, endpoint, state, remote_cidrs):
         cloud = self.cloud
-        from exordos_core.network.subnet import effective_routers
+        from exordos_core.network import subnet as network_subnet
 
         subnet = cloud.get("subnet", endpoint.subnet)
         if not remote_cidrs and subnet["status"] == "DELETING":
@@ -162,7 +165,7 @@ class CoreGateway:
             )
             old = [
                 {"to": str(r["to"]), "via": str(r["via"])}
-                for r in effective_routers(local)
+                for r in network_subnet.effective_routers(local)
             ]
         gateway = state["gateway_ip"]
         target = [r for r in old if r["via"] != gateway]
@@ -185,7 +188,7 @@ class CoreGateway:
                 filters={"uuid": filters.EQ(endpoint.uuid), "kind": filters.EQ(kind)}
             ):
                 actual.delete()
-        user_data = gateway_agent_data(endpoint.uuid)
+        user_data = bootstrap.gateway_agent_data(endpoint.uuid)
         machine = pool.Machine(
             uuid=uuid.UUID(state["resource"]),
             node=endpoint.uuid,
@@ -218,7 +221,7 @@ class CoreGateway:
                     source=port["uuid"],
                 )
             )
-        adapter = CorePoolDriver(
+        adapter = core_pool.CorePoolDriver(
             pool.MachinePool(
                 uuid=gateway_pool(cloud),
                 driver_spec=pool.CloudPoolDriverSpec(

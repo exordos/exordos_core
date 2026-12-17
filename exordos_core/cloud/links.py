@@ -21,12 +21,13 @@ from restalchemy.storage import exceptions
 from restalchemy.storage.sql import orm
 
 from exordos_core.cloud import local
+from exordos_core.cloud import locking
 from exordos_core.cloud import models
-from exordos_core.cloud.locking import provider_lock
-from exordos_core.common.dm.models import ModelWithFullAsset
-from exordos_core.common.exceptions import ValidateException
+from exordos_core.cloud import polling
+from exordos_core.common import exceptions as common_exceptions
+from exordos_core.common.dm import models as dm_models
 from exordos_core.compute.dm import models as compute
-from exordos_core.network.contracts import atomic_session
+from exordos_core.network import contracts
 
 LOG = logging.getLogger(__name__)
 KIND = "cloud_net_link"
@@ -50,7 +51,7 @@ def endpoints_for_subnet(subnet, session=None):
 
 
 class CloudNetworkLink(
-    ModelWithFullAsset, orm.SQLStorableWithJSONFieldsMixin, ua.ResourceMixin
+    dm_models.ModelWithFullAsset, orm.SQLStorableWithJSONFieldsMixin, ua.ResourceMixin
 ):
     __tablename__ = "cloud_network_links"
     __jsonfields__ = ["endpoints", "transport", "secrets", "state", "recovery"]
@@ -71,9 +72,9 @@ class CloudNetworkLink(
     )
 
     def _validate(self, session):
-        from exordos_core.network.routed import native_subnets
+        from exordos_core.network import routed
 
-        native = native_subnets(self)
+        native = routed.native_subnets(self)
         transport = {
             "driver": "openvpn",
             "protocol": "tcp",
@@ -87,10 +88,10 @@ class CloudNetworkLink(
             or type(transport["port"]) is not int
             or not 1 <= transport["port"] <= 65535
         ):
-            raise ValidateException(err="Unsupported cloud link transport")
+            raise common_exceptions.ValidateException(err="Unsupported cloud link transport")
         self.transport = transport
         if len(self.endpoints) < 2:
-            raise ValidateException(err="A cloud link requires at least 2 endpoints")
+            raise common_exceptions.ValidateException(err="A cloud link requires at least 2 endpoints")
         seen, local_nodes, prefixes, definitions = set(), set(), [], []
         allocated = [
             ipaddress.IPv4Network(e["tunnel_cidr"])
@@ -102,7 +103,7 @@ class CloudNetworkLink(
             try:
                 subnet_id = uuid.UUID(endpoint["subnet"])
             except (KeyError, TypeError, ValueError) as error:
-                raise ValidateException(
+                raise common_exceptions.ValidateException(
                     err="An endpoint requires a subnet UUID"
                 ) from error
             subnet = compute.Subnet.objects.get_one(
@@ -118,7 +119,7 @@ class CloudNetworkLink(
             try:
                 prefix = ipaddress.IPv4Network(str(subnet.cidr))
             except ValueError as error:
-                raise ValidateException(
+                raise common_exceptions.ValidateException(
                     err="Cloud links require IPv4 subnets"
                 ) from error
             if (
@@ -126,7 +127,7 @@ class CloudNetworkLink(
                 or not prefix.prefixlen
                 or any(prefix.overlaps(p) for p in prefixes + allocated)
             ):
-                raise ValidateException(
+                raise common_exceptions.ValidateException(
                     err="Link endpoints must have distinct, non-overlapping IPv4 subnets"
                 )
             seen.add(subnet_id)
@@ -134,7 +135,7 @@ class CloudNetworkLink(
             config = dict(endpoint, subnet=str(subnet_id))
             role = config.get("role", "auto")
             if role not in openvpn.ROLES:
-                raise ValidateException(
+                raise common_exceptions.ValidateException(
                     err="Endpoint role must be auto, server or client"
                 )
             try:
@@ -145,7 +146,7 @@ class CloudNetworkLink(
                         subnet_id, previous, role, definition.get("role", "auto")
                     )
             except ValueError as error:
-                raise ValidateException(err=str(error)) from error
+                raise common_exceptions.ValidateException(err=str(error)) from error
             if role == "auto":
                 config.pop("role", None)
             if network.driver_spec.get("driver") == "cloud":
@@ -183,7 +184,7 @@ class CloudNetworkLink(
                         if type(config[field]) is not int or config[field] < minimum:
                             raise ValueError("Invalid gateway resources")
                 except (KeyError, TypeError, ValueError) as error:
-                    raise ValidateException(err=str(error)) from error
+                    raise common_exceptions.ValidateException(err=str(error)) from error
                 connection = models.connection(
                     network.driver_spec["connection"], self.project_id, session
                 )
@@ -234,7 +235,7 @@ class CloudNetworkLink(
                         if type(config[field]) is not int or config[field] < minimum:
                             raise ValueError("Invalid gateway resources")
                 except (KeyError, TypeError, ValueError) as error:
-                    raise ValidateException(err=str(error)) from error
+                    raise common_exceptions.ValidateException(err=str(error)) from error
                 connection_id = None
             else:
                 try:
@@ -291,7 +292,7 @@ class CloudNetworkLink(
                                 "A local host already serves another link endpoint"
                             )
                 except (TypeError, ValueError) as error:
-                    raise ValidateException(err=str(error)) from error
+                    raise common_exceptions.ValidateException(err=str(error)) from error
                 connection_id = None
             owned = endpoints_for_subnet(subnet.uuid, session)
             if any(e.link != self.uuid for e in owned):
@@ -324,7 +325,7 @@ class CloudNetworkLink(
         self.endpoints = [definition for _, _, definition in definitions]
 
     def insert(self, session=None):
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             current.execute("SELECT pg_advisory_xact_lock(1129074520, 0)")
             definitions = self._validate(current)
             self.endpoints = [d for _, _, d in definitions]
@@ -333,7 +334,7 @@ class CloudNetworkLink(
             return result
 
     def update(self, session=None, force=False):
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             current.execute("SELECT pg_advisory_xact_lock(1129074520, 0)")
             stored = self.objects.get_one(
                 filters={"uuid": filters.EQ(self.uuid)}, session=current
@@ -369,7 +370,7 @@ class CloudNetworkLink(
             return super().update(session=current, force=force)
 
     def delete(self, session=None, **kwargs):
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             current.execute("SELECT pg_advisory_xact_lock(1129074520, 0)")
             stored = self.objects.get_one(
                 filters={"uuid": filters.EQ(self.uuid)}, session=current
@@ -378,7 +379,7 @@ class CloudNetworkLink(
             orm.SQLStorableMixin.update(stored, session=current)
 
     def request_recovery(self, subnet):
-        with atomic_session(self._get_engine(), None) as current:
+        with contracts.atomic_session(self._get_engine(), None) as current:
             current.execute("SELECT pg_advisory_xact_lock(1129074520, 0)")
             stored = self.objects.get_one(
                 filters={"uuid": filters.EQ(self.uuid)}, session=current
@@ -393,7 +394,7 @@ class CloudNetworkLink(
             )
             server = stored.state.get(str(endpoint.uuid), {}).get("server_id")
             if endpoint.connection is None or not server:
-                raise ValidateException(
+                raise common_exceptions.ValidateException(
                     err="Only a provisioned cloud gateway can be recovered"
                 )
             stored.recovery = {**stored.recovery, str(endpoint.uuid): server}
@@ -402,7 +403,7 @@ class CloudNetworkLink(
             return stored
 
     def complete_recovery(self, endpoint, old_server):
-        with atomic_session(self._get_engine(), None) as current:
+        with contracts.atomic_session(self._get_engine(), None) as current:
             current.execute("SELECT pg_advisory_xact_lock(1129074520, 0)")
             stored = self.objects.get_one(
                 filters={"uuid": filters.EQ(self.uuid)}, session=current
@@ -417,7 +418,7 @@ class CloudNetworkLink(
             self.recovery = stored.recovery
 
     def observed(self, **fields):
-        with atomic_session(self._get_engine(), None) as current:
+        with contracts.atomic_session(self._get_engine(), None) as current:
             current.execute("SELECT pg_advisory_xact_lock(1129074520, 0)")
             stored = self.objects.get_one(
                 filters={"uuid": filters.EQ(self.uuid)}, session=current
@@ -436,6 +437,26 @@ class CloudNetworkLink(
 class CloudLinkService(basic.BasicService):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        self._polls = polling.PollSchedule()
+
+    @staticmethod
+    def _poll_stamp(link, bindings):
+        ids = {e.uuid for e in bindings}
+        targets = ua.TargetResource.fetch_by_uuids(ids, [KIND])
+        actual = ua.Resource.fetch_by_uuids(ids, [KIND])
+        if len(targets) != len(ids) or set(actual) != set(targets):
+            return None
+        if any(
+            r.hash != targets[key].hash or r.value.get("status") != "ACTIVE"
+            for key, r in actual.items()
+        ):
+            return None
+        return (
+            polling.fingerprint(
+                (link.endpoints, link.transport, link.mtu, link.state, link.recovery)
+            ),
+            frozenset((key, t.hash, t.agent) for key, t in targets.items()),
+        )
 
     @staticmethod
     def _bindings(link):
@@ -450,9 +471,9 @@ class CloudLinkService(basic.BasicService):
         )
 
     def _material(self, link, endpoints):
-        from exordos_core.network.routed import native_subnets
+        from exordos_core.network import routed
 
-        native = native_subnets(link)
+        native = routed.native_subnets(link)
         secrets = link.secrets
         changed = False
         if not secrets:
@@ -544,15 +565,15 @@ class CloudLinkService(basic.BasicService):
     def _gateway(connection):
         if connection is None:
             return local
-        from gcl_sdk.cloud.drivers.core import CoreDriver
+        from gcl_sdk.cloud.drivers import core
 
-        from exordos_core.cloud.core_links import CoreGateway
-        from exordos_core.cloud.openstack_links import OpenStackGateway
+        from exordos_core.cloud import core_links
+        from exordos_core.cloud import openstack_links
 
         cloud = models.connection(connection).load_driver()
-        if isinstance(cloud, CoreDriver):
-            return CoreGateway(cloud)
-        return OpenStackGateway(cloud)
+        if isinstance(cloud, core.CoreDriver):
+            return core_links.CoreGateway(cloud)
+        return openstack_links.OpenStackGateway(cloud)
 
     @staticmethod
     def _target(endpoint, bundle, agent, generation):
@@ -595,9 +616,9 @@ class CloudLinkService(basic.BasicService):
         return True
 
     def reconcile(self, link):
-        from exordos_core.network.routed import native_subnets
+        from exordos_core.network import routed
 
-        native = native_subnets(link)
+        native = routed.native_subnets(link)
         bindings = self._bindings(link)
         # Share clients only for this pass. Load removed sites before survivors.
         provider = functools.cache(self._gateway)
@@ -702,26 +723,43 @@ class CloudLinkService(basic.BasicService):
         )
 
     def _iteration(self):
-        with provider_lock("cloud-network-links", blocking=False) as acquired:
+        with locking.provider_lock("cloud-network-links", blocking=False) as acquired:
             if not acquired:
                 return
-            for link in CloudNetworkLink.objects.get_all():
+            links = CloudNetworkLink.objects.get_all()
+            self._polls.retain(link.uuid for link in links)
+            for link in links:
+                retry_stamp = None
                 try:
+                    bindings = self._bindings(link)
+                    connections = sorted(
+                        {e.connection for e in bindings if e.connection is not None}
+                    )
+                    stamp = None
+                    if connections and link.status == "ACTIVE":
+                        stamp = self._poll_stamp(link, bindings)
+                    retry_stamp = (
+                        polling.fingerprint((link.endpoints, link.transport, link.mtu)),
+                        link.status == "DELETING",
+                        frozenset(polling.connection_stamps(connections).items()),
+                    )
+                    if not self._polls.due(link.uuid, (retry_stamp, stamp)):
+                        continue
                     with contextlib.ExitStack() as stack:
-                        connections = sorted(
-                            {
-                                e.connection
-                                for e in self._bindings(link)
-                                if e.connection is not None
-                            }
-                        )
                         for connection in connections:
-                            stack.enter_context(provider_lock(connection))
+                            stack.enter_context(locking.provider_lock(connection))
                         current = CloudNetworkLink.objects.get_one(
                             filters={"uuid": filters.EQ(link.uuid)}
                         )
                         self.reconcile(current)
-                except Exception:
+                        if current.status == "ACTIVE" and stamp is not None:
+                            self._polls.settled(link.uuid, (retry_stamp, stamp))
+                        else:
+                            self._polls.succeeded(link.uuid)
+                except Exception as error:
+                    if retry_stamp is not None and connections:
+                        # The observed ERROR status invalidates the stable stamp.
+                        self._polls.failed(link.uuid, (retry_stamp, None), error)
                     LOG.exception(
                         "Unable to reconcile cloud network link %s", link.uuid
                     )

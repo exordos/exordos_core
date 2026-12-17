@@ -10,14 +10,42 @@ import uuid
 import netaddr
 from restalchemy.dm import filters
 
-from exordos_core.cloud.locking import provider_lock
-from exordos_core.cloud.models import connection
+from exordos_core.cloud import locking
+from exordos_core.cloud import models as cloud_models
+from exordos_core.cloud import reservations
 from exordos_core.compute.dm import models
+from exordos_core.network import subnet as subnet_utils
 from exordos_core.network.driver import base
+from exordos_core.network.driver import cloud as cloud_driver
 from exordos_core.user_api.network.dm import models as catalog
 
 
+def _routers(subnet):
+    from exordos_core.cloud import local
+
+    links = list(cloud_driver.link_routes(subnet))
+    if subnet.routers is None and not links:
+        return None
+    routes = [
+        {"destination": str(r["to"]), "nexthop": str(r["via"])}
+        for r in subnet_utils.effective_routers(subnet)
+    ]
+    for gateway, destinations in links:
+        routes = local.gateway_routes(routes, gateway, destinations)
+    return [{"to": r["destination"], "via": r["nexthop"]} for r in routes]
+
+
+class _Inventory:
+    def __init__(self, network):
+        self.network = network
+        self.subnets = {}
+        self.ports = {}
+        self.synced_groups = {}
+
+
 class CoreNetworkDriver(base.AbstractNetworkDriver):
+    _inventory = None
+
     def __init__(self, network):
         if network.driver_spec.get("driver") != "cloud":
             raise ValueError("Not a cloud network")
@@ -25,7 +53,7 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
 
     def bind(self, network):
         self.network = network
-        config = connection(network.driver_spec["connection"], network.project_id)
+        config = cloud_models.connection(network.driver_spec["connection"], network.project_id)
         if config.driver_spec.KIND != "core":
             raise ValueError("Not a remote Core network")
         self.cloud = config.load_driver()
@@ -43,32 +71,47 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
     def _retiring(self):
         if self.network.owner_network is None:
             return False
-        from exordos_core.network.routed import owner
+        from exordos_core.network import routed
 
-        segment = owner(network=self.network.uuid)
+        segment = routed.owner(network=self.network.uuid)
         return segment is None or segment.status == "DELETING"
 
     @contextlib.contextmanager
     def reconcile(self):
-        with provider_lock(self.cloud.config.connection):
+        with locking.provider_lock(self.cloud.config.connection):
             current = models.Network.objects.get_one(
                 filters={"uuid": filters.EQ(self.network.uuid)}
             )
             self.bind(current)
-            if not self._retiring():
-                self._network()
-            yield
+            network = None if self._retiring() else self._network()
+            self._inventory = _Inventory(network)
+            try:
+                yield
+            finally:
+                self._inventory = None
+
+    def _observed_subnet(self, resource):
+        if self._inventory and resource in self._inventory.subnets:
+            return self._inventory.subnets[resource]
+        return self.cloud.get("subnet", resource)
 
     def _subnet(self, resource):
-        external = self.cloud.get("subnet", resource)
+        external = self._observed_subnet(resource)
         if external is None:
             raise ValueError("Remote subnet is not ready")
         return external
 
     def list_subnets(self):
-        network = self.cloud.get("network", self.network.uuid)
+        network = self._inventory.network if self._inventory else None
+        if network is None:
+            network = self.cloud.get("network", self.network.uuid)
         if network is None:
             return []
+        subnets = self.cloud.list("subnet", network=network["uuid"])
+        if self._inventory:
+            self._inventory.subnets = {
+                self.cloud.identity("subnet", s): s for s in subnets
+            }
         return [
             models.Subnet(
                 uuid=self.cloud.identity("subnet", s),
@@ -77,7 +120,7 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
                 cidr=netaddr.IPNetwork(s["cidr"]),
                 dhcp=s["dhcp"],
             )
-            for s in self.cloud.list("subnet", network=network["uuid"])
+            for s in subnets
             if s["status"] == "ACTIVE"
         ]
 
@@ -93,18 +136,24 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
             hypervisors=[str(ref) for ref in self.cloud.config.hypervisors],
             dhcp=subnet.dhcp,
             dns_servers=subnet.dns_servers or [],
+            routers=_routers(subnet),
         )
         return subnet
 
     def update_subnet(self, subnet):
         if subnet.status == "DELETING" or self._retiring():
             return subnet
-        self.cloud.update(
-            "subnet",
-            subnet.uuid,
-            dhcp=subnet.dhcp,
-            dns_servers=subnet.dns_servers or [],
-        )
+        desired = {
+            "dhcp": subnet.dhcp,
+            "dns_servers": subnet.dns_servers or [],
+            "routers": _routers(subnet),
+        }
+        observed = self._inventory.subnets.get(subnet.uuid) if self._inventory else None
+        if observed and all(observed.get(k) == v for k, v in desired.items()):
+            return subnet
+        updated = self.cloud.update("subnet", subnet.uuid, **desired)
+        if self._inventory:
+            self._inventory.subnets[subnet.uuid] = updated
         return subnet
 
     def refresh_generated(self, subnet):
@@ -113,7 +162,15 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
     def native_ready(self, subnet, router):
         return self._subnet(subnet)["status"] == "ACTIVE"
 
+    def sync_reservations(self, subnet):
+        reservations.core(
+            self.cloud, self._subnet(subnet.uuid), reservations.desired(subnet.uuid)
+        )
+
     def delete_subnet(self, subnet):
+        external = self.cloud.get("subnet", subnet.uuid)
+        if external is not None:
+            reservations.core(self.cloud, external, set())
         self.cloud.delete("subnet", subnet.uuid)
         if self.cloud.get("subnet", subnet.uuid) is not None:
             raise ValueError("Remote subnet cleanup is in progress")
@@ -141,10 +198,11 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
         if self.cloud.get("network", self.network.uuid) is not None:
             raise ValueError("Remote network cleanup is in progress")
 
-    def _port_model(self, port):
-        subnet = self.cloud.client.get(
-            self.cloud.path("subnet"), uuid.UUID(port["subnet"])
-        )
+    def _port_model(self, port, subnet=None):
+        if subnet is None:
+            subnet = self.cloud.client.get(
+                self.cloud.path("subnet"), uuid.UUID(port["subnet"])
+            )
         cidr = netaddr.IPNetwork(subnet["cidr"])
         return models.Port(
             uuid=self.cloud.identity("port", port),
@@ -158,19 +216,23 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
         )
 
     def list_ports(self, subnet):
-        from exordos_core.cloud.links import endpoints_for_subnet
+        from exordos_core.cloud import links as cloud_links
 
-        gateways = {endpoint.uuid for endpoint in endpoints_for_subnet(subnet.uuid)}
-        external = self.cloud.get("subnet", subnet.uuid)
-        return (
-            []
-            if external is None
-            else [
-                self._port_model(p)
-                for p in self.cloud.list("port", subnet=external["uuid"])
-                if self.cloud.identity("port", p) not in gateways
-            ]
-        )
+        gateways = {endpoint.uuid for endpoint in cloud_links.endpoints_for_subnet(subnet.uuid)}
+        external = self._observed_subnet(subnet.uuid)
+        if external is None:
+            return []
+        ports = []
+        for port in self.cloud.list("port", subnet=external["uuid"]):
+            if port["subnet"] != external["uuid"]:
+                raise ValueError("Unexpected subnet in remote port listing")
+            identity = self.cloud.identity("port", port)
+            if identity in gateways:
+                continue
+            if self._inventory:
+                self._inventory.ports[identity] = port
+            ports.append(self._port_model(port, external))
+        return ports
 
     def _security_group_id(self, group):
         return uuid.uuid5(self.network.uuid, "security-group:" + str(group))
@@ -180,9 +242,13 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
 
     def _security_groups(self, port):
         result = []
+        synced = self._inventory.synced_groups if self._inventory else {}
         for binding in catalog.PortSecurityGroup.objects.get_all(
             filters={"port": filters.EQ(port.uuid)}
         ):
+            if binding.security_group in synced:
+                result.append(synced[binding.security_group])
+                continue
             group = catalog.SecurityGroup.objects.get_one(
                 filters={"uuid": filters.EQ(binding.security_group)}
             )
@@ -197,9 +263,9 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
                 )
             ]
             if self.network.owner_network is not None:
-                from exordos_core.network.routed import expand_security_rules
+                from exordos_core.network import routed
 
-                source = expand_security_rules(port, source)
+                source = routed.expand_security_rules(port, source)
             desired = set()
             for rule in source:
                 fields = {
@@ -230,6 +296,7 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
                     self.cloud.client.delete(
                         self.cloud.path("security_group_rule"), uuid.UUID(old["uuid"])
                     )
+            synced[group.uuid] = remote["uuid"]
             result.append(remote["uuid"])
         return sorted(result)
 
@@ -281,7 +348,11 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
                 )
 
     def port_is_stale(self, port):
-        remote = self.cloud.get("port", port.uuid)
+        remote = (
+            self._inventory.ports.get(port.uuid)
+            if self._inventory
+            else self.cloud.get("port", port.uuid)
+        )
         if remote is None:
             return True
         groups = self._security_groups(port)

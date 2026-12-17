@@ -32,17 +32,24 @@ class AbstractNetworkDriver(abc.ABC):
         """Compare this subnet's ports before applying their changes."""
         yield
 
+    def sync_reservations(self, subnet: models.Subnet) -> None:
+        """Reserve addresses before the provider allocates workload ports."""
+        return None
+
     def refresh_global(self) -> None:
         """Maintain shared resources once per driver type per iteration."""
+        return None
 
     def bind(self, network: models.Network) -> None:
         """Point a cached driver instance at the network row just loaded."""
+        return None
 
     def refresh_generated(self, subnet: models.Subnet) -> None:
         """Bring what the installation generates for this subnet up to date.
 
         Called every iteration, so an upgraded default reaches idle subnets.
         """
+        return None
 
     @abc.abstractmethod
     def list_subnets(self) -> tp.Iterable[models.Subnet]:

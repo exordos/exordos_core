@@ -17,8 +17,8 @@ from restalchemy.api import routes
 from restalchemy.api.middlewares import logging as logging_mw
 from restalchemy.common import exceptions as ra_exceptions
 
-from exordos_core.cloud.links import CloudNetworkLink
-from exordos_core.common.exceptions import ValidateException
+from exordos_core.cloud import links
+from exordos_core.common import exceptions
 
 
 class HypervisorCredentialsLoggingMiddleware(logging_mw.LoggingMiddleware):
@@ -65,7 +65,7 @@ class HypervisorPacker(packers.JSONPacker):
             ra_exceptions.TypeError,
             ra_exceptions.PropertyException,
         ):
-            raise ValidateException(
+            raise exceptions.ValidateException(
                 err="Invalid hypervisor fields or driver kind"
             ) from None
 
@@ -86,14 +86,14 @@ class NodeBootstrapPacker(packers.JSONPacker):
             ra_exceptions.TypeError,
             ra_exceptions.PropertyException,
         ):
-            raise ValidateException(err="Invalid node or bootstrap fields") from None
+            raise exceptions.ValidateException(err="Invalid node or bootstrap fields") from None
 
 
 class CloudNetworkLinksController(controllers.PolicyBasedController):
     __policy_name__ = "hypervisor"
     __policy_service_name__ = "compute"
     __resource__ = resources.ResourceByRAModel(
-        CloudNetworkLink,
+        links.CloudNetworkLink,
         convert_underscore=False,
         fields_permissions=field_permissions.FieldsPermissions(
             default=field_permissions.Permissions.RW,
@@ -110,7 +110,7 @@ class CloudNetworkLinksController(controllers.PolicyBasedController):
     def update(self, uuid, **kwargs):
         resource = self.get(uuid=uuid)
         if resource.owner_network is not None:
-            raise ValidateException(
+            raise exceptions.ValidateException(
                 err="manage connectivity through its logical network"
             )
         return super().update(uuid=uuid, **kwargs)
@@ -118,18 +118,18 @@ class CloudNetworkLinksController(controllers.PolicyBasedController):
     def delete(self, uuid):
         resource = self.get(uuid=uuid)
         if resource.owner_network is not None:
-            raise ValidateException(
+            raise exceptions.ValidateException(
                 err="manage connectivity through its logical network"
             )
         return super().delete(uuid=uuid)
 
     @actions.post
-    def recover_gateway(self, resource: CloudNetworkLink, subnet: str):
+    def recover_gateway(self, resource: links.CloudNetworkLink, subnet: str):
         self._enforce("update")
         try:
             subnet_id = uuid.UUID(subnet)
         except (TypeError, ValueError) as error:
-            raise ValidateException(err="A subnet UUID is required") from error
+            raise exceptions.ValidateException(err="A subnet UUID is required") from error
         return resource.request_recovery(subnet_id)
 
 

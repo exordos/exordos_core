@@ -4,12 +4,12 @@
 # You may obtain a copy of the License at
 # http://www.apache.org/licenses/LICENSE-2.0
 
-from types import SimpleNamespace
+import types
 from unittest import mock
 import uuid
 
 from gcl_sdk.agents.universal.dm import models
-from gcl_sdk.agents.universal.services.agent import UniversalAgentService
+from gcl_sdk.agents.universal.services import agent as services_agent
 import pytest
 
 from exordos_core.gservice import service as gservice
@@ -22,7 +22,7 @@ def controller(monkeypatch):
     driver.get_capabilities.return_value = ["pool"]
     monkeypatch.setattr(gservice.ua_utils, "system_uuid", lambda: host)
     monkeypatch.setattr(gservice.ua_utils, "node_uuid", lambda: host)
-    monkeypatch.setattr(gservice, "ControllerPoolAgentDriver", lambda **kw: driver)
+    monkeypatch.setattr(gservice.agent, "ControllerPoolAgentDriver", lambda **kw: driver)
     monkeypatch.setattr(
         gservice.ua_core_drivers, "DatabaseCapabilityDriver", mock.Mock()
     )
@@ -30,14 +30,14 @@ def controller(monkeypatch):
         gservice,
         "CONF",
         {
-            gservice.event_c.DOMAIN: SimpleNamespace(enabled=False),
-            gservice.metrics_opts.DOMAIN: SimpleNamespace(enabled=False),
+            gservice.event_c.DOMAIN: types.SimpleNamespace(enabled=False),
+            gservice.metrics_opts.DOMAIN: types.SimpleNamespace(enabled=False),
         },
     )
     service = next(
         s
         for s in gservice.GeneralService()._services
-        if isinstance(s, UniversalAgentService) and driver in s._caps_drivers
+        if isinstance(s, services_agent.UniversalAgentService) and driver in s._caps_drivers
     )
     return host, service
 
@@ -73,7 +73,7 @@ def test_colocated_pool_agents_preserve_each_others_observations(
 
     monkeypatch.setattr(models.Resource._ObjectCollection, "get_all", get_all)
     cloud._orch_client = orch
-    native = UniversalAgentService(
+    native = services_agent.UniversalAgentService(
         agent_uuid=host,
         system_uuid=host,
         orch_client=orch,

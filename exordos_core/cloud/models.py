@@ -10,19 +10,19 @@ import functools
 
 from restalchemy.dm import filters
 
-from exordos_core.common.exceptions import ValidateException
+from exordos_core.common import exceptions
 
 
 def connection_guard(identity):
     def decorate(method):
         @functools.wraps(method)
         def guarded(self, session=None, **kwargs):
-            from exordos_core.network.contracts import atomic_session
+            from exordos_core.network import contracts
 
             reference = identity(self)
             if reference is None:
                 return method(self, session=session, **kwargs)
-            with atomic_session(self._get_engine(), session) as current:
+            with contracts.atomic_session(self._get_engine(), session) as current:
                 current.execute(
                     "SELECT pg_advisory_xact_lock(1129074517, hashtext(%s))",
                     (str(reference),),
@@ -42,5 +42,5 @@ def connection(uuid, project_id=None, session=None):
         query["project_id"] = filters.EQ(project_id)
     hypervisor = models.MachinePool.objects.get_one(filters=query, session=session)
     if not hypervisor.is_cloud:
-        raise ValidateException(err="A cloud hypervisor is required")
+        raise exceptions.ValidateException(err="A cloud hypervisor is required")
     return hypervisor
