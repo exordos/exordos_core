@@ -361,6 +361,10 @@ Core reconciles three VMs, each with 2 CPUs, 2048 MiB RAM, a 10 GiB root disk
 and a 30 GiB data disk. Both disks request `WARM`/`ephemeral=true`; data uses a
 native LVM backend, `lvm://rawstor-<OST_UUID>`. Registered storage agents reconcile
 OST services, which register themselves with MDS and maintain their registration.
+Keep both OST disks on storage independent of RawStor. The scheduler can
+place them on RawStor pools, which can create a circular dependency. Check
+disk placement before using the cluster.
+
 Each VM has a distinct server failure-domain path. These are VM failure domains;
 physical host redundancy also requires placing VMs on separate hosts.
 

@@ -89,7 +89,7 @@ def test_managed_vms_wait_for_storage_agent_and_reconcile_idempotently(cpu, ram)
         mock.patch.object(
             managed.compute.Node,
             "insert",
-            new=lambda self, local_disks_only: vms.setdefault(self.uuid, self),
+            new=lambda self: vms.setdefault(self.uuid, self),
         ),
         mock.patch.object(
             models.StorageNode,

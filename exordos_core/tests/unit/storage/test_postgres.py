@@ -97,8 +97,6 @@ def database(empty_database):
     engine.apply_migration(engine.get_latest_migration())
     with psycopg.connect(uri) as connection:
         for statement in migration("0000-squashed-current-7f2e4a.py").SCHEMA_STATEMENTS:
-            if statement.startswith("CREATE TABLE public.node_volumes"):
-                connection.execute(statement)
             if statement.startswith("CREATE TABLE public.compute_machine_volumes"):
                 connection.execute(statement)
                 connection.execute(
@@ -875,7 +873,6 @@ def test_managed_ost_vm_creation_and_drained_cleanup_use_real_models(managed_dat
         assert all(node.cores == 4 and node.ram == 4096 for node in nodes)
         volumes = compute.Volume.objects.get_all()
         assert len(volumes) == 4
-        assert all(v.local_only for v in volumes)
         assert all(v.project_id == cc.EM_HIDDEN_PROJECT_ID for v in volumes)
         assert len(ua_models.NodeEncryptionKey.objects.get_all()) == 2
         assert not models.StorageNode.objects.get_all()
