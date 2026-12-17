@@ -5,6 +5,15 @@
 #
 #        http://www.apache.org/licenses/LICENSE-2.0
 
+from gcl_iam.api import controllers as iam_controllers
+
+
+def get_for_mutation(controller, uuid, action):
+    """Use the same project scope as IAM update/delete, even for public rows."""
+    filters = {}
+    controller._enforce_and_override_project_id_in_kwargs(action, filters)
+    return super(iam_controllers.PolicyBasedController, controller).get(uuid, **filters)
+
 
 class StoredFieldsQueryMixin:
     """Filter and sort only fields backed by SQL columns."""

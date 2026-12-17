@@ -3,8 +3,8 @@
 """Preserve the rendered SDN request when target projection changes value."""
 
 import datetime
-import uuid
 from unittest import mock
+import uuid
 
 from gcl_sdk.agents.universal import utils
 from gcl_sdk.agents.universal.dm import models as ua

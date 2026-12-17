@@ -4,7 +4,7 @@
 # You may obtain a copy of the License at
 # http://www.apache.org/licenses/LICENSE-2.0
 
-from pathlib import Path
+import pathlib
 import subprocess
 import sys
 
@@ -30,7 +30,7 @@ import pytest
 def test_doc_prose_rejects_development_status_across_line_breaks(tmp_path, text):
     page = tmp_path / "page with spaces.md"
     page.write_text("# Page\n\n" + text.replace(" ", "\n"))
-    checker = Path(__file__).parents[3] / "tools/check_doc_prose.py"
+    checker = pathlib.Path(__file__).parents[3] / "tools/check_doc_prose.py"
     result = subprocess.run(
         [sys.executable, str(checker), str(page)], capture_output=True, text=True
     )
@@ -47,7 +47,7 @@ def test_doc_prose_accepts_operational_requirements_and_contributor_workflow(tmp
         "Image import needs temporary disk space.\n"
         "Prepare fixes on a feature branch with a regression test.\n"
     )
-    checker = Path(__file__).parents[3] / "tools/check_doc_prose.py"
+    checker = pathlib.Path(__file__).parents[3] / "tools/check_doc_prose.py"
     result = subprocess.run(
         [sys.executable, str(checker), str(page)], capture_output=True, text=True
     )

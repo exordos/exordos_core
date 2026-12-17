@@ -43,9 +43,9 @@ class NodeSetBuilderService(builder.CoreInfraBuilder):
         instance: models.NodeSet,
     ) -> compute_models.PlacementPolicy:
         policy_uuid = sys_uuid.uuid5(instance.uuid, "soft-anti-affinity")
-        from exordos_core.network.routed import requested_network
+        from exordos_core.network import routed
 
-        logical = requested_network(
+        logical = routed.requested_network(
             instance.default_network,
             instance.project_id,
             allow_foreign=True,

@@ -36,11 +36,9 @@ from restalchemy.dm import types_network as types_net
 from restalchemy.storage import exceptions as ra_storage_exc
 from restalchemy.storage.sql import orm
 
-from exordos_core.cloud.locking import network_delete_guard
-from exordos_core.cloud.models import connection_guard
-from exordos_core.cloud.specs import AbstractConnectionSpec
-from exordos_core.cloud.specs import CoreHypervisorSpec
-from exordos_core.cloud.specs import OpenStackHypervisorSpec
+from exordos_core.cloud import locking
+from exordos_core.cloud import models as cloud_models
+from exordos_core.cloud import specs
 from exordos_core.common import audit as audit_models
 from exordos_core.common import constants as cc
 from exordos_core.common import exceptions as ex_exceptions
@@ -96,6 +94,9 @@ class MachinePool(
     models.SimpleViewMixin,
 ):
     __tablename__ = "machine_pools"
+    __audit_excluded_fields__ = (
+        audit_models.AuditLogSQLStorableMixin.__audit_excluded_fields__ | {"auth"}
+    )
     __jsonfields__ = ["driver_state", "network_defaults"]
 
     project_id = properties.property(types.UUID(), default=lambda: sys_uuid.UUID(int=0))
@@ -107,8 +108,8 @@ class MachinePool(
             types_dynamic.KindModelType(ua_pool.LibvirtPoolDriverSpec),
             types_dynamic.KindModelType(ua_pool.ExordosLocalHyperDriverSpec),
             types_dynamic.KindModelType(ua_pool.DummyPoolDriverSpec),
-            types_dynamic.KindModelType(OpenStackHypervisorSpec),
-            types_dynamic.KindModelType(CoreHypervisorSpec),
+            types_dynamic.KindModelType(specs.OpenStackHypervisorSpec),
+            types_dynamic.KindModelType(specs.CoreHypervisorSpec),
         ),
         required=True,
     )
@@ -151,16 +152,16 @@ class MachinePool(
 
     @property
     def is_cloud(self):
-        return isinstance(self.driver_spec, AbstractConnectionSpec)
+        return isinstance(self.driver_spec, specs.AbstractConnectionSpec)
 
     def load_driver(self):
         return self.driver_spec.load_driver(self.uuid)
 
-    @connection_guard(lambda self: self.uuid)
+    @cloud_models.connection_guard(lambda self: self.uuid)
     def insert(self, session=None):
-        from exordos_core.network.routed import validate_gateway_options
+        from exordos_core.network import routed
 
-        validate_gateway_options(
+        routed.validate_gateway_options(
             self.network_defaults, self.driver_spec.KIND if self.is_cloud else False
         )
         if self.is_cloud:
@@ -168,11 +169,11 @@ class MachinePool(
             self.driver_state = self._authenticate()
         return super().insert(session=session)
 
-    @connection_guard(lambda self: self.uuid)
+    @cloud_models.connection_guard(lambda self: self.uuid)
     def update(self, session=None, force=False):
-        from exordos_core.network.routed import validate_gateway_options
+        from exordos_core.network import routed
 
-        validate_gateway_options(
+        routed.validate_gateway_options(
             self.network_defaults, self.driver_spec.KIND if self.is_cloud else False
         )
         stored = self.objects.get_one(
@@ -200,7 +201,7 @@ class MachinePool(
             self.driver_state = stored.driver_state
         return super().update(session=session, force=force)
 
-    @connection_guard(lambda self: self.uuid)
+    @cloud_models.connection_guard(lambda self: self.uuid)
     def update_credentials(self, *, auth_type, auth, session=None):
         stored = self.objects.get_one(
             filters={"uuid": dm_filters.EQ(self.uuid)}, session=session
@@ -216,10 +217,10 @@ class MachinePool(
         stored.update(session=session)
         return stored
 
-    @connection_guard(lambda self: self.uuid)
+    @cloud_models.connection_guard(lambda self: self.uuid)
     def update_driver_settings(self, *, settings, session=None):
         if not isinstance(settings, dict) or (
-            settings.keys() - OpenStackHypervisorSpec.SETTINGS
+            settings.keys() - specs.OpenStackHypervisorSpec.SETTINGS
         ):
             raise ex_exceptions.ValidateException(
                 err="Only volume_type and key_name can be updated as driver settings"
@@ -227,23 +228,23 @@ class MachinePool(
         stored = self.objects.get_one(
             filters={"uuid": dm_filters.EQ(self.uuid)}, session=session
         )
-        if not isinstance(stored.driver_spec, OpenStackHypervisorSpec):
+        if not isinstance(stored.driver_spec, specs.OpenStackHypervisorSpec):
             raise ex_exceptions.ValidateException(err="An OpenStack hypervisor is required")
         values = {**stored.driver_spec.dump_to_simple_view(), **settings}
         stored.driver_spec = type(stored.driver_spec).restore_from_simple_view(**values)
         stored.update(session=session)
         return stored
 
-    @connection_guard(lambda self: self.uuid)
+    @cloud_models.connection_guard(lambda self: self.uuid)
     def delete(self, session=None, **kwargs):
-        from exordos_core.cloud.links import CloudLinkEndpoint
+        from exordos_core.cloud import links
 
         if (
             any(
                 str(self.uuid) in [str(ref) for ref in subnet.hypervisors]
                 for subnet in Subnet.objects.get_all(session=session)
             )
-            or CloudLinkEndpoint.objects.get_all(
+            or links.CloudLinkEndpoint.objects.get_all(
                 filters={"connection": dm_filters.EQ(self.uuid)}, session=session
             )
             or any(
@@ -433,9 +434,9 @@ class NodeSet(
     @staticmethod
     def validate_network_input(value):
         if "default_network" in value:
-            from exordos_core.network.node_creation import validate_default_network
+            from exordos_core.network import node_creation
 
-            validate_default_network(value["default_network"], template=True)
+            node_creation.validate_default_network(value["default_network"], template=True)
 
     def _validate_default_network(self):
         if self.default_network is not None:
@@ -453,29 +454,29 @@ class NodeSet(
 
     def insert(self, session=None):
         self._validate_default_network()
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             self._select_network(current)
             return super().insert(session=current)
 
     def update(self, session=None, force=False):
         self._validate_default_network()
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             stored = NodeSet.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.uuid)}, session=current, locked=True
             )
             if self.default_network != stored.default_network:
-                from exordos_core.network.routed import requested_network
+                from exordos_core.network import routed
 
                 if Node.objects.get_all(
                     filters={"node_set": dm_filters.EQ(self.uuid)},
                     session=current,
                     limit=1,
                 ) and any(
-                    requested_network(
+                    routed.requested_network(
                         request,
                         self.project_id,
                         current,
@@ -495,15 +496,14 @@ class NodeSet(
             return super().update(session=current, force=force)
 
     def _select_network(self, session):
-        from exordos_core.network.defaults import find_legacy_flat_subnet
-        from exordos_core.network.node_creation import select_subnet
-        from exordos_core.network.routed import requested_network
-        from exordos_core.network.routed import require_logical_request
+        from exordos_core.network import defaults as exordos_core_network_defaults
+        from exordos_core.network import node_creation
+        from exordos_core.network import routed
 
-        require_logical_request(self.default_network, session)
+        routed.require_logical_request(self.default_network, session)
 
         if (
-            requested_network(
+            routed.requested_network(
                 self.default_network,
                 self.project_id,
                 session,
@@ -527,10 +527,10 @@ class NodeSet(
             and self.node_type == "VM"
             and (
                 self.default_network != {}
-                or find_legacy_flat_subnet(self.project_id, session) is not None
+                or exordos_core_network_defaults.find_legacy_flat_subnet(self.project_id, session) is not None
             )
         ):
-            subnet = select_subnet(
+            subnet = node_creation.select_subnet(
                 self.default_network,
                 self.project_id,
                 session,
@@ -548,9 +548,9 @@ class NodeSet(
         return {i.uuid: i.private_key for i in enc_keys}
 
     def delete(self, session=None):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             for node in Node.objects.get_all(
                 filters={"node_set": dm_filters.EQ(self.uuid)}, session=current
             ):
@@ -599,9 +599,9 @@ class Node(
     @staticmethod
     def validate_network_input(value):
         if "default_network" in value:
-            from exordos_core.network.node_creation import validate_default_network
+            from exordos_core.network import node_creation
 
-            validate_default_network(value["default_network"])
+            node_creation.validate_default_network(value["default_network"])
 
     @property
     def default_network(self):
@@ -613,9 +613,9 @@ class Node(
 
     @classmethod
     def project_observations(cls, nodes, session=None):
-        from exordos_core.network.views import project_nodes
+        from exordos_core.network import views
 
-        return project_nodes(nodes, session=session)
+        return views.project_nodes(nodes, session=session)
 
     def volumes(self) -> tp.Collection[Volume]:
         """Return the list of volumes for this node."""
@@ -663,16 +663,16 @@ class Node(
 
     def insert(self, session=None):
         self._validate_default_network()
-        from exordos_core.network.routed import require_logical_request
+        from exordos_core.network import routed
 
         if self.node_type != "VM":
-            require_logical_request(
+            routed.require_logical_request(
                 self.properties.get_value("default_network"), session
             )
-            from exordos_core.network.routed import requested_network
+            from exordos_core.network import routed
 
             if (
-                requested_network(
+                routed.requested_network(
                     self.properties.get_value("default_network"),
                     self.project_id,
                     session,
@@ -683,11 +683,11 @@ class Node(
                     err="logical networks require a VM node"
                 )
             return self._insert_node(session=session)
-        from exordos_core.network.contracts import atomic_session
-        from exordos_core.network.node_creation import create_default_port
+        from exordos_core.network import contracts
+        from exordos_core.network import node_creation
 
         request = self.properties.get_value("default_network")
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             project_id = self.project_id
             parent = None
             if self.node_set is not None:
@@ -701,9 +701,9 @@ class Node(
                         err="NodeSet belongs to another project"
                     )
             if parent is None or parent.default_network != request:
-                require_logical_request(request, s)
+                routed.require_logical_request(request, s)
             self._insert_node(session=s)
-            create_default_port(
+            node_creation.create_default_port(
                 self,
                 request,
                 project_id,
@@ -721,14 +721,13 @@ class Node(
         before = stored.properties.get_value("default_network")
         after = self.properties.get_value("default_network")
         if before != after:
-            from exordos_core.network.routed import requested_network
-            from exordos_core.network.routed import require_logical_request
+            from exordos_core.network import routed
 
-            require_logical_request(after, session)
+            routed.require_logical_request(after, session)
 
             for request in (before, after):
                 if (
-                    requested_network(
+                    routed.requested_network(
                         request,
                         self.project_id,
                         session,
@@ -774,9 +773,9 @@ class Node(
         return enc_key.private_key
 
     def delete(self, session=None):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             for key in ua_models.NodeEncryptionKey.objects.get_all(
                 filters={"uuid": dm_filters.EQ(self.uuid)}, session=current
             ):
@@ -1001,41 +1000,43 @@ class Network(
 
     def validate_cloud_spec(self, session=None):
         if self.driver_spec.get("driver") == "cloud":
-            from exordos_core.cloud.models import connection
+            from exordos_core.cloud import models as cloud_models
 
             allowed = {"driver", "connection", "external_network"}
             if set(self.driver_spec) - allowed:
                 raise ex_exceptions.ValidateException(
                     err="Unknown cloud network option"
                 )
-            connection(self.driver_spec["connection"], self.project_id, session)
+            return cloud_models.connection(self.driver_spec["connection"], self.project_id, session)
 
-    @connection_guard(lambda self: self.driver_spec.get("connection"))
+    @cloud_models.connection_guard(lambda self: self.driver_spec.get("connection"))
     def insert(self, session=None):
         if self.cidr is not None or self.driver_spec.get("driver") == "routed":
-            from exordos_core.network.routed import save_network
+            from exordos_core.network import routed
 
-            return save_network(self, session=session)
-        self.validate_cloud_spec(session)
+            return routed.save_network(self, session=session)
+        provider = self.validate_cloud_spec(session)
+        if provider and provider.driver_spec.KIND == "core" and not self.owner_network:
+            raise ex_exceptions.ValidateException(
+                err="Remote Core requires a logical network with a CIDR. "
+                "Select the Core hypervisor on its subnet."
+            )
         if not nc.is_overlay(self.driver_spec):
             return super().insert(session=session)
         self.validate_overlay_spec(self.driver_spec)
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             result = super().insert(session=s)
             self.reconcile_driver_state(session=s, validate_underlay=True)
             return result
 
     def reconcile_driver_state(self, session=None, validate_underlay=False):
-        from exordos_core.network.contracts import atomic_session
-        from exordos_core.network.driver.evpn import CONF
+        from exordos_core.network import contracts
+        from exordos_core.network.driver import evpn
         from exordos_core.network.driver.evpn import LOG as evpn_log
-        from exordos_core.network.driver.evpn import VXLAN_OVERHEAD
-        from exordos_core.network.driver.evpn import EvpnVniExhausted
-        from exordos_core.network.driver.evpn import effective_underlay_mtu
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             # Serialize all VNI allocations, including the empty table case.
             s.execute("SELECT pg_advisory_xact_lock(1163415635, 1)")
             stored = Network.objects.get_one(
@@ -1051,21 +1052,21 @@ class Network(
                     (
                         v
                         for v in range(
-                            CONF.evpn.vni_range_start, CONF.evpn.vni_range_end + 1
+                            evpn.CONF.evpn.vni_range_start, evpn.CONF.evpn.vni_range_end + 1
                         )
                         if v not in used
                     ),
                     None,
                 )
                 if vni is None:
-                    raise EvpnVniExhausted(
-                        start=CONF.evpn.vni_range_start, end=CONF.evpn.vni_range_end
+                    raise evpn.EvpnVniExhausted(
+                        start=evpn.CONF.evpn.vni_range_start, end=evpn.CONF.evpn.vni_range_end
                     )
                 state["vni"] = vni
-                state["rt"] = "%d:%d" % (CONF.evpn.as_number, vni)
-            underlay_mtu = effective_underlay_mtu(session=s)
+                state["rt"] = "%d:%d" % (evpn.CONF.evpn.as_number, vni)
+            underlay_mtu = evpn.effective_underlay_mtu(session=s)
             max_overlay = min(
-                max(nc.OVERLAY_MTU_RANGE[0], underlay_mtu - VXLAN_OVERHEAD),
+                max(nc.OVERLAY_MTU_RANGE[0], underlay_mtu - evpn.VXLAN_OVERHEAD),
                 nc.OVERLAY_MTU_RANGE[1],
             )
             requested_mtu = self.driver_spec.get("mtu")
@@ -1079,7 +1080,7 @@ class Network(
                                 requested_mtu,
                                 max_overlay,
                                 underlay_mtu,
-                                VXLAN_OVERHEAD,
+                                evpn.VXLAN_OVERHEAD,
                             )
                         )
                     evpn_log.warning(
@@ -1113,12 +1114,12 @@ class Network(
                 % nc.OVERLAY_MTU_RANGE
             )
 
-    @connection_guard(lambda self: self.driver_spec.get("connection"))
+    @cloud_models.connection_guard(lambda self: self.driver_spec.get("connection"))
     def update(self, session=None, force=False):
         if self.cidr is not None or self.driver_spec.get("driver") == "routed":
-            from exordos_core.network.routed import save_network
+            from exordos_core.network import routed
 
-            return save_network(self, session=session, update=True)
+            return routed.save_network(self, session=session, update=True)
         self.validate_cloud_spec(session)
         if not nc.is_overlay(self.driver_spec):
             stored = Network.objects.get_one(
@@ -1141,9 +1142,9 @@ class Network(
                 )
             return super().update(session=session, force=force)
         self.validate_overlay_spec(self.driver_spec)
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             s.execute("SELECT pg_advisory_xact_lock(1163415635, 1)")
             stored = Network.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.uuid)}, session=s, locked=True
@@ -1167,16 +1168,16 @@ class Network(
         default="private",
     )
 
-    @network_delete_guard
+    @locking.network_delete_guard
     def delete(self, session=None, **kwargs):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
         from exordos_core.user_api.network.dm import models as catalog
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             if self.driver_spec.get("driver") == "routed":
-                from exordos_core.network.routed import delete_network
+                from exordos_core.network import routed
 
-                return delete_network(self, session=s)
+                return routed.delete_network(self, session=s)
             subnets = Subnet.objects.get_all(
                 filters={"network": dm_filters.EQ(self.uuid)}, session=s
             )
@@ -1299,17 +1300,17 @@ class Subnet(
     default_floating_pool = properties.property(types.Boolean(), default=False)
 
     def insert(self, session=None):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
         from exordos_core.user_api.network.dm import models as net_models
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             selected = Network.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.network)}, session=current
             )
             if selected.cidr is not None:
-                from exordos_core.network.routed import save_subnet
+                from exordos_core.network import routed
 
-                return save_subnet(self, selected, current)
+                return routed.save_subnet(self, selected, current)
             if self.hypervisors or self.gateway:
                 raise ex_exceptions.ValidateException(
                     err="placement requires a logical network"
@@ -1331,9 +1332,9 @@ class Subnet(
             return super().insert(session=current)
 
     def update(self, session=None, force=False):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             selected = Network.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.network)}, session=current
             )
@@ -1341,13 +1342,13 @@ class Subnet(
                 filters={"uuid": dm_filters.EQ(self.uuid)}, session=current
             )
             if selected.cidr is not None and stored.logical_network is None:
-                from exordos_core.network.routed import save_subnet
+                from exordos_core.network import routed
 
-                return save_subnet(self, selected, current, imported=stored)
+                return routed.save_subnet(self, selected, current, imported=stored)
             if stored.logical_network is not None:
-                from exordos_core.network.routed import update_subnet
+                from exordos_core.network import routed
 
-                return update_subnet(self, stored, current, force=force)
+                return routed.update_subnet(self, stored, current, force=force)
             selected = Network.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.network)},
                 session=current,
@@ -1375,19 +1376,19 @@ class Subnet(
             or network.driver_spec.get("driver") != "cloud"
         ):
             return
-        from exordos_core.cloud.models import connection
-        from exordos_core.network.driver.cloud import default_gateway
-        from exordos_core.network.routed import router_id
+        from exordos_core.cloud import models as cloud_models
+        from exordos_core.network import routed
+        from exordos_core.network.driver import cloud as driver_cloud
 
-        previous_gateway = default_gateway(stored.routers)
+        previous_gateway = driver_cloud.default_gateway(stored.routers)
         if (
             previous_gateway is not None
-            and default_gateway(self.routers) != previous_gateway
+            and driver_cloud.default_gateway(self.routers) != previous_gateway
             and (
                 network.driver_spec.get("external_network")
-                or router_id(network, session)
+                or routed.router_id(network, session)
             )
-            and connection(
+            and cloud_models.connection(
                 network.driver_spec["connection"], network.project_id, session
             ).driver_spec.KIND == "openstack"
         ):
@@ -1496,21 +1497,21 @@ class Subnet(
                 )
             )
 
-    @network_delete_guard
+    @locking.network_delete_guard
     def delete(self, session=None, **kwargs):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
         from exordos_core.user_api.network.dm import models as net_models
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             if self.logical_network is not None and not getattr(
                 self, "_retire_routed", False
             ):
-                from exordos_core.network.routed import delete_subnet
+                from exordos_core.network import routed
 
-                return delete_subnet(self, s)
-            from exordos_core.cloud.links import endpoints_for_subnet
+                return routed.delete_subnet(self, s)
+            from exordos_core.cloud import links
 
-            if endpoints_for_subnet(self.uuid, session=s):
+            if links.endpoints_for_subnet(self.uuid, session=s):
                 raise ra_storage_exc.ConflictRecords(
                     model="Subnet", msg="still has cloud network links"
                 )
@@ -1636,15 +1637,15 @@ class Port(
 
     @staticmethod
     def validate_input(value, stored=None):
-        from exordos_core.network.contracts import validate_port_input
+        from exordos_core.network import contracts
 
-        validate_port_input(value, stored)
+        contracts.validate_port_input(value, stored)
 
     @classmethod
     def project_observations(cls, ports, session=None):
-        from exordos_core.network.views import project_ports
+        from exordos_core.network import views
 
-        return project_ports(ports, session=session)
+        return views.project_ports(ports, session=session)
 
     subnet = properties.property(types.UUID())
 
@@ -1692,10 +1693,10 @@ class Port(
     owner_node = properties.property(types.AllowNone(types.UUID()), default=None)
 
     def _validate_references(self) -> None:
-        from exordos_core.network.contracts import validate_mac
+        from exordos_core.network import contracts
 
-        validate_mac(self.mac)
-        validate_mac(self.target_mac)
+        contracts.validate_mac(self.mac)
+        contracts.validate_mac(self.target_mac)
         cloud = False
         if self.enforce_security_group:
             subnet = Subnet.objects.get_one(
@@ -1726,7 +1727,7 @@ class Port(
     def validate_security_group_policy(self, *, binding=False, session=None):
         if self.port_security:
             return
-        from exordos_core.cloud.models import connection
+        from exordos_core.cloud import models as cloud_models
         from exordos_core.user_api.network.dm import models as catalog
 
         if not (binding or self.enforce_security_group or self.security_groups):
@@ -1742,7 +1743,7 @@ class Port(
         )
         if (
             network.driver_spec.get("driver") == "cloud"
-            and connection(network.driver_spec["connection"], session=session)
+            and cloud_models.connection(network.driver_spec["connection"], session=session)
             .driver_spec.KIND == "openstack"
         ):
             raise ex_exceptions.ValidateException(
@@ -1875,21 +1876,21 @@ class Port(
             )
 
     def insert(self, session=None):
-        from exordos_core.network.contracts import atomic_session
-        from exordos_core.network.contracts import resolve_subnet
+        from exordos_core.network import contracts
         from exordos_core.user_api.network.dm import models as catalog
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             legacy = None
             if self.subnet is None and self._network_selector is None:
-                from exordos_core.network.defaults import ensure_default_subnet
-                from exordos_core.network.defaults import find_legacy_flat_subnet
+                from exordos_core.network import (
+                    defaults as exordos_core_network_defaults,
+                )
 
-                legacy = find_legacy_flat_subnet(self.project_id, s)
-                self.subnet = (legacy or ensure_default_subnet(self.project_id, s)).uuid
+                legacy = exordos_core_network_defaults.find_legacy_flat_subnet(self.project_id, s)
+                self.subnet = (legacy or exordos_core_network_defaults.ensure_default_subnet(self.project_id, s)).uuid
             # Node-created ports already carry validated placement/address.
             if self.subnet is None or (self.owner_node is None and legacy is None):
-                subnet = resolve_subnet(
+                subnet = contracts.resolve_subnet(
                     self.project_id,
                     self.subnet,
                     getattr(self, "_network_selector", None),
@@ -1977,12 +1978,30 @@ class Port(
             return result
 
     def update(self, session=None, force=False):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             stored = Port.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.uuid)}, session=s, locked=True
             )
+            if self.ipv4 is not None and stored.ipv4 != self.ipv4:
+                from exordos_core.user_api.network.dm import models as catalog
+
+                Subnet.objects.get_one(
+                    filters={"uuid": dm_filters.EQ(stored.subnet)},
+                    session=s,
+                    locked=True,
+                )
+                if catalog.Address.objects.get_all(
+                    filters={
+                        "subnet": dm_filters.EQ(stored.subnet),
+                        "address": dm_filters.EQ(str(self.ipv4)),
+                    },
+                    session=s,
+                ):
+                    raise ra_storage_exc.ConflictRecords(
+                        model="Port", msg="address is already reserved"
+                    )
             old_node = getattr(stored.node, "uuid", stored.node)
             new_node = getattr(self.node, "uuid", self.node)
             for field in (
@@ -2025,7 +2044,7 @@ class Port(
                     model="Port", msg="attached index is immutable"
                 )
             self._assign_index(s)
-            if new_node is not None:
+            if new_node is not None and self.mac:
                 peers = Port.objects.get_all(
                     filters={
                         "node": dm_filters.EQ(new_node),
@@ -2048,10 +2067,10 @@ class Port(
             return result
 
     def delete(self, session=None, *, owner_node=None):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
         from exordos_core.user_api.network.dm import models as catalog
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             stored = Port.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.uuid)}, session=current, locked=True
             )

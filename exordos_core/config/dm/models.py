@@ -134,9 +134,9 @@ class Config(
         )
 
     def update(self, session=None, force=False):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             stored = self.objects.get_one(
                 filters={"uuid": filters.EQ(self.uuid)}, session=current, locked=True
             )
@@ -152,15 +152,15 @@ class Config(
             return super().update(session=current, force=force)
 
     def delete(self, session=None, *, owner_node=None):
-        from exordos_core.compute.dm.models import Node
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.compute.dm import models as dm_models
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             stored = self.objects.get_one(
                 filters={"uuid": filters.EQ(self.uuid)}, session=current, locked=True
             )
             if stored.is_provider_bootstrap() and owner_node != stored.target.node:
-                owner = Node.objects.get_one_or_none(
+                owner = dm_models.Node.objects.get_one_or_none(
                     filters={
                         "uuid": filters.EQ(stored.target.node),
                         "project_id": filters.EQ(stored.project_id),

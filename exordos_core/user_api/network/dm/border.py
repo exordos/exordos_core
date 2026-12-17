@@ -23,7 +23,7 @@ from restalchemy.dm import types
 from restalchemy.dm import types_dynamic
 
 from exordos_core.common import audit as audit_models
-from exordos_core.user_api.network.dm.lb import LBStatus
+from exordos_core.user_api.network.dm import lb
 
 LOG = logging.getLogger(__name__)
 
@@ -76,8 +76,8 @@ class Border(
     __tablename__ = "net_border"
 
     status = properties.property(
-        types.Enum([status.value for status in LBStatus]),
-        default=LBStatus.NEW.value,
+        types.Enum([status.value for status in lb.LBStatus]),
+        default=lb.LBStatus.NEW.value,
     )
     # Optional target compute node. When set, the border capability is
     # scheduled to that node's agent (border_node / distributed egress, e.g. a

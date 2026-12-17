@@ -30,13 +30,13 @@ class DefaultNetworkRequestType(types.Dict):
         super().__init__()
 
     def to_openapi_spec(self, prop_kwargs):
-        from exordos_core.compute.dm.models import Port
+        from exordos_core.compute.dm import models
 
         prop_kwargs = {"openapi": prop_kwargs.get("openapi")}
         fields = {"network", "subnet", "port_security", "project_id"}
         if not self.template:
             fields.add("target_ipv4")
-        properties = _creation_properties(Port, fields, prop_kwargs)
+        properties = _creation_properties(models.Port, fields, prop_kwargs)
         properties["auto_floating_ip"] = {"type": "boolean"}
         properties["floating_network"] = properties["network"].copy()
         properties["security_groups"] = {

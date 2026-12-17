@@ -15,6 +15,7 @@
 #    under the License.
 
 import contextlib
+import ipaddress
 from unittest import mock
 import uuid as sys_uuid
 
@@ -1396,7 +1397,7 @@ def test_invalid_egress_configuration_preserves_existing_target(prefix, field):
     with (
         mock.patch.object(evpn.CONF, "evpn", **options),
         mock.patch.object(driver, "_write_resource") as write,
-        pytest.raises(ValueError),
+        pytest.raises((ipaddress.AddressValueError, ipaddress.NetmaskValueError)),
     ):
         driver._write_host(sys_uuid.uuid4(), [])
     write.assert_not_called()

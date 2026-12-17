@@ -381,11 +381,11 @@ class SchedulerService(basic.BasicService):
     def _place_node_into_pool(
         self, node: base.NodeBundle, pool: base.MachinePoolBundle
     ) -> None:
+        from exordos_core.network import contracts
         from exordos_core.network import routed
-        from exordos_core.network.contracts import atomic_session
 
         if routed.candidate(node.node, pool.pool) is not None:
-            with atomic_session(models.Node._get_engine()) as session:
+            with contracts.atomic_session(models.Node._get_engine()) as session:
                 session.execute(
                     "SELECT uuid FROM nodes WHERE uuid=%s FOR UPDATE",
                     (str(node.node.uuid),),
@@ -535,11 +535,9 @@ class SchedulerService(basic.BasicService):
     def _schedule_on_existing_machines(
         self, pools=None
     ) -> tp.Tuple[base.MachineBundle, ...]:
-        from exordos_core.compute.scheduler.driver.filters.affinity import (
-            DummySoftAntiAffinityFilter,
-        )
+        from exordos_core.compute.scheduler.driver.filters import affinity
+        from exordos_core.network import contracts
         from exordos_core.network import routed
-        from exordos_core.network.contracts import atomic_session
 
         hypervisors = self._hypervisor_nodes()
         unscheduled = tuple(
@@ -616,7 +614,7 @@ class SchedulerService(basic.BasicService):
                 )
                 eligible = {
                     p.pool.uuid
-                    for p in DummySoftAntiAffinityFilter().filter(
+                    for p in affinity.DummySoftAntiAffinityFilter().filter(
                         unscheduled_node, list(feasible.values())
                     )
                 }
@@ -686,7 +684,7 @@ class SchedulerService(basic.BasicService):
                 machine_bundle.machine.target_power_state = node.target_power_state
                 node.status = nc.NodeStatus.SCHEDULED.value
                 with (
-                    atomic_session(models.Node._get_engine())
+                    contracts.atomic_session(models.Node._get_engine())
                     if logical
                     else contextlib.nullcontext(),
                     sql_utils.savepoint(name="idle_machine_assignment") as session,

@@ -20,14 +20,13 @@ from oslo_config import cfg
 from restalchemy.api import constants
 from restalchemy.api import controllers as ra_controllers
 from restalchemy.api import field_permissions as field_p
-from restalchemy.api import resources
 from restalchemy.api import packers
+from restalchemy.api import resources
 from restalchemy.dm import filters as dm_filters
 
 from exordos_core.common import constants as core_constants
 from exordos_core.common import exceptions as common_exceptions
-from exordos_core.common.api.controllers import ObservationResponseMixin
-from exordos_core.common.api.controllers import StoredFieldsQueryMixin
+from exordos_core.common.api import controllers
 from exordos_core.compute import constants as nc
 from exordos_core.compute.dm import models as compute_models
 from exordos_core.user_api.network.dm import models
@@ -102,7 +101,7 @@ class SubnetPacker(packers.JSONPacker):
 
 
 class NetworkCRUDController(
-    StoredFieldsQueryMixin,
+    controllers.StoredFieldsQueryMixin,
     _VisibleScopeMixin,
     iam_controllers.PolicyBasedController,
     ra_controllers.BaseResourceControllerPaginated,
@@ -163,9 +162,9 @@ class NetworkCRUDController(
         return super().create(**kwargs)
 
     def update(self, uuid, **kwargs):
-        from exordos_core.network.routed import require_unmanaged
+        from exordos_core.network import routed
 
-        require_unmanaged(network=uuid)
+        routed.require_unmanaged(network=uuid)
         if (
             self.model.objects.get_one(
                 filters={"uuid": dm_filters.EQ(uuid)}
@@ -182,9 +181,9 @@ class NetworkCRUDController(
         return super().update(uuid, **kwargs)
 
     def delete(self, uuid):
-        from exordos_core.network.routed import require_unmanaged
+        from exordos_core.network import routed
 
-        require_unmanaged(network=uuid)
+        routed.require_unmanaged(network=uuid)
         if (
             self.model.objects.get_one(
                 filters={"uuid": dm_filters.EQ(uuid)}
@@ -248,9 +247,9 @@ class SubnetController(
             filters={"uuid": dm_filters.EQ(kwargs["network"])}
         )
         kwargs.setdefault("project_id", str(network.project_id))
-        from exordos_core.network.routed import require_unmanaged
+        from exordos_core.network import routed
 
-        require_unmanaged(network=network.uuid)
+        routed.require_unmanaged(network=network.uuid)
         if network.cidr is not None:
             self._enforcer.enforce(
                 rules.Rule("compute", "hypervisor", "create"), do_raise=True
@@ -260,7 +259,7 @@ class SubnetController(
         return super().create(**kwargs)
 
     def delete(self, uuid):
-        stored = self.get(uuid=uuid)
+        stored = controllers.get_for_mutation(self, uuid, "delete")
         if stored.logical_network is not None:
             self._enforcer.enforce(
                 rules.Rule("compute", "hypervisor", "delete"), do_raise=True
@@ -268,7 +267,7 @@ class SubnetController(
         return super().delete(uuid)
 
     def update(self, uuid, **kwargs):
-        stored = self.get(uuid=uuid)
+        stored = controllers.get_for_mutation(self, uuid, "update")
         selected = compute_models.Network.objects.get_one(
             filters={
                 "uuid": dm_filters.EQ(
@@ -414,7 +413,7 @@ class BackendPoolController(
 
 
 class NetworkFunctionController(
-    StoredFieldsQueryMixin,
+    controllers.StoredFieldsQueryMixin,
     iam_controllers.PolicyBasedController,
     ra_controllers.BaseResourceControllerPaginated,
 ):
@@ -449,8 +448,8 @@ def _network_of(subnet):
 
 
 class PortController(
-    ObservationResponseMixin,
-    StoredFieldsQueryMixin,
+    controllers.ObservationResponseMixin,
+    controllers.StoredFieldsQueryMixin,
     _VisibleScopeMixin,
     iam_controllers.PolicyBasedController,
     ra_controllers.BaseResourceControllerPaginated,
@@ -488,27 +487,25 @@ class PortController(
         from exordos_core.cloud import local
 
         local.require_unmanaged(kwargs.get("node"))
-        from exordos_core.network.contracts import atomic_session
-        from exordos_core.network.permissions import gate_allocated_private_address
-        from exordos_core.network.permissions import gate_explicit_address
-        from exordos_core.network.permissions import gate_foreign_subnet
+        from exordos_core.network import contracts
+        from exordos_core.network import permissions
 
         project_id = self._ctx_project_id or kwargs.get(
             "project_id", core_constants.ZERO_UUID
         )
         placement = {key: kwargs[key] for key in ("subnet", "network") if key in kwargs}
-        allow_foreign = gate_foreign_subnet(self, placement, project_id)
+        allow_foreign = permissions.gate_foreign_subnet(self, placement, project_id)
 
-        gate_explicit_address(
+        permissions.gate_explicit_address(
             self,
             kwargs,
             self._ctx_project_id or kwargs.get("project_id", core_constants.ZERO_UUID),
             allow_foreign=allow_foreign,
         )
         kwargs["_allow_foreign_subnet"] = allow_foreign
-        with atomic_session(self.model._get_engine()) as session:
+        with contracts.atomic_session(self.model._get_engine()) as session:
             port = super().create(**kwargs)
-            gate_allocated_private_address(self, port, session)
+            permissions.gate_allocated_private_address(self, port, session)
             return port
 
     def update(self, uuid, **kwargs):
@@ -517,18 +514,18 @@ class PortController(
 
         local.require_unmanaged(stored.node or stored.owner_node)
         self.model.validate_input(kwargs, stored)
-        from exordos_core.network.permissions import gate_port_ownership
+        from exordos_core.network import permissions
 
-        gate_port_ownership(self, kwargs, stored)
+        permissions.gate_port_ownership(self, kwargs, stored)
         # The selector is a read-only projection once placement is resolved.
         kwargs.pop("network", None)
         return super().update(uuid, **kwargs)
 
     def delete(self, uuid):
-        from exordos_core.network.permissions import _require_unmanaged_node
+        from exordos_core.network import permissions
 
         stored = self.get(uuid)
-        _require_unmanaged_node(
+        permissions._require_unmanaged_node(
             getattr(stored.node, "uuid", stored.node) or stored.owner_node
         )
         return super().delete(uuid)
@@ -603,8 +600,8 @@ class CatalogController(ra_controllers.RoutesListController):
 
 
 class SecurityGroupController(
-    ObservationResponseMixin,
-    StoredFieldsQueryMixin,
+    controllers.ObservationResponseMixin,
+    controllers.StoredFieldsQueryMixin,
     iam_controllers.PolicyBasedController,
     ra_controllers.BaseResourceControllerPaginated,
 ):
@@ -696,8 +693,8 @@ class ProxyServiceController(
 
 
 class AddressController(
-    ObservationResponseMixin,
-    StoredFieldsQueryMixin,
+    controllers.ObservationResponseMixin,
+    controllers.StoredFieldsQueryMixin,
     iam_controllers.PolicyBasedController,
     ra_controllers.BaseResourceControllerPaginated,
 ):
@@ -727,9 +724,9 @@ class AddressController(
     def _gate_explicit_address(self, kwargs, stored=None) -> None:
         if kwargs.get("address") is None:
             return
-        from exordos_core.network.contracts import resolve_subnet
+        from exordos_core.network import contracts
 
-        subnet = resolve_subnet(
+        subnet = contracts.resolve_subnet(
             self._ctx_project_id
             or kwargs.get("project_id")
             or getattr(stored, "project_id", core_constants.ZERO_UUID),
@@ -751,10 +748,10 @@ class AddressController(
     def create(self, **kwargs):
         self.model.validate_input(kwargs)
         self._gate_explicit_address(kwargs)
-        from exordos_core.network.permissions import _require_unmanaged_port
+        from exordos_core.network import permissions
 
         if kwargs.get("port") is not None:
-            _require_unmanaged_port(kwargs["port"])
+            permissions._require_unmanaged_port(kwargs["port"])
         return super().create(**kwargs)
 
     def update(self, uuid, **kwargs):
@@ -772,27 +769,27 @@ class AddressController(
                 )
         self._gate_explicit_address(kwargs, stored)
         self.model.validate_input(kwargs, stored)
-        from exordos_core.network.permissions import gate_address_ownership
+        from exordos_core.network import permissions
 
-        gate_address_ownership(self, kwargs, stored)
+        permissions.gate_address_ownership(self, kwargs, stored)
         kwargs.pop("network", None)
         return super().update(uuid, **kwargs)
 
     def delete(self, uuid):
         from restalchemy.storage import exceptions as storage_exc
 
-        from exordos_core.cloud.links import CloudLinkEndpoint
-        from exordos_core.network.permissions import _require_unmanaged_port
+        from exordos_core.cloud import links
+        from exordos_core.network import permissions
 
         stored = self.get(uuid=uuid)
-        if CloudLinkEndpoint.objects.get_one_or_none(
+        if links.CloudLinkEndpoint.objects.get_one_or_none(
             filters={"uuid": dm_filters.EQ(stored.uuid)}
         ):
             raise storage_exc.ConflictRecords(
                 model="Address", msg="owned by a cloud link; delete the link instead"
             )
         if stored.port is not None:
-            _require_unmanaged_port(stored.port)
+            permissions._require_unmanaged_port(stored.port)
         return super().delete(uuid)
 
 

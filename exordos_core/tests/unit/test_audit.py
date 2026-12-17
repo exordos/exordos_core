@@ -87,7 +87,7 @@ def test_audit_event_shares_resource_transaction(action):
 
 
 def test_node_audit_omits_create_only_fields():
-    from gcl_sdk.infra.dm.models import RootDiskSpec
+    from gcl_sdk.infra.dm import models as dm_models
 
     from exordos_core.user_api.compute.dm import models
 
@@ -96,7 +96,7 @@ def test_node_audit_omits_create_only_fields():
         name="node",
         cores=1,
         ram=512,
-        disk_spec=RootDiskSpec(image="ubuntu"),
+        disk_spec=dm_models.RootDiskSpec(image="ubuntu"),
         ports=[uuid.uuid4()],
         bootstrap={
             "description": "bootstrap",

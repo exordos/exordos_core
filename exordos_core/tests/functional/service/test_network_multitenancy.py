@@ -25,6 +25,7 @@ import uuid as sys_uuid
 from gcl_sdk.infra.dm import models as infra_models
 import netaddr
 import pytest
+from restalchemy.common import exceptions as ra_exceptions
 
 from exordos_core.common import exceptions as ex_exceptions
 from exordos_core.compute.dm import models as compute_models
@@ -106,7 +107,7 @@ class TestAddressTenancyBoundary:
 class TestNetworkAccessEnum:
     def test_projects_access_value_is_rejected(self):
         """Only private/public remain; the half-built 'projects' is gone."""
-        with pytest.raises(Exception):
+        with pytest.raises(ra_exceptions.TypeError, match="projects"):
             compute_models.Network(
                 name="bad",
                 driver_spec={"driver": "ovs_evpn"},

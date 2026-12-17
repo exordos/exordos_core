@@ -14,7 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-from contextlib import contextmanager
+import contextlib
 from unittest import mock
 import uuid
 
@@ -35,7 +35,7 @@ def test_publication_waits_for_asynchronous_manifest_install():
         visible = True
         events.append("manifest committed")
 
-    @contextmanager
+    @contextlib.contextmanager
     def transaction():
         assert visible
         events.append("begin publication")

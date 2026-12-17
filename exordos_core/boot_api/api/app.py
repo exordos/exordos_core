@@ -25,8 +25,8 @@ from restalchemy.openapi import engines as openapi_engines
 from restalchemy.openapi import structures as openapi_structures
 
 from exordos_core import version
-from exordos_core.boot_api.api import routes as app_routes
 from exordos_core.boot_api.api import packers
+from exordos_core.boot_api.api import routes as app_routes
 from exordos_core.boot_api.api import versions
 
 

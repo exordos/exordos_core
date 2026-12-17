@@ -98,7 +98,7 @@ class _NetworkFunctionsMixin:
             ("owner_network", subnet.network),
         ):
 
-            def read():
+            def read(owner=owner, uuid=uuid):
                 return net_api_models.NetworkFunction.objects.get_all(
                     filters={owner: dm_filters.EQ(uuid)}
                 )

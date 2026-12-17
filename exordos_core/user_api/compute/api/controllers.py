@@ -28,11 +28,9 @@ from restalchemy.common import exceptions as ra_e
 from restalchemy.dm import filters as dm_filters
 from restalchemy.storage import exceptions as storage_exc
 
-from exordos_core.cloud.api import HypervisorPacker
-from exordos_core.cloud.api import NodeBootstrapPacker
+from exordos_core.cloud import api
 from exordos_core.common import constants as core_constants
-from exordos_core.common.api.controllers import ObservationResponseMixin
-from exordos_core.common.api.controllers import StoredFieldsQueryMixin
+from exordos_core.common.api import controllers as api_controllers
 from exordos_core.common.dm import networking as networking_types
 from exordos_core.compute import constants as nc
 from exordos_core.compute.dm import models as models
@@ -144,8 +142,8 @@ class VolumesController(
 
 
 class NodesController(
-    ObservationResponseMixin,
-    StoredFieldsQueryMixin,
+    api_controllers.ObservationResponseMixin,
+    api_controllers.StoredFieldsQueryMixin,
     iam_controllers.PolicyBasedController,
     controllers.BaseResourceControllerPaginated,
 ):
@@ -153,7 +151,7 @@ class NodesController(
 
     __policy_name__ = "node"
     __policy_service_name__ = nc.POLICY_SERVICE_NAME
-    __packer__ = NodeBootstrapPacker
+    __packer__ = api.NodeBootstrapPacker
 
     __resource__ = NodeResource(
         model_class=user_models.Node,
@@ -194,19 +192,18 @@ class NodesController(
             )
         self.model.validate_network_input(kwargs)
         self._enforce_and_override_project_id_in_kwargs("create", kwargs)
-        from exordos_core.network.permissions import gate_default_network
+        from exordos_core.network import permissions
 
-        allow_foreign = gate_default_network(
+        allow_foreign = permissions.gate_default_network(
             self, kwargs, kwargs.get("project_id", core_constants.ZERO_UUID)
         )
         kwargs["_allow_foreign_subnet"] = allow_foreign
         node = self.model(**kwargs)
         node.disk_spec.validate()
 
-        from exordos_core.network.contracts import atomic_session
-        from exordos_core.network.permissions import gate_allocated_private_address
+        from exordos_core.network import contracts
 
-        with atomic_session(self.model._get_engine()) as session:
+        with contracts.atomic_session(self.model._get_engine()) as session:
             node = super().create(**kwargs)
             request = kwargs.get("default_network") or {}
             if request.get("target_ipv4") is not None and node.node_type == "VM":
@@ -217,11 +214,11 @@ class NodesController(
                     },
                     session=session,
                 )
-                gate_allocated_private_address(self, port, session)
+                permissions.gate_allocated_private_address(self, port, session)
             return node
 
     def update(self, uuid, **kwargs):
-        self._require_unmanaged_gateway(uuid)
+        self._require_unmanaged_gateway(api_controllers.get_for_mutation(self, uuid, "update"))
         self.model.validate_network_input(kwargs)
         kwargs["status"] = nc.NodeStatus.IN_PROGRESS.value
 
@@ -265,25 +262,24 @@ class NodesController(
         return self._set_target_power_state(resource, ic.PowerState.REBOOT)
 
     def delete(self, uuid):
-        self._require_unmanaged_gateway(uuid)
         from gcl_iam import rules
 
-        self._enforce("delete")
-        node = self.get(uuid=uuid)
+        node = api_controllers.get_for_mutation(self, uuid, "delete")
+        self._require_unmanaged_gateway(node)
         node.delete(
             authorize_bootstrap=lambda: self._enforcer.enforce(
                 rules.Rule("config", "config", "delete"), do_raise=True
             )
         )
 
-    def _require_unmanaged_gateway(self, uuid):
+    @staticmethod
+    def _require_unmanaged_gateway(node):
         from restalchemy.storage import exceptions
 
+        from exordos_core.cloud import links
         from exordos_core.cloud import local
-        from exordos_core.cloud.links import CloudLinkEndpoint
 
-        node = self.get(uuid=uuid)
-        endpoint = CloudLinkEndpoint.objects.get_one_or_none(
+        endpoint = links.CloudLinkEndpoint.objects.get_one_or_none(
             filters={"uuid": dm_filters.EQ(node.uuid)}
         )
         if endpoint is not None and local.managed(endpoint):
@@ -343,9 +339,9 @@ class NodeSetsController(
     def create(self, **kwargs):
         self.model.validate_network_input(kwargs)
         self._enforce_and_override_project_id_in_kwargs("create", kwargs)
-        from exordos_core.network.permissions import gate_default_network
+        from exordos_core.network import permissions
 
-        allow_foreign = gate_default_network(
+        allow_foreign = permissions.gate_default_network(
             self, kwargs, kwargs.get("project_id", core_constants.ZERO_UUID)
         )
         kwargs["_allow_foreign_subnet"] = allow_foreign
@@ -358,14 +354,14 @@ class NodeSetsController(
     def update(self, uuid, **kwargs):
         stored = self.get(uuid=uuid)
         self.model.validate_network_input(kwargs)
-        from exordos_core.network.permissions import gate_default_network
+        from exordos_core.network import permissions
 
         node_type = kwargs.get("node_type", stored.node_type)
         request = kwargs.get("default_network", stored.default_network)
         if request != stored.default_network or (
             node_type == "VM" and node_type != stored.node_type
         ):
-            stored._allow_foreign_subnet = gate_default_network(
+            stored._allow_foreign_subnet = permissions.gate_default_network(
                 self,
                 {"default_network": request, "node_type": node_type},
                 stored.project_id,
@@ -393,7 +389,7 @@ class HypervisorsController(
 
     __policy_name__ = "hypervisor"
     __policy_service_name__ = nc.POLICY_SERVICE_NAME
-    __packer__ = HypervisorPacker
+    __packer__ = api.HypervisorPacker
 
     __resource__ = resources.ResourceByRAModel(
         model_class=models.MachinePool,
