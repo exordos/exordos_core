@@ -2,7 +2,7 @@
 # Licensed under the Apache License, Version 2.0.
 
 import importlib.util
-from pathlib import Path
+import pathlib
 import uuid
 
 from bazooka import exceptions
@@ -17,17 +17,8 @@ from exordos_core.common import config
 from exordos_core.compute import constants as nc
 from exordos_core.compute.dm import models as compute
 from exordos_core.compute.node_set.dm import models as sets
-from exordos_core.tests.functional.restapi.network.test_default_network import (
-    legacy_flat_port,
-)
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import (
-    collection,
-)
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import create
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import (
-    node_ports,
-)
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import resource
+from exordos_core.tests.functional.restapi.network import test_default_network
+from exordos_core.tests.functional.restapi.network import test_sdn_contract_api
 from exordos_core.user_api.network.dm import models as catalog
 
 PERMISSION = "network.port.use_foreign_subnet"
@@ -40,13 +31,13 @@ def client(user_api_client, auth_user_admin, user_api):
 
 
 def subnet(client, project_id, **kwargs):
-    network = create(
+    network = test_sdn_contract_api.create(
         client,
         ("network", "networks"),
         project_id=str(project_id),
         driver_spec={"driver": "ovs_evpn"},
     )
-    return create(
+    return test_sdn_contract_api.create(
         client,
         ("network", "subnets"),
         project_id=str(project_id),
@@ -57,7 +48,7 @@ def subnet(client, project_id, **kwargs):
 
 
 def nodeset(client, project_id, **kwargs):
-    return create(
+    return test_sdn_contract_api.create(
         client,
         ("compute", "sets"),
         project_id=str(project_id),
@@ -83,11 +74,11 @@ def test_foreign_private_port_requires_special_permission(
     limited = user_api_client(auth_test1_user, permissions=["network.port.create"])
     body = {"project_id": str(uuid.UUID(int=0)), "subnet": private["uuid"]}
     with pytest.raises(exceptions.ForbiddenError):
-        limited.post(collection(limited, "network", "ports"), json=body)
+        limited.post(test_sdn_contract_api.collection(limited, "network", "ports"), json=body)
     permitted = user_api_client(
         auth_test1_user, permissions=["network.port.create", PERMISSION]
     )
-    port = create(permitted, ("network", "ports"), **body)
+    port = test_sdn_contract_api.create(permitted, ("network", "ports"), **body)
     assert port["project_id"] == body["project_id"]
     assert port["subnet"] == private["uuid"]
 
@@ -102,7 +93,7 @@ def test_service_nodeset_uses_customer_default_and_preserves_ownership(
     )
     body = nodeset(permitted, service, default_network={"project_id": str(customer)})
     node = replica(body)
-    port = node_ports(client, node)[0]
+    port = test_sdn_contract_api.node_ports(client, node)[0]
     network = compute.Network.objects.get_one(
         filters={"uuid": filters.EQ(port["network"])}
     )
@@ -127,30 +118,30 @@ def test_nodeset_pins_default_for_replacement_replicas(client):
     customer = uuid.uuid4()
     body = nodeset(client, uuid.uuid4(), default_network={"project_id": str(customer)})
     first = replica(body)
-    original = node_ports(client, first)[0]
+    original = test_sdn_contract_api.node_ports(client, first)[0]
     first.delete()
     with pytest.raises(exceptions.ConflictError):
-        client.delete(resource(client, "network", "subnets", original["subnet"]))
+        client.delete(test_sdn_contract_api.resource(client, "network", "subnets", original["subnet"]))
     network = compute.Network.objects.get_one(
         filters={"uuid": filters.EQ(original["network"])}
     )
     network.is_default = False
     network.update()
     second = replica(body)
-    assert node_ports(client, second)[0]["subnet"] == original["subnet"]
+    assert test_sdn_contract_api.node_ports(client, second)[0]["subnet"] == original["subnet"]
 
 
 def test_customer_flat_default_survives_compatibility_switch(client):
     customer = uuid.uuid4()
     config.CONF.set_override("legacy_flat_default", True, group="network")
     try:
-        existing = legacy_flat_port(customer)
+        existing = test_default_network.legacy_flat_port(customer)
         body = nodeset(
             client, uuid.uuid4(), default_network={"project_id": str(customer)}
         )
         config.CONF.set_override("legacy_flat_default", False, group="network")
         node = replica(body)
-        port = node_ports(client, node)[0]
+        port = test_sdn_contract_api.node_ports(client, node)[0]
         assert port["subnet"] == str(existing.subnet)
     finally:
         config.CONF.clear_override("legacy_flat_default", group="network")
@@ -158,7 +149,7 @@ def test_customer_flat_default_survives_compatibility_switch(client):
 
 def test_replica_security_group_is_bound_with_port(client):
     service = uuid.uuid4()
-    group = create(
+    group = test_sdn_contract_api.create(
         client, ("network", "catalog", "security_groups"), project_id=str(service)
     )
     body = nodeset(
@@ -170,7 +161,7 @@ def test_replica_security_group_is_bound_with_port(client):
         },
     )
     node = replica(body)
-    port = node_ports(client, node)[0]
+    port = test_sdn_contract_api.node_ports(client, node)[0]
     assert port["security_groups"] == [group["uuid"]]
     assert port["enforce_security_group"]
     bindings = catalog.PortSecurityGroup.objects.get_all(
@@ -178,7 +169,7 @@ def test_replica_security_group_is_bound_with_port(client):
     )
     assert len(bindings) == 1
     with pytest.raises(exceptions.ConflictError):
-        client.delete(resource(client, "network", "subnets", port["subnet"]))
+        client.delete(test_sdn_contract_api.resource(client, "network", "subnets", port["subnet"]))
 
 
 def test_direct_model_port_cannot_bypass_foreign_subnet_access(client):
@@ -196,7 +187,7 @@ def test_replica_cannot_substitute_another_subnet(client):
     node = parent.gen_nodes(project_id=nc.NODE_SET_PROJECT)[0]
     node.default_network = {"subnet": other["uuid"]}
     node.insert()
-    assert node_ports(client, node)[0]["subnet"] == private["uuid"]
+    assert test_sdn_contract_api.node_ports(client, node)[0]["subnet"] == private["uuid"]
 
 
 def test_customer_selector_cannot_name_another_customers_private_subnet(client):
@@ -224,7 +215,7 @@ def test_customer_node_cannot_inherit_foreign_nodeset_network(
         project_id=auth_test1_p1_user.project_id,
     )
     with pytest.raises(exceptions.NotFoundError):
-        create(
+        test_sdn_contract_api.create(
             scoped,
             ("compute", "nodes"),
             project_id=str(auth_test1_p1_user.project_id),
@@ -242,8 +233,8 @@ def test_customer_node_cannot_inherit_foreign_nodeset_network(
 def test_migration_pins_existing_nodesets_without_moving_ports(client):
     body = nodeset(client, uuid.uuid4())
     node = replica(body)
-    original = node_ports(client, node)[0]
-    path = Path(__file__).parents[5] / "migrations/0020-paas-networking-485e71.py"
+    original = test_sdn_contract_api.node_ports(client, node)[0]
+    path = pathlib.Path(__file__).parents[5] / "migrations/0020-paas-networking-485e71.py"
     spec = importlib.util.spec_from_file_location("paas_migration", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -252,7 +243,7 @@ def test_migration_pins_existing_nodesets_without_moving_ports(client):
         module.migration_step.upgrade(session)
     parent = compute.NodeSet.objects.get_one(filters={"uuid": filters.EQ(body["uuid"])})
     assert str(parent.network_subnet) == original["subnet"]
-    assert node_ports(client, node)[0]["uuid"] == original["uuid"]
+    assert test_sdn_contract_api.node_ports(client, node)[0]["uuid"] == original["uuid"]
 
 
 def test_missing_group_rolls_back_node_and_port(client):
@@ -291,7 +282,7 @@ def test_scoped_nodeset_update_keeps_project_boundary(
     body = nodeset(scoped, auth_test1_p1_user.project_id)
     with pytest.raises(exceptions.ForbiddenError):
         scoped.put(
-            resource(scoped, "compute", "sets", body["uuid"]),
+            test_sdn_contract_api.resource(scoped, "compute", "sets", body["uuid"]),
             json={"project_id": str(uuid.uuid4())},
         )
 
@@ -303,13 +294,13 @@ def test_network_subnet_observation_cannot_be_forged(
     limited = user_api_client(auth_test1_user, permissions=["compute.node_set.create"])
     body = nodeset(limited, uuid.UUID(int=0), network_subnet=private["uuid"])
     assert body.get("network_subnet") != private["uuid"]
-    assert node_ports(client, replica(body))[0]["subnet"] != private["uuid"]
+    assert test_sdn_contract_api.node_ports(client, replica(body))[0]["subnet"] != private["uuid"]
 
 
 def test_customer_flat_port_keeps_legacy_security_behavior(client):
     customer, service = uuid.uuid4(), uuid.uuid4()
-    previous = legacy_flat_port(customer)
-    group = create(
+    previous = test_default_network.legacy_flat_port(customer)
+    group = test_sdn_contract_api.create(
         client, ("network", "catalog", "security_groups"), project_id=str(service)
     )
     body = nodeset(
@@ -321,7 +312,7 @@ def test_customer_flat_port_keeps_legacy_security_behavior(client):
         },
     )
     node = replica(body)
-    port = node_ports(client, node)[0]
+    port = test_sdn_contract_api.node_ports(client, node)[0]
     assert port["subnet"] == str(previous.subnet)
     assert port["security_groups"] == []
     assert not port["enforce_security_group"]
@@ -359,10 +350,10 @@ def test_sdk_policy_and_nodeset_round_trip_through_core(client):
         (nodes, ("compute", "sets")),
     ):
         target = obj.to_ua_resource()
-        actual = client.post(collection(client, *path), json=target.value).json()
+        actual = client.post(test_sdn_contract_api.collection(client, *path), json=target.value).json()
         observed = ua_models.Resource.from_value(
             actual, target.kind, ua_utils.value_shape(target.value)
         )
         assert observed.hash == target.hash
     node = replica({"uuid": str(nodes.uuid)})
-    assert node_ports(client, node)[0]["security_groups"] == [str(group.uuid)]
+    assert test_sdn_contract_api.node_ports(client, node)[0]["security_groups"] == [str(group.uuid)]

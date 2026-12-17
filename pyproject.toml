@@ -212,7 +212,7 @@ CoreDNSCertificateCapabilityDriver = "exordos_core.agent.universal.drivers.secre
 package = true
 
 [tool.uv.sources]
-gcl-sdk = { git = "https://github.com/exordos/gcl_sdk.git", rev = "1e104e1ca2daba028d8301e4083516950e9754a6" }
+gcl-sdk = { git = "https://github.com/exordos/gcl_sdk.git", rev = "007b89507fbb2afa6a4471c563780c980ac66e9b" }
 exordos-python-lint = { git = "https://github.com/exordos/exordos_ci", rev = "5d0a26abee8ade9f73e1995cfb6604ea7c8ec86e" }
 
 [tool.mypy]

@@ -4,20 +4,20 @@
 # a copy at http://www.apache.org/licenses/LICENSE-2.0
 
 import json
-from pathlib import Path
+import pathlib
 import runpy
 import uuid
 
 from gcl_sdk.agents.universal import utils
 from gcl_sdk.agents.universal.dm import models as ua
-from gcl_sdk.agents.universal.drivers.pool import MetaPort
+from gcl_sdk.agents.universal.drivers import pool
 import pytest
 from restalchemy.common import contexts
 from restalchemy.dm import filters
 from restalchemy.storage.sql import engines
 
 from exordos_core.common import constants as c
-from exordos_core.compute.builders.pool import PoolBuilderService
+from exordos_core.compute.builders import pool as builders_pool
 from exordos_core.compute.pool.dm import models
 
 
@@ -103,7 +103,7 @@ def fetch_port(identifier):
 
 def test_port_changes_have_independent_targets_and_builder_lifecycle(topology):
     ids = topology
-    builder = PoolBuilderService(uuid=uuid.uuid4(), orch_client=None)
+    builder = builders_pool.PoolBuilderService(uuid=uuid.uuid4(), orch_client=None)
     port = fetch_port(ids["primary"])
     builder._instance_model = models.PoolPort
     builder._iteration_context = {
@@ -137,7 +137,7 @@ def test_port_changes_have_independent_targets_and_builder_lifecycle(topology):
     )
     assert target.value["mac"] == "52:54:00:ff:ff:ff"
     assert target.hash != original_hash
-    actual = MetaPort.from_ua_resource(target).to_ua_resource("pool_port")
+    actual = pool.MetaPort.from_ua_resource(target).to_ua_resource("pool_port")
     with contexts.Context().session_manager():
         builder._actualize_outdated_instance(fetch_port(port.uuid), target, actual)
     settled = ua.TargetResource.objects.get_one(
@@ -202,7 +202,7 @@ def test_primary_boot_port_keeps_uuid_and_mac_while_source_changes(topology):
 
 
 def test_ovs_backfill_preserves_explicit_values_and_migrates_machine_targets(user_api):
-    path = Path(__file__).parents[4] / "migrations/0019-network-sdn-9e41c7.py"
+    path = pathlib.Path(__file__).parents[4] / "migrations/0019-network-sdn-9e41c7.py"
     step = runpy.run_path(str(path))["migration_step"]
     pool_ids = [uuid.uuid4() for _ in range(5)]
     specs = [
@@ -229,14 +229,14 @@ def test_ovs_backfill_preserves_explicit_values_and_migrates_machine_targets(use
     target.save()
     with engines.engine_factory.get_engine().session_manager() as session:
         step.downgrade(session)
-        for identifier, spec in zip(pool_ids, specs):
+        for identifier, spec in zip(pool_ids, specs, strict=True):
             session.execute(
                 "INSERT INTO machine_pools (uuid,name,description,driver_spec,machine_type,status,updated_at) "
                 "VALUES (%s,'legacy','',%s::jsonb,'VM','ACTIVE','2000-01-01')",
                 (str(identifier), json.dumps(spec)),
             )
         step.upgrade(session)
-        for identifier, expected in zip(pool_ids, [False, False, True, False, None]):
+        for identifier, expected in zip(pool_ids, [False, False, True, False, None], strict=True):
             row = session.execute(
                 "SELECT driver_spec,updated_at FROM machine_pools WHERE uuid=%s",
                 (str(identifier),),
@@ -287,7 +287,7 @@ def test_boot_network_set_changes_update_targets_without_touching_the_machine(to
             "SELECT updated_at FROM machines WHERE uuid=%s", (str(ids["machine"]),)
         ).fetchone()["updated_at"]
     try:
-        builder = PoolBuilderService(uuid=uuid.uuid4(), orch_client=None)
+        builder = builders_pool.PoolBuilderService(uuid=uuid.uuid4(), orch_client=None)
         builder._instance_model = models.PoolPort
         builder._iteration_context = {
             "clause_filters": {
@@ -348,7 +348,7 @@ def test_boot_network_set_changes_update_targets_without_touching_the_machine(to
 
 def test_flat_machine_targets_survive_migration_roundtrip(topology):
     ids = topology
-    path = Path(__file__).parents[4] / "migrations/0019-network-sdn-9e41c7.py"
+    path = pathlib.Path(__file__).parents[4] / "migrations/0019-network-sdn-9e41c7.py"
     step = runpy.run_path(str(path))["migration_step"]
     value = {
         "uuid": str(ids["machine"]),
@@ -378,7 +378,7 @@ def test_flat_machine_targets_survive_migration_roundtrip(topology):
     pool_target.save()
     port = fetch_port(ids["primary"])
     port.to_ua_resource().save()
-    MetaPort.from_ua_resource(port.to_ua_resource()).to_ua_resource("pool_port").save()
+    pool.MetaPort.from_ua_resource(port.to_ua_resource()).to_ua_resource("pool_port").save()
     with engines.engine_factory.get_engine().session_manager() as session:
         session.execute(
             "UPDATE machine_pools SET driver_spec=%s::jsonb WHERE uuid=%s",

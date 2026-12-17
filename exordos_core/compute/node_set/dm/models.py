@@ -59,7 +59,7 @@ class NodeSet(compute_models.NodeSet):
         """Default unspecified cloud replica disks to durable Cinder storage."""
         subnet_id = self.network_subnet or (self.default_network or {}).get("subnet")
         if not subnet_id and (self.default_network or {}).get("network"):
-            from exordos_core.network.routed import parts
+            from exordos_core.network import routed
 
             network = compute_models.Network.objects.get_one_or_none(
                 filters={"uuid": filters.EQ(self.default_network["network"])}
@@ -69,7 +69,7 @@ class NodeSet(compute_models.NodeSet):
                 and network.driver_spec.get("driver") == "routed"
                 and any(
                     segment.definition["driver_spec"].get("driver") == "cloud"
-                    for segment in parts(network)
+                    for segment in routed.parts(network)
                 )
             ):
                 return (

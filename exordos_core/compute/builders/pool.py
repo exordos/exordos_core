@@ -26,8 +26,8 @@ from gcl_sdk.agents.universal.services import builder as sdk_builder
 from gcl_sdk.agents.universal.services import common as sdk_svc_common
 from restalchemy.dm import filters as dm_filters
 
+from exordos_core.cloud import bootstrap
 from exordos_core.common import features
-from exordos_core.cloud.bootstrap import agent_config
 from exordos_core.compute import constants as nc
 from exordos_core.compute.dm import models
 from exordos_core.compute.pool.dm import models as pool_models
@@ -317,13 +317,13 @@ class PoolBuilderService(sdk_builder.CollectionUniversalBuilderService):
         pool_machine = pool_models.PoolMachine.from_machine(machine, agent_uuid)
 
         if cloud:
-            from gcl_sdk.cloud.bootstrap import agent_user_data
+            from gcl_sdk.cloud import bootstrap as cloud_bootstrap
 
             key = ua_models.NodeEncryptionKey.get_or_create(machine.node.uuid)
-            pool_machine.user_data = agent_user_data(
+            pool_machine.user_data = cloud_bootstrap.agent_user_data(
                 machine.node.uuid,
                 key.private_key,
-                *agent_config(),
+                *bootstrap.agent_config(),
                 hostname=machine.node.hostname or machine.node.name,
             )
 

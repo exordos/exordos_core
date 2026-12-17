@@ -10,7 +10,7 @@ import netaddr
 import pytest
 
 from exordos_core.compute.dm import models
-from exordos_core.network.driver.flat import DHCPContext
+from exordos_core.network.driver import flat
 
 
 @pytest.mark.parametrize(
@@ -37,7 +37,7 @@ def test_old_context_is_rebuilt_from_current_database(tmp_path, legacy):
             }
         )
     )
-    assert DHCPContext.load_ctx(str(path)).is_empty()
+    assert flat.DHCPContext.load_ctx(str(path)).is_empty()
 
 
 def test_context_round_trip_omits_derived_port_fields(tmp_path):
@@ -49,7 +49,7 @@ def test_context_round_trip_omits_derived_port_fields(tmp_path):
         network=uuid.uuid4(),
         cidr=netaddr.IPNetwork("10.101.0.0/24"),
     )
-    context = DHCPContext(
+    context = flat.DHCPContext(
         "current", [subnet], collections.defaultdict(list, {port.subnet: [port]})
     )
     with (
@@ -61,7 +61,7 @@ def test_context_round_trip_omits_derived_port_fields(tmp_path):
         context.save_ctx(str(path))
         subnets.get_one_or_none.assert_not_called()
         security.get_all.assert_not_called()
-    restored = DHCPContext.load_ctx(str(path))
+    restored = flat.DHCPContext.load_ctx(str(path))
     assert restored.subnets[0].uuid == subnet.uuid
     assert restored.subnets[0].routers is None
     assert restored.subnets[0].dns_servers is None

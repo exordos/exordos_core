@@ -133,18 +133,18 @@ class _SecurityCompilationMixin:
 
     @staticmethod
     def _port_security_groups(port):
-        from exordos_core.network.views import port_security_groups
+        from exordos_core.network import views
 
         return common._comparison_read(
             ("security-groups", str(port.uuid)),
-            lambda: port_security_groups([port])[port.uuid],
+            lambda: views.port_security_groups([port])[port.uuid],
         )
 
     @staticmethod
     def _security_group_rules(group):
-        from exordos_core.network.views import security_group_rules
+        from exordos_core.network import views
 
-        return security_group_rules([group])[group]
+        return views.security_group_rules([group])[group]
 
     def _compile_identity(
         self, port: models.Port, subnet: tp.Optional[models.Subnet], seed: bool = True
@@ -208,7 +208,7 @@ class _SecurityCompilationMixin:
         for sg_uuid in sg_uuids:
             sg = common._comparison_read(
                 ("security-group", str(sg_uuid)),
-                lambda: net_api_models.SecurityGroup.objects.get_one_or_none(
+                lambda sg_uuid=sg_uuid: net_api_models.SecurityGroup.objects.get_one_or_none(
                     filters={"uuid": dm_filters.EQ(sg_uuid)}
                 ),
             )
@@ -224,16 +224,16 @@ class _SecurityCompilationMixin:
                 continue
             source_rules = common._comparison_read(
                 ("rules", str(sg_uuid)),
-                lambda: self._security_group_rules(sg_uuid),
+                lambda sg_uuid=sg_uuid: self._security_group_rules(sg_uuid),
             )
             network = getattr(self, "_network", None)
             if isinstance(getattr(network, "owner_network", None), sys_uuid.UUID) or (
                 isinstance(getattr(network, "driver_state", None), dict)
                 and network.driver_state.get("routed_segments")
             ):
-                from exordos_core.network.routed import expand_security_rules
+                from exordos_core.network import routed
 
-                source_rules = expand_security_rules(port, source_rules)
+                source_rules = routed.expand_security_rules(port, source_rules)
             for rule in source_rules:
                 rules.append(
                     self._compile_rule(

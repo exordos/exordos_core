@@ -20,9 +20,8 @@ declared on its own would be a value that silently never arrives, so the
 two must still name the same fields.
 """
 
-import pytest
-
 from gcl_sdk.paas.dm import evpn as dp_models
+import pytest
 
 from exordos_core.network.evpn.dm import models as cp_models
 

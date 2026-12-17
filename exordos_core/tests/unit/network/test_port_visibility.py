@@ -30,7 +30,6 @@ import pytest
 from exordos_core.compute import constants as nc
 from exordos_core.user_api.network.api import controllers
 
-
 TENANT = sys_uuid.uuid4()
 SERVICE = sys_uuid.uuid4()
 

@@ -10,7 +10,7 @@ from restalchemy.dm import properties
 from restalchemy.dm import types
 from restalchemy.dm import types_dynamic
 
-from exordos_core.common.exceptions import ValidateException
+from exordos_core.common import exceptions
 
 
 class AbstractConnectionSpec(types_dynamic.AbstractKindModel, models.SimpleViewMixin):
@@ -73,7 +73,7 @@ class OpenStackConnectionSpec(AbstractConnectionSpec):
                 interface=self.interface,
             )
         except ValueError as error:
-            raise ValidateException(err=str(error)) from None
+            raise exceptions.ValidateException(err=str(error)) from None
 
     def validate_config(self, connection):
         self.driver_config(connection)
@@ -90,7 +90,7 @@ class OpenStackConnectionSpec(AbstractConnectionSpec):
                 raise ValueError("A project-scoped credential is required")
             return {"project_id": project}
         except Exception:
-            raise ValidateException(
+            raise exceptions.ValidateException(
                 err="Unable to authenticate a project-scoped OpenStack credential"
             ) from None
 
@@ -121,10 +121,10 @@ class CoreHypervisorSpec(AbstractConnectionSpec):
     auth = properties.property(types.Dict(), required=True)
 
     def driver_config(self, connection):
-        from gcl_sdk.cloud.drivers.core import CoreConfig
+        from gcl_sdk.cloud.drivers import core
 
         try:
-            return CoreConfig(
+            return core.CoreConfig(
                 connection,
                 self.api_url,
                 self.project_id,
@@ -132,20 +132,20 @@ class CoreHypervisorSpec(AbstractConnectionSpec):
                 self.auth,
             )
         except ValueError as error:
-            raise ValidateException(err=str(error)) from None
+            raise exceptions.ValidateException(err=str(error)) from None
 
     def validate_config(self, connection):
         self.driver_config(connection)
 
     def load_driver(self, connection):
-        from gcl_sdk.cloud.drivers.core import CoreDriver
+        from gcl_sdk.cloud.drivers import core
 
-        return CoreDriver(self.driver_config(connection))
+        return core.CoreDriver(self.driver_config(connection))
 
     def authenticate(self, connection):
         try:
             return self.load_driver(connection).authenticate()
         except Exception:
-            raise ValidateException(
+            raise exceptions.ValidateException(
                 err="Unable to authenticate the remote Core project"
             ) from None

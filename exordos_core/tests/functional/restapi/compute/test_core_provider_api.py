@@ -5,33 +5,24 @@
 # http://www.apache.org/licenses/LICENSE-2.0
 
 import json
-from types import SimpleNamespace
+import types
 import uuid
 
 from bazooka import exceptions
 import pytest
 from restalchemy.dm import filters
 
-from exordos_core.cloud.specs import CoreHypervisorSpec
+from exordos_core.cloud import specs
 from exordos_core.compute.dm import models
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import (
-    collection,
-)
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import (
-    create as _create,
-)
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import resource
-from exordos_core.tests.functional.restapi.network.test_subnet_placement import (
-    client as client,
-)
-from exordos_core.tests.functional.restapi.network.test_subnet_placement import local
-from exordos_core.tests.functional.restapi.network.test_subnet_placement import network
-from exordos_core.tests.functional.restapi.network.test_subnet_placement import subnet
+from exordos_core.tests.functional.restapi.network import test_sdn_contract_api
+from exordos_core.tests.functional.restapi.network import test_subnet_placement
+
+client = test_subnet_placement.client
 
 
 def create(*args, **kwargs):
     try:
-        return _create(*args, **kwargs)
+        return test_sdn_contract_api.create(*args, **kwargs)
     except exceptions.BadRequestError as error:
         pytest.fail(error.cause.response.text)
 
@@ -54,19 +45,19 @@ def test_remote_core_credentials_remain_on_controller(client):
     stored = models.MachinePool.objects.get_one(
         filters={"uuid": filters.EQ(value["uuid"])}
     )
-    assert isinstance(stored.driver_spec, CoreHypervisorSpec)
+    assert isinstance(stored.driver_spec, specs.CoreHypervisorSpec)
     assert stored.driver_spec.auth["password"] == "provider-secret"
-    from exordos_core.compute.pool.dm.models import Pool
+    from exordos_core.compute.pool.dm import models as dm_models
 
-    projection = Pool.objects.get_one(filters={"uuid": filters.EQ(value["uuid"])})
+    projection = dm_models.Pool.objects.get_one(filters={"uuid": filters.EQ(value["uuid"])})
     assert "provider-secret" not in str(projection.get_ua_all_and_target_values())
 
 
 @pytest.fixture
 def reserved(client):
-    host = local(client)
-    root = network(client)
-    segment = subnet(client, root, host)
+    host = test_subnet_placement.local(client)
+    root = test_subnet_placement.network(client)
+    segment = test_subnet_placement.subnet(client, root, host)
     port = create(client, ("network", "ports"), subnet=segment["uuid"])
     return client, root, port
 
@@ -88,27 +79,26 @@ def node_body(root, ports):
 
 @pytest.fixture
 def provider_machine(reserved):
+    from gcl_sdk.agents.universal.drivers import core_pool
     from gcl_sdk.agents.universal.drivers import pool
-    from gcl_sdk.agents.universal.drivers.core_pool import CorePoolDriver
-    from gcl_sdk.clients.http.base import CollectionBaseClient
-    from gcl_sdk.cloud.drivers.core import CoreConfig
-    from gcl_sdk.cloud.drivers.core import CoreDriver
+    from gcl_sdk.clients.http import base
+    from gcl_sdk.cloud.drivers import core
 
     client, root, port = reserved
     connection, upstream, pool_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    api_url = collection(client, "compute", "nodes").split("/v1/")[0]
-    remote = CoreDriver(
-        CoreConfig(
+    api_url = test_sdn_contract_api.collection(client, "compute", "nodes").split("/v1/")[0]
+    remote = core.CoreDriver(
+        core.CoreConfig(
             connection,
             api_url,
             uuid.UUID(root["project_id"]),
             (uuid.uuid4(),),
             {"username": "unused", "password": "unused"},
         ),
-        client=CollectionBaseClient(
+        client=base.CollectionBaseClient(
             api_url,
             http_client=client,
-            auth=SimpleNamespace(get_auth_header=lambda: {}, authenticate=lambda: None),
+            auth=types.SimpleNamespace(get_auth_header=lambda: {}, authenticate=lambda: None),
         ),
     )
     machine = pool.Machine(
@@ -134,7 +124,7 @@ def provider_machine(reserved):
         },
     )
     node = create(client, ("compute", "nodes"), **body)
-    adapter = CorePoolDriver(
+    adapter = core_pool.CorePoolDriver(
         pool.MachinePool(
             uuid=pool_id, driver_spec=pool.CloudPoolDriverSpec(connection=connection)
         ),
@@ -145,17 +135,17 @@ def provider_machine(reserved):
 
 def test_bootstrap_cannot_be_deleted_separately_from_its_node(provider_machine):
     from exordos_core.cloud import core_links
-    from exordos_core.config.dm.models import Config
+    from exordos_core.config.dm import models as config_models
 
     client, node, config_id, remote, adapter = provider_machine
     assert len(adapter.list_machines()) == 1
     with pytest.raises(exceptions.ConflictError):
-        client.delete(resource(client, "config", "configs", str(config_id)))
+        client.delete(test_sdn_contract_api.resource(client, "config", "configs", str(config_id)))
     assert len(adapter.list_machines()) == 1
-    assert core_links.gateways(remote, SimpleNamespace(uuid=uuid.uuid4())) == []
-    client.delete(resource(client, "compute", "nodes", node["uuid"]))
+    assert core_links.gateways(remote, types.SimpleNamespace(uuid=uuid.uuid4())) == []
+    client.delete(test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"]))
     assert (
-        Config.objects.get_one_or_none(filters={"uuid": filters.EQ(config_id)}) is None
+        config_models.Config.objects.get_one_or_none(filters={"uuid": filters.EQ(config_id)}) is None
     )
 
 
@@ -173,7 +163,7 @@ def test_bootstrap_cannot_be_deleted_separately_from_its_node(provider_machine):
 def test_bootstrap_cannot_be_updated_through_config_api(provider_machine, updates):
     client, _, config_id, _, adapter = provider_machine
     with pytest.raises(exceptions.ConflictError) as error:
-        client.put(resource(client, "config", "configs", str(config_id)), json=updates)
+        client.put(test_sdn_contract_api.resource(client, "config", "configs", str(config_id)), json=updates)
     assert "private-key-sentinel" not in error.value.cause.response.text
     assert len(adapter.list_machines()) == 1
 
@@ -184,7 +174,7 @@ def test_bootstrap_restrictions_preserve_config_permissions(
 ):
     _, _, identity, _, adapter = provider_machine
     reader = user_api_client(auth_test1_user, permissions=["config.config.read"])
-    path = resource(reader, "config", "configs", str(identity))
+    path = test_sdn_contract_api.resource(reader, "config", "configs", str(identity))
     assert reader.get(path).status_code == 200
     with pytest.raises(exceptions.ForbiddenError):
         if operation == "update":
@@ -199,7 +189,7 @@ def test_config_update_permission_does_not_require_read(
 ):
     client, node, identity, _, adapter = provider_machine
     ordinary = client.post(
-        collection(client, "config", "configs"),
+        test_sdn_contract_api.collection(client, "config", "configs"),
         json={
             "project_id": node["project_id"],
             "path": "/tmp/ordinary-config",
@@ -208,7 +198,7 @@ def test_config_update_permission_does_not_require_read(
         },
     ).json()
     writer = user_api_client(auth_test1_user, permissions=["config.config.update"])
-    path = resource(writer, "config", "configs", ordinary["uuid"])
+    path = test_sdn_contract_api.resource(writer, "config", "configs", ordinary["uuid"])
     with pytest.raises(exceptions.ForbiddenError):
         writer.get(path)
     updated = writer.put(path, json={"body": {"kind": "text", "content": "updated"}})
@@ -216,7 +206,7 @@ def test_config_update_permission_does_not_require_read(
     assert updated.json()["body"]["content"] == "updated"
     with pytest.raises(exceptions.ConflictError):
         writer.put(
-            resource(writer, "config", "configs", str(identity)),
+            test_sdn_contract_api.resource(writer, "config", "configs", str(identity)),
             json={"name": "changed"},
         )
     assert len(adapter.list_machines()) == 1
@@ -252,22 +242,22 @@ def test_bootstrap_is_protected_on_direct_model_writes(provider_machine, operati
 
 
 def test_bootstrap_status_can_advance_and_orphan_can_be_collected(provider_machine):
-    from exordos_core.config.dm.models import Config
-    from exordos_core.config.service import ConfigServiceBuilder
+    from exordos_core.config import service
+    from exordos_core.config.dm import models as config_models
 
     _, node, identity, _, _ = provider_machine
-    config = Config.objects.get_one(filters={"uuid": filters.EQ(identity)})
+    config = config_models.Config.objects.get_one(filters={"uuid": filters.EQ(identity)})
     config.status = "IN_PROGRESS"
     config.update()
     config.update(force=True)
     assert (
-        Config.objects.get_one(filters={"uuid": filters.EQ(identity)}).status
+        config_models.Config.objects.get_one(filters={"uuid": filters.EQ(identity)}).status
         == "IN_PROGRESS"
     )
     models.Node.objects.get_one(filters={"uuid": filters.EQ(node["uuid"])}).delete()
-    ConfigServiceBuilder()._actualize_new_config(config, [])
+    service.ConfigServiceBuilder()._actualize_new_config(config, [])
     assert (
-        Config.objects.get_one_or_none(filters={"uuid": filters.EQ(identity)}) is None
+        config_models.Config.objects.get_one_or_none(filters={"uuid": filters.EQ(identity)}) is None
     )
 
 
@@ -275,7 +265,7 @@ def test_node_creation_claims_reserved_ports_atomically(reserved):
     client, root, port = reserved
     node = create(client, ("compute", "nodes"), **node_body(root, [port["uuid"]]))
     ports = client.get(
-        collection(client, "network", "ports"), params={"node": node["uuid"]}
+        test_sdn_contract_api.collection(client, "network", "ports"), params={"node": node["uuid"]}
     ).json()
     assert len(ports) == 1
     assert ports[0]["uuid"] == port["uuid"]
@@ -284,7 +274,7 @@ def test_node_creation_claims_reserved_ports_atomically(reserved):
 
 
 def test_bootstrap_and_node_share_creation_and_cleanup_transaction(reserved):
-    from exordos_core.config.dm.models import Config
+    from exordos_core.config.dm import models as config_models
 
     client, root, port = reserved
     body = node_body(root, [port["uuid"]])
@@ -296,42 +286,42 @@ def test_bootstrap_and_node_share_creation_and_cleanup_transaction(reserved):
     }
     node = create(client, ("compute", "nodes"), **body)
     key = uuid.uuid5(uuid.UUID(node["uuid"]), "provider-bootstrap")
-    config = Config.objects.get_one(filters={"uuid": filters.EQ(key)})
+    config = config_models.Config.objects.get_one(filters={"uuid": filters.EQ(key)})
     assert config.target.node == uuid.UUID(node["uuid"])
     assert config.mode == "0600"
     assert config.body.content == "private-bootstrap-sentinel"
     assert "private-bootstrap-sentinel" not in str(node)
     assert (
         "private-bootstrap-sentinel"
-        not in client.get(resource(client, "compute", "nodes", node["uuid"])).text
+        not in client.get(test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"])).text
     )
     assert (
         "private-bootstrap-sentinel"
-        not in client.get(resource(client, "config", "configs", str(key))).text
+        not in client.get(test_sdn_contract_api.resource(client, "config", "configs", str(key))).text
     )
     assert (
         "private-bootstrap-sentinel"
-        not in client.get(collection(client, "config", "configs")).text
+        not in client.get(test_sdn_contract_api.collection(client, "config", "configs")).text
     )
-    client.delete(resource(client, "compute", "nodes", node["uuid"]))
-    assert Config.objects.get_one_or_none(filters={"uuid": filters.EQ(key)}) is None
+    client.delete(test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"]))
+    assert config_models.Config.objects.get_one_or_none(filters={"uuid": filters.EQ(key)}) is None
 
 
 def test_claiming_attached_port_rolls_back_new_node(reserved):
     client, root, port = reserved
     create(client, ("compute", "nodes"), **node_body(root, [port["uuid"]]))
-    before = client.get(collection(client, "compute", "nodes")).json()
+    before = client.get(test_sdn_contract_api.collection(client, "compute", "nodes")).json()
     with pytest.raises(exceptions.ConflictError):
         create(client, ("compute", "nodes"), **node_body(root, [port["uuid"]]))
-    assert client.get(collection(client, "compute", "nodes")).json() == before
+    assert client.get(test_sdn_contract_api.collection(client, "compute", "nodes")).json() == before
 
 
 def test_claiming_foreign_project_port_is_rejected_without_mutation(reserved):
     client, root, port = reserved
     foreign = str(uuid.uuid4())
-    host = local(client, project_id=foreign)
-    foreign_root = network(client, project_id=foreign, name="foreign")
-    foreign_subnet = subnet(client, foreign_root, host, project_id=foreign)
+    host = test_subnet_placement.local(client, project_id=foreign)
+    foreign_root = test_subnet_placement.network(client, project_id=foreign, name="foreign")
+    foreign_subnet = test_subnet_placement.subnet(client, foreign_root, host, project_id=foreign)
     port = create(
         client, ("network", "ports"), subnet=foreign_subnet["uuid"], project_id=foreign
     )
@@ -345,9 +335,9 @@ def test_claiming_foreign_project_port_is_rejected_without_mutation(reserved):
 
 def test_node_can_claim_secondary_port_from_another_logical_network(reserved):
     client, root, primary = reserved
-    host = local(client)
+    host = test_subnet_placement.local(client)
     other = create(client, ("network", "networks"), cidr="10.82.0.0/16")
-    other_subnet = subnet(client, other, host)
+    other_subnet = test_subnet_placement.subnet(client, other, host)
     secondary = create(client, ("network", "ports"), subnet=other_subnet["uuid"])
     node = create(
         client,
@@ -355,7 +345,7 @@ def test_node_can_claim_secondary_port_from_another_logical_network(reserved):
         **node_body(root, [primary["uuid"], secondary["uuid"]]),
     )
     observed = client.get(
-        collection(client, "network", "ports"), params={"node": node["uuid"]}
+        test_sdn_contract_api.collection(client, "network", "ports"), params={"node": node["uuid"]}
     ).json()
     assert {(p["uuid"], p["index"]) for p in observed} == {
         (primary["uuid"], 0),
@@ -364,14 +354,14 @@ def test_node_can_claim_secondary_port_from_another_logical_network(reserved):
 
 
 def test_unrelated_config_with_reserved_uuid_does_not_block_node_delete(reserved):
-    from exordos_core.config.dm.models import Config
+    from exordos_core.config.dm import models as config_models
 
     client, root, port = reserved
     node = create(client, ("compute", "nodes"), **node_body(root, [port["uuid"]]))
     identity = uuid.uuid5(uuid.UUID(node["uuid"]), "provider-bootstrap")
     unrelated_target = uuid.uuid4()
     client.post(
-        collection(client, "config", "configs"),
+        test_sdn_contract_api.collection(client, "config", "configs"),
         json={
             "uuid": str(identity),
             "project_id": root["project_id"],
@@ -380,12 +370,12 @@ def test_unrelated_config_with_reserved_uuid_does_not_block_node_delete(reserved
             "body": {"kind": "text", "content": "unrelated"},
         },
     )
-    client.delete(resource(client, "compute", "nodes", node["uuid"]))
+    client.delete(test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"]))
     assert (
-        Config.objects.get_one(filters={"uuid": filters.EQ(identity)}).target.node
+        config_models.Config.objects.get_one(filters={"uuid": filters.EQ(identity)}).target.node
         == unrelated_target
     )
-    path = resource(client, "config", "configs", str(identity))
+    path = test_sdn_contract_api.resource(client, "config", "configs", str(identity))
     assert (
         client.put(
             path, json={"body": {"kind": "text", "content": "updated"}}
@@ -400,13 +390,13 @@ def test_invalid_bootstrap_does_not_echo_content_in_error(reserved):
     body = node_body(root, [port["uuid"]])
     body["bootstrap"] = "private-bootstrap-sentinel"
     with pytest.raises(exceptions.BadRequestError) as error:
-        _create(client, ("compute", "nodes"), **body)
+        test_sdn_contract_api.create(client, ("compute", "nodes"), **body)
     assert "private-bootstrap-sentinel" not in error.value.cause.response.text
 
 
 def test_bootstrap_delete_authorization_rolls_back_node_and_config(reserved):
-    from exordos_core.config.dm.models import Config
-    from exordos_core.user_api.compute.dm.models import Node
+    from exordos_core.config.dm import models as config_models
+    from exordos_core.user_api.compute.dm import models as compute_dm_models
 
     client, root, port = reserved
     body = node_body(root, [port["uuid"]])
@@ -417,7 +407,7 @@ def test_bootstrap_delete_authorization_rolls_back_node_and_config(reserved):
         "command": "/usr/bin/python3 /root/provider.py",
     }
     created = create(client, ("compute", "nodes"), **body)
-    node = Node.objects.get_one(filters={"uuid": filters.EQ(created["uuid"])})
+    node = compute_dm_models.Node.objects.get_one(filters={"uuid": filters.EQ(created["uuid"])})
     config = uuid.uuid5(node.uuid, "provider-bootstrap")
 
     def denied():
@@ -425,11 +415,26 @@ def test_bootstrap_delete_authorization_rolls_back_node_and_config(reserved):
 
     with pytest.raises(PermissionError):
         node.delete(authorize_bootstrap=denied)
-    assert Config.objects.get_one(filters={"uuid": filters.EQ(config)}) is not None
-    assert Node.objects.get_one(filters={"uuid": filters.EQ(node.uuid)}) is not None
+    assert config_models.Config.objects.get_one(filters={"uuid": filters.EQ(config)}) is not None
+    assert compute_dm_models.Node.objects.get_one(filters={"uuid": filters.EQ(node.uuid)}) is not None
     assert (
         models.Port.objects.get_one(filters={"uuid": filters.EQ(port["uuid"])}).node
         == node.uuid
     )
-    client.delete(resource(client, "compute", "nodes", created["uuid"]))
-    assert Config.objects.get_one_or_none(filters={"uuid": filters.EQ(config)}) is None
+    client.delete(test_sdn_contract_api.resource(client, "compute", "nodes", created["uuid"]))
+    assert config_models.Config.objects.get_one_or_none(filters={"uuid": filters.EQ(config)}) is None
+
+
+def test_pool_inventory_reads_project_collections(provider_machine, monkeypatch):
+    client, node, _, remote, adapter = provider_machine
+    monkeypatch.setattr(remote, "hypervisors", lambda: [])
+    disk = create(client, ("compute", "volumes"), name="extra", size=8)
+    client.post(
+        client.build_resource_uri(
+            ["compute", "volumes", disk["uuid"], "actions", "attach", "invoke"]
+        ),
+        json={"node": node["uuid"]},
+    )
+    assert disk["uuid"] in remote.volumes_by_node()[node["uuid"]]
+    _, _, machines, _ = adapter.list_pool_resources()
+    assert [vm.uuid for vm, _ in machines] == [remote.identity("node", node)]

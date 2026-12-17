@@ -191,10 +191,13 @@ class NetworkService(basic.BasicService):
             for u in target_ports.keys() - actual_ports.keys()
         )
         try:
+            driver.sync_reservations(actual_subnet)
             if ports:
                 ports = driver.create_ports(ports)
         except Exception:
-            LOG.exception("Error creating ports: %s", ports)
+            LOG.exception(
+                "Error reserving IPs or creating ports in subnet %s", actual_subnet.uuid
+            )
             ports = tuple()
 
         for p in ports:
@@ -333,6 +336,6 @@ class NetworkService(basic.BasicService):
                             self._actualize_network(driver, net_subnet_map)
                 except Exception:
                     LOG.exception("Error actualizing network %s", network.uuid)
-            from exordos_core.network.routed import reconcile_all
+            from exordos_core.network import routed
 
-            reconcile_all(network_map)
+            routed.reconcile_all(network_map)

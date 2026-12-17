@@ -4,7 +4,7 @@
 # You may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
 
 import configparser
-from pathlib import Path
+import pathlib
 
 import pytest
 
@@ -28,7 +28,7 @@ def test_new_install_disables_compatibility_and_upgrade_preserves_config(
     if persisted_text is not None:
         persisted.write_text(persisted_text)
     destination = tmp_path / "core.conf"
-    template = Path(__file__).parents[4] / "etc/exordos_core/exordos_core.conf.j2"
+    template = pathlib.Path(__file__).parents[4] / "etc/exordos_core/exordos_core.conf.j2"
     bootstrap_templates._render_or_restore_template(
         str(template), str(destination), str(persisted), {"boot_ip": "10.20.0.2"}
     )

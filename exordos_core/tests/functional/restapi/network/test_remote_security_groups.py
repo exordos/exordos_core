@@ -3,7 +3,7 @@
 # you may not use this file except in compliance with the License.
 # You may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent import futures
 import uuid
 
 from bazooka import exceptions
@@ -12,8 +12,7 @@ from restalchemy.dm import filters
 
 from exordos_core.compute.dm import models as compute
 from exordos_core.network.driver import evpn
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import create
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import resource
+from exordos_core.tests.functional.restapi.network import test_sdn_contract_api
 from exordos_core.user_api.network.dm import models as catalog
 
 
@@ -24,11 +23,11 @@ def client(user_api_client, auth_user_admin, user_api):
 
 
 def group(client, **kwargs):
-    return create(client, ("network", "catalog", "security_groups"), **kwargs)
+    return test_sdn_contract_api.create(client, ("network", "catalog", "security_groups"), **kwargs)
 
 
 def rule(client, target, source, **kwargs):
-    return create(
+    return test_sdn_contract_api.create(
         client,
         ("network", "catalog", "security_group_rules"),
         security_group=target["uuid"],
@@ -41,11 +40,11 @@ def rule(client, target, source, **kwargs):
 
 
 def port(client):
-    return create(client, ("network", "ports"))
+    return test_sdn_contract_api.create(client, ("network", "ports"))
 
 
 def bind(client, port, group):
-    return create(
+    return test_sdn_contract_api.create(
         client,
         ("network", "port_security_groups"),
         port=port["uuid"],
@@ -76,10 +75,10 @@ def test_self_reference_and_membership_changes(client):
     assert compile_port(second) == (mark, rules)
     with pytest.raises(exceptions.ConflictError):
         client.delete(
-            resource(client, "network", "catalog", "security_groups", sg["uuid"])
+            test_sdn_contract_api.resource(client, "network", "catalog", "security_groups", sg["uuid"])
         )
     client.delete(
-        resource(client, "network", "port_security_groups", first_link["uuid"])
+        test_sdn_contract_api.resource(client, "network", "port_security_groups", first_link["uuid"])
     )
     assert compile_port(first) == (0, [])
     assert compile_port(second) == (mark, rules)
@@ -87,16 +86,16 @@ def test_self_reference_and_membership_changes(client):
 
 def test_same_sg_has_independent_stable_bits_per_network(client):
     first = port(client)
-    other_network = create(
+    other_network = test_sdn_contract_api.create(
         client, ("network", "networks"), driver_spec={"driver": "ovs_evpn"}
     )
-    other_subnet = create(
+    other_subnet = test_sdn_contract_api.create(
         client,
         ("network", "subnets"),
         network=other_network["uuid"],
         cidr="10.128.0.0/20",
     )
-    second = create(client, ("network", "ports"), subnet=other_subnet["uuid"])
+    second = test_sdn_contract_api.create(client, ("network", "ports"), subnet=other_subnet["uuid"])
     sg, filler = group(client), group(client)
     catalog.SecurityGroupIdentity.ensure(
         uuid.UUID(other_network["uuid"]), uuid.UUID(filler["uuid"])
@@ -111,7 +110,7 @@ def test_same_sg_has_independent_stable_bits_per_network(client):
     assert second_rules[0]["remote_identity"] == second_mark
     assert compile_port(first) == (first_mark, first_rules)
     client.delete(
-        resource(client, "network", "catalog", "security_groups", filler["uuid"])
+        test_sdn_contract_api.resource(client, "network", "catalog", "security_groups", filler["uuid"])
     )
     assert compile_port(second) == (second_mark, second_rules)
     assert "network" not in sg
@@ -171,11 +170,11 @@ def test_reference_validation_and_delete_guard(client):
         rule(client, own, {"uuid": str(uuid.uuid4())})
     source = group(client)
     declaration = rule(client, own, source)
-    url = resource(client, "network", "catalog", "security_groups", source["uuid"])
+    url = test_sdn_contract_api.resource(client, "network", "catalog", "security_groups", source["uuid"])
     with pytest.raises(exceptions.ConflictError):
         client.delete(url)
     client.delete(
-        resource(
+        test_sdn_contract_api.resource(
             client, "network", "catalog", "security_group_rules", declaration["uuid"]
         )
     )
@@ -191,7 +190,7 @@ def test_parallel_assignments_are_unique_and_idempotent(client):
             uuid.UUID(guest["network"]), uuid.UUID(source["uuid"])
         ).identity
 
-    with ThreadPoolExecutor(max_workers=4) as workers:
+    with futures.ThreadPoolExecutor(max_workers=4) as workers:
         identities = list(workers.map(allocate, groups + groups))
     assert len(set(identities)) == 4
     assert identities[:4] == identities[4:]
@@ -222,6 +221,6 @@ def test_concurrent_mutual_references_do_not_deadlock(client, monkeypatch):
             remote_group_id=uuid.UUID(source["uuid"]),
         ).insert()
 
-    with ThreadPoolExecutor(max_workers=2) as workers:
+    with futures.ThreadPoolExecutor(max_workers=2) as workers:
         list(workers.map(insert, [(first, second), (second, first)]))
     assert len(catalog.SecurityGroupIdentity.objects.get_all()) == 2

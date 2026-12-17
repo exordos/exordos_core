@@ -21,8 +21,8 @@ from restalchemy.dm import relationships
 from restalchemy.dm import types
 from restalchemy.storage import exceptions
 
+from exordos_core.common import exceptions as common_exceptions
 from exordos_core.common.dm import models as common_models
-from exordos_core.common.exceptions import ValidateException
 from exordos_core.compute.dm import models
 
 
@@ -45,22 +45,22 @@ class Node(common_models.CustomPropertiesMixin, models.Node):
             set(self.bootstrap) != {"description", "path", "content", "command"}
             or any(not isinstance(v, str) for v in self.bootstrap.values())
         ):
-            raise ValidateException(err="Invalid bootstrap configuration")
+            raise common_exceptions.ValidateException(err="Invalid bootstrap configuration")
 
     def insert(self, session=None):
-        from exordos_core.network.contracts import atomic_session
-        from exordos_core.network.routed import requested_network
+        from exordos_core.network import contracts
+        from exordos_core.network import routed
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             attached = []
             if self.ports:
                 if len(set(self.ports)) != len(self.ports):
-                    raise ValidateException(err="Ports must be distinct")
-                network = requested_network(
+                    raise common_exceptions.ValidateException(err="Ports must be distinct")
+                network = routed.requested_network(
                     self.default_network, self.project_id, current
                 )
                 if network is None:
-                    raise ValidateException(
+                    raise common_exceptions.ValidateException(
                         err="Existing ports require a logical network"
                     )
                 for index, identity in enumerate(self.ports):
@@ -75,12 +75,9 @@ class Node(common_models.CustomPropertiesMixin, models.Node):
                     subnet = models.Subnet.objects.get_one(
                         filters={"uuid": filters.EQ(port.subnet)}, session=current
                     )
-                    local_network = models.Network.objects.get_one(
-                        filters={"uuid": filters.EQ(subnet.network)}, session=current
-                    )
                     if port.node is not None or (
                         index == 0
-                        and str(local_network.owner_network or local_network.uuid)
+                        and str(subnet.logical_network or subnet.network)
                         != str(network.uuid)
                     ):
                         raise exceptions.ConflictRecords(
@@ -93,9 +90,9 @@ class Node(common_models.CustomPropertiesMixin, models.Node):
                 port.node, port.owner_node, port.index = self.uuid, self.uuid, index
                 port.update(session=current)
             if self.bootstrap:
-                from exordos_core.config.dm.models import Config
+                from exordos_core.config.dm import models as dm_models
 
-                Config.restore_from_simple_view(
+                dm_models.Config.restore_from_simple_view(
                     uuid=str(uuid.uuid5(self.uuid, "provider-bootstrap")),
                     project_id=str(self.project_id),
                     name="provider-bootstrap",
@@ -109,11 +106,11 @@ class Node(common_models.CustomPropertiesMixin, models.Node):
             return result
 
     def delete(self, session=None, authorize_bootstrap=None):
-        from exordos_core.config.dm.models import Config
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.config.dm import models as dm_models
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as current:
-            bootstrap = Config.objects.get_one_or_none(
+        with contracts.atomic_session(self._get_engine(), session) as current:
+            bootstrap = dm_models.Config.objects.get_one_or_none(
                 filters={
                     "uuid": filters.EQ(uuid.uuid5(self.uuid, "provider-bootstrap")),
                     "project_id": filters.EQ(self.project_id),

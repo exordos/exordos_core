@@ -5,20 +5,20 @@
 # http://www.apache.org/licenses/LICENSE-2.0
 
 import contextlib
-from types import SimpleNamespace
+import types
 from unittest import mock
 import uuid
 
 import pytest
 
 from exordos_core.network import routed
-from exordos_core.tests.unit.network.test_cloud_security_groups import (
-    topology as topology,
-)
+from exordos_core.tests.unit.network import test_cloud_security_groups
+
+topology = test_cloud_security_groups.topology
 
 
 def test_native_logical_segment_does_not_request_neutron_router():
-    network = SimpleNamespace(
+    network = types.SimpleNamespace(
         owner_network=uuid.uuid4(), driver_spec={"driver": "ovs_evpn"}
     )
     with mock.patch.object(routed, "owner") as owner:
@@ -28,14 +28,14 @@ def test_native_logical_segment_does_not_request_neutron_router():
 
 @pytest.mark.parametrize("port_security", [True, False])
 def test_remote_security_groups_do_not_depend_on_anti_spoofing(port_security):
-    from exordos_core.network.driver.core import CoreNetworkDriver
+    from exordos_core.network.driver import core
 
-    driver = object.__new__(CoreNetworkDriver)
+    driver = object.__new__(core.CoreNetworkDriver)
     driver.cloud = mock.Mock(project=str(uuid.uuid4()))
     driver.cloud.path.side_effect = lambda kind: kind
     groups = [str(uuid.uuid4()), str(uuid.uuid4())]
     driver._security_groups = mock.Mock(return_value=groups)
-    port = SimpleNamespace(uuid=uuid.uuid4(), port_security=port_security)
+    port = types.SimpleNamespace(uuid=uuid.uuid4(), port_security=port_security)
     obsolete = str(uuid.uuid4())
     driver.cloud.client.filter.return_value = [
         {"uuid": str(uuid.uuid4()), "security_group": groups[0]},
@@ -52,13 +52,13 @@ def test_remote_security_groups_do_not_depend_on_anti_spoofing(port_security):
 
 @pytest.mark.parametrize("port_security", [True, False])
 def test_missing_remote_group_is_stale_with_either_anti_spoof_setting(port_security):
-    from exordos_core.network.driver.core import CoreNetworkDriver
+    from exordos_core.network.driver import core
 
-    driver = object.__new__(CoreNetworkDriver)
+    driver = object.__new__(core.CoreNetworkDriver)
     driver.cloud = mock.Mock()
     group = str(uuid.uuid4())
     driver._security_groups = mock.Mock(return_value=[group])
-    port = SimpleNamespace(
+    port = types.SimpleNamespace(
         uuid=uuid.uuid4(), port_security=port_security, enforce_security_group=False
     )
     remote = {
@@ -73,7 +73,7 @@ def test_missing_remote_group_is_stale_with_either_anti_spoof_setting(port_secur
 
 
 def test_remote_core_group_reconciliation_keeps_other_network_rules(topology):
-    from exordos_core.network.driver.core import CoreNetworkDriver
+    from exordos_core.network.driver import core
 
     previous, ports, _ = topology
     data = {"security_group": {}, "security_group_rule": {}}
@@ -97,7 +97,7 @@ def test_remote_core_group_reconciliation_keeps_other_network_rules(topology):
     cloud.client.delete.side_effect = delete
     drivers = []
     for original in previous:
-        driver = object.__new__(CoreNetworkDriver)
+        driver = object.__new__(core.CoreNetworkDriver)
         driver.network, driver.cloud = original.network, cloud
         drivers.append(driver)
     first = drivers[0]._security_groups(ports[0])
@@ -123,10 +123,10 @@ def test_link_cleanup_does_not_update_a_retiring_local_subnet(monkeypatch):
     from exordos_core.cloud import local
     from exordos_core.network import subnet as subnet_module
 
-    endpoint = SimpleNamespace(
+    endpoint = types.SimpleNamespace(
         subnet=uuid.uuid4(), connection=None, definition={"external_subnet": str(uuid.uuid4())}
     )
-    subnet = SimpleNamespace(status="DELETING", update=mock.Mock())
+    subnet = types.SimpleNamespace(status="DELETING", update=mock.Mock())
     monkeypatch.setattr(local.compute.Subnet, "objects", mock.Mock(get_one=lambda **kw: subnet))
     monkeypatch.setattr(
         subnet_module,
@@ -146,7 +146,7 @@ def test_link_cleanup_does_not_update_a_retiring_remote_subnet():
         "routers": [{"to": "10.20.0.0/24", "via": "10.10.0.2"}],
     }
     core_links.CoreGateway(cloud).routes(
-        SimpleNamespace(subnet=uuid.uuid4()), {"gateway_ip": "10.10.0.2"}, []
+        types.SimpleNamespace(subnet=uuid.uuid4()), {"gateway_ip": "10.10.0.2"}, []
     )
     cloud.update.assert_not_called()
 
@@ -157,14 +157,14 @@ def test_link_cleanup_does_not_update_a_retiring_remote_subnet():
 def test_remote_network_retirement_follows_owning_segment(
     monkeypatch, status, retiring
 ):
-    from exordos_core.network.driver.core import CoreNetworkDriver
+    from exordos_core.network.driver import core
 
-    driver = object.__new__(CoreNetworkDriver)
-    driver.network = SimpleNamespace(uuid=uuid.uuid4(), owner_network=uuid.uuid4())
+    driver = object.__new__(core.CoreNetworkDriver)
+    driver.network = types.SimpleNamespace(uuid=uuid.uuid4(), owner_network=uuid.uuid4())
     monkeypatch.setattr(
         routed,
         "owner",
-        lambda **kwargs: SimpleNamespace(status=status) if status else None,
+        lambda **kwargs: types.SimpleNamespace(status=status) if status else None,
     )
     assert driver._retiring() is retiring
 
@@ -174,12 +174,12 @@ def test_remote_reconciliation_does_not_recreate_retiring_network(monkeypatch):
 
     driver = object.__new__(core.CoreNetworkDriver)
     driver.cloud = mock.Mock()
-    driver.network = SimpleNamespace(uuid=uuid.uuid4())
+    driver.network = types.SimpleNamespace(uuid=uuid.uuid4())
     driver.bind = mock.Mock()
     driver._retiring = lambda: True
     driver._network = mock.Mock()
     monkeypatch.setattr(
-        core, "provider_lock", lambda connection: contextlib.nullcontext()
+        core.locking, "provider_lock", lambda connection: contextlib.nullcontext()
     )
     monkeypatch.setattr(core.models.Network, "objects", mock.Mock())
     with driver.reconcile():
@@ -188,12 +188,50 @@ def test_remote_reconciliation_does_not_recreate_retiring_network(monkeypatch):
 
 
 def test_remote_reconciliation_does_not_recreate_retiring_subnet():
-    from exordos_core.network.driver.core import CoreNetworkDriver
+    from exordos_core.network.driver import core
 
-    driver = object.__new__(CoreNetworkDriver)
+    driver = object.__new__(core.CoreNetworkDriver)
     driver.cloud = mock.Mock()
-    subnet = SimpleNamespace(status="DELETING")
+    subnet = types.SimpleNamespace(status="DELETING")
     assert driver.create_subnet(subnet) is subnet
     assert driver.update_subnet(subnet) is subnet
     driver.cloud.ensure.assert_not_called()
     driver.cloud.update.assert_not_called()
+
+
+def test_remote_subnet_reconciles_user_and_link_routes(monkeypatch):
+    from exordos_core.network.driver import cloud
+    from exordos_core.network.driver import core
+
+    driver = object.__new__(core.CoreNetworkDriver)
+    driver.network = types.SimpleNamespace(owner_network=None)
+    driver.cloud = mock.Mock()
+    driver.cloud.config.hypervisors = []
+    driver._network = lambda: {"uuid": str(uuid.uuid4())}
+    default = {"to": "0.0.0.0/0", "via": "10.0.0.1"}
+    subnet = types.SimpleNamespace(
+        uuid=uuid.uuid4(), status="ACTIVE", cidr="10.0.0.0/24", name="test",
+        dhcp=True, dns_servers=[], routers=[default],
+    )
+    endpoint = types.SimpleNamespace(uuid=uuid.uuid4(), link=uuid.uuid4())
+    peer = types.SimpleNamespace(uuid=uuid.uuid4(), cidr="10.1.0.0/24")
+    link = types.SimpleNamespace(
+        state={str(endpoint.uuid): {"gateway_ip": "10.0.0.2"}},
+        status="ACTIVE", endpoints=[{"subnet": str(peer.uuid)}],
+    )
+    monkeypatch.setattr(cloud.cloud_links, "endpoints_for_subnet", lambda uid: [endpoint])
+    monkeypatch.setattr(cloud.cloud_links.CloudNetworkLink, "objects", mock.Mock())
+    cloud.cloud_links.CloudNetworkLink.objects.get_one.return_value = link
+    monkeypatch.setattr(cloud.models.Subnet, "objects", mock.Mock())
+    cloud.models.Subnet.objects.get_all.return_value = [peer]
+    vpn = {"to": peer.cidr, "via": "10.0.0.2"}
+    driver.create_subnet(subnet)
+    assert driver.cloud.ensure.call_args.kwargs["routers"] == [default, vpn]
+    subnet.routers = []
+    driver.refresh_generated(subnet)
+    assert driver.cloud.update.call_args.kwargs["routers"] == [vpn]
+    link.status = "DELETING"
+    for routes in ([], None):
+        subnet.routers = routes
+        driver.refresh_generated(subnet)
+        assert driver.cloud.update.call_args.kwargs["routers"] == routes

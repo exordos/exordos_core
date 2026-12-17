@@ -7,14 +7,14 @@
 from gcl_sdk.agents.universal.drivers import cloud
 from gcl_sdk.agents.universal.drivers import pool
 
-from exordos_core.cloud.models import connection
+from exordos_core.cloud import models
 
 
 class ControllerMetaPool(pool.MetaPool):
     def load_driver(self):
         if self.driver_spec.KIND != "cloud":
             return super().load_driver()
-        config = connection(self.driver_spec.connection)
+        config = models.connection(self.driver_spec.connection)
         key = ("cloud", self.uuid)
         stamp = (
             config.driver_spec.dump_to_simple_view(),
@@ -23,9 +23,9 @@ class ControllerMetaPool(pool.MetaPool):
         cached = self.__driver_map__.get(key)
         if cached is None or cached[0] != stamp:
             if config.driver_spec.KIND == "core":
-                from gcl_sdk.agents.universal.drivers.core_pool import CorePoolDriver
+                from gcl_sdk.agents.universal.drivers import core_pool
 
-                driver_class = CorePoolDriver
+                driver_class = core_pool.CorePoolDriver
             else:
                 driver_class = cloud.CloudPoolDriver
             cached = (

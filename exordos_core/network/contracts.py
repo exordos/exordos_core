@@ -5,7 +5,7 @@
 
 """Canonical placement selection shared by Port and Address creation."""
 
-from contextlib import contextmanager
+import contextlib
 
 import netaddr
 from restalchemy.common import contexts
@@ -245,7 +245,7 @@ def applied_by_owner(target, actual, require_hash=True, agents=None):
     )
 
 
-@contextmanager
+@contextlib.contextmanager
 def atomic_session(engine, session=None):
     """Share one connection with nested validators, including non-HTTP calls."""
     existing = session or engine._get_session_from_storage()

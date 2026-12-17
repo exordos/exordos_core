@@ -141,7 +141,7 @@ class BootContextMiddleware(sdk_mw.SdkContextMiddleware):
             req.method == "GET"
             and re.fullmatch(r"/v1/boots/[0-9a-fA-F-]{36}", req.path_info)
         ):
-            ctx.encryption_information.node_uuid
+            _ = ctx.encryption_information.node_uuid
         return super()._get_response(ctx, req)
 
 

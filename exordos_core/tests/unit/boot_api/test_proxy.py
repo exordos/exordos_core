@@ -19,10 +19,10 @@ import time
 from unittest import mock
 import uuid
 
+from gcl_sdk.agents.universal.api import boot_identity
 import pytest
 import webob
 
-from gcl_sdk.agents.universal.api import boot_identity
 from exordos_core.boot_api.api import proxy
 
 

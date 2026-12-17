@@ -3,12 +3,11 @@
 # you may not use this file except in compliance with the License.
 # You may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
 
-from pathlib import Path
+import pathlib
 
 from restalchemy.storage.sql import migrations
 
-
-MIGRATIONS = Path(__file__).parents[4] / "migrations"
+MIGRATIONS = pathlib.Path(__file__).parents[4] / "migrations"
 
 
 def test_sdn_migrations_follow_master():
@@ -35,5 +34,5 @@ def test_sdn_migrations_follow_master():
     ]
     assert engine.get_latest_migration() == chain[-1]
     steps = engine.get_all_migrations()
-    for parent, child in zip(chain, chain[1:]):
+    for parent, child in zip(chain, chain[1:], strict=False):
         assert steps[child]["depends"] == [parent]

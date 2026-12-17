@@ -16,7 +16,7 @@
 
 from restalchemy.api import routes
 
-from exordos_core.cloud.api import CloudNetworkLinksRoute
+from exordos_core.cloud import api
 from exordos_core.user_api.compute.api import controllers
 
 
@@ -119,5 +119,5 @@ class ComputeRoute(routes.Route):
     volumes = routes.route(VolumesRoute)
     nodes = routes.route(NodeRoute)
     hypervisors = routes.route(HypervisorRoute)
-    cloud_network_links = routes.route(CloudNetworkLinksRoute)
+    cloud_network_links = routes.route(api.CloudNetworkLinksRoute)
     sets = routes.route(NodeSetsRoute)

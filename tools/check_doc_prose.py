@@ -6,7 +6,7 @@
 
 """Reject development-status prose in published documentation."""
 
-from pathlib import Path
+import pathlib
 import re
 import sys
 
@@ -39,8 +39,8 @@ def main(paths):
 
 
 if __name__ == "__main__":
-    paths = [Path(p) for p in sys.argv[1:]] or [
-        Path("README.md"),
-        *sorted(Path("docs").rglob("*.md")),
+    paths = [pathlib.Path(p) for p in sys.argv[1:]] or [
+        pathlib.Path("README.md"),
+        *sorted(pathlib.Path("docs").rglob("*.md")),
     ]
     sys.exit(main(paths))

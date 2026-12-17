@@ -16,7 +16,7 @@ from restalchemy.dm import filters
 from exordos_core.compute.dm import models as compute
 from exordos_core.config.dm import models as config
 from exordos_core.elements.dm import models as elements
-from exordos_core.network.contracts import atomic_session
+from exordos_core.network import contracts
 
 AGENT_NAME = "cloud-net-link"
 
@@ -28,11 +28,11 @@ def managed(endpoint):
 def require_unmanaged(node):
     from restalchemy.storage import exceptions
 
-    from exordos_core.cloud.links import CloudLinkEndpoint
+    from exordos_core.cloud import links
 
     if node is None:
         return
-    endpoint = CloudLinkEndpoint.objects.get_one_or_none(
+    endpoint = links.CloudLinkEndpoint.objects.get_one_or_none(
         filters={"uuid": filters.EQ(getattr(node, "uuid", node))}
     )
     if endpoint is not None and managed(endpoint):
@@ -49,7 +49,7 @@ def reserve(link, endpoint, remote_cidrs=()):
         }
 
     definition = endpoint.definition
-    with atomic_session(compute.Node._get_engine(), None) as session:
+    with contracts.atomic_session(compute.Node._get_engine(), None) as session:
         node = compute.Node.objects.get_one_or_none(
             filters={"uuid": filters.EQ(endpoint.uuid)}, session=session
         )
@@ -226,7 +226,7 @@ def gateway_routes(old, gateway, remote_cidrs):
 def routes(endpoint, state, remote_cidrs):
     if not managed(endpoint):
         return
-    from exordos_core.network.subnet import effective_routers
+    from exordos_core.network import subnet as network_subnet
 
     subnet = compute.Subnet.objects.get_one(
         filters={"uuid": filters.EQ(endpoint.subnet)}
@@ -235,7 +235,7 @@ def routes(endpoint, state, remote_cidrs):
         return
     old = [
         {"destination": str(r["to"]), "nexthop": str(r["via"])}
-        for r in effective_routers(subnet)
+        for r in network_subnet.effective_routers(subnet)
     ]
     routes = gateway_routes(old, state["gateway_ip"], remote_cidrs)
     if routes != old:

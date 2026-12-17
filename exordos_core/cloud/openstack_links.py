@@ -12,8 +12,9 @@ from gcl_sdk.agents.universal.dm import models as ua
 from gcl_sdk.cloud import openvpn
 from restalchemy.dm import filters
 
+from exordos_core.cloud import bootstrap
 from exordos_core.cloud import local
-from exordos_core.cloud.bootstrap import gateway_agent_data
+from exordos_core.cloud import reservations
 from exordos_core.compute.dm import models as compute
 from exordos_core.user_api.network.dm import models as catalog
 
@@ -40,6 +41,8 @@ class OpenStackGateway:
         subnet, provider_subnet = self._subnet(endpoint)
         if provider_subnet is None:
             raise ValueError("Cloud subnet is not ready")
+        if addresses := reservations.desired(endpoint.subnet):
+            reservations.neutron(cloud, provider_subnet, addresses)
         transport = link.transport
         rules = [
             {
@@ -84,7 +87,7 @@ class OpenStackGateway:
                 project_id=link.project_id,
                 kind="reservation",
                 address=assigned,
-            ).insert()
+            ).insert(provider_locked=True)
         if sorted(p["ip_address"] for p in port.allowed_address_pairs or []) != sorted(
             remote_cidrs
         ):
@@ -112,7 +115,7 @@ class OpenStackGateway:
 
     def boot(self, link, endpoint, state, bundle):
         cloud = self.cloud
-        agent_data = gateway_agent_data(endpoint.uuid)
+        agent_data = bootstrap.gateway_agent_data(endpoint.uuid)
         port = cloud.api.network.get_port(state["port_id"])
         server = cloud.server(
             endpoint.uuid, uuid.uuid5(endpoint.connection, "network-gateways")

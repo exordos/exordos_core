@@ -6,7 +6,7 @@ from gcl_sdk.agents.universal.dm import models as ua
 from restalchemy.dm import filters
 
 from exordos_core.compute.dm import models as compute
-from exordos_core.network.contracts import applied_by_owner
+from exordos_core.network import contracts
 from exordos_core.user_api.network.dm import models as catalog
 
 
@@ -72,7 +72,7 @@ def address_status(address, target=None, actual=None, agents=None):
         return "ACTIVE"
     if address.port is None:
         return "IN_PROGRESS" if address.association is not None else "UNBOUND"
-    current = applied_by_owner(target, actual, agents=agents or {})
+    current = contracts.applied_by_owner(target, actual, agents=agents or {})
     if (
         current
         and actual.status == "ACTIVE"

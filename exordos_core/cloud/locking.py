@@ -41,38 +41,38 @@ def provider_lock(connection, blocking=True):
         engine.close_connection(handle)
 
 
+def lock_network_provider(network, session):
+    """Serialize a catalog change with provider IPAM until commit."""
+    from exordos_core.compute.dm import models
+
+    if not isinstance(network, models.Network):
+        network = models.Network.objects.get_one(
+            filters={"uuid": filters.EQ(network)}, session=session
+        )
+    if network.driver_spec.get("driver") == "cloud":
+        session.execute(
+            "SELECT pg_advisory_xact_lock(1129074518, hashtext(%s))",
+            (str(network.driver_spec["connection"]),),
+        )
+
+
 def network_delete_guard(method):
     """Keep deletion serialized with reconciliation until the DB commit."""
 
     @functools.wraps(method)
     def guarded(self, session=None, **kwargs):
         from exordos_core.compute.dm import models
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             logical = getattr(self, "logical_network", None)
             if logical is not None:
                 current.execute(
                     "SELECT pg_advisory_xact_lock(1381258580, hashtext(%s))",
                     (str(logical),),
                 )
-            network = (
-                self
-                if isinstance(self, models.Network)
-                else models.Network.objects.get_one(
-                    filters={"uuid": filters.EQ(self.network)}, session=current
-                )
-            )
-            connection = (
-                network.driver_spec.get("connection")
-                if network.driver_spec.get("driver") == "cloud"
-                else None
-            )
-            if connection is not None:
-                current.execute(
-                    "SELECT pg_advisory_xact_lock(1129074518, hashtext(%s))",
-                    (str(connection),),
-                )
+            network = self if isinstance(self, models.Network) else self.network
+            lock_network_provider(network, current)
             return method(self, session=current, **kwargs)
 
     return guarded

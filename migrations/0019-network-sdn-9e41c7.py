@@ -18,7 +18,6 @@ import json
 import uuid as sys_uuid
 
 from gcl_sdk.agents.universal import utils as ua_utils
-
 from restalchemy.storage.sql import migrations
 
 NS_UUID = sys_uuid.UUID("dfd0c604-607f-4260-981f-374f88435ea0")

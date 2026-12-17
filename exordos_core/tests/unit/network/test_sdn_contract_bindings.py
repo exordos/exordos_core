@@ -3,7 +3,7 @@
 #    not use this file except in compliance with the License. You may obtain
 #    a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
 
-from types import SimpleNamespace
+import types
 from unittest import mock
 import uuid
 
@@ -80,11 +80,11 @@ def test_port_membership_is_derived_not_stored_on_port():
         mock.patch.object(models.PortSecurityGroup, "objects") as security,
     ):
         security.get_all.return_value = [
-            SimpleNamespace(port=port.uuid, security_group=sg)
+            types.SimpleNamespace(port=port.uuid, security_group=sg)
         ]
-        from exordos_core.network.views import port_security_groups
+        from exordos_core.network import views
 
-        assert port_security_groups([port])[port.uuid] == [sg]
+        assert views.port_security_groups([port])[port.uuid] == [sg]
     data = port._get_prepared_data()
     assert not {"security_groups", "identity_groups", "network"} & data.keys()
 
@@ -163,13 +163,13 @@ def test_security_groups_open_only_declared_traffic_and_preserve_enforcement(enf
         assert driver._compile_security_rules(port) == unbound
         groups.get_one_or_none.assert_not_called()
         bindings.get_all.return_value = [
-            SimpleNamespace(port=port.uuid, security_group=uuid.uuid4())
+            types.SimpleNamespace(port=port.uuid, security_group=uuid.uuid4())
         ]
-        groups.get_one_or_none.return_value = SimpleNamespace(rules=[])
+        groups.get_one_or_none.return_value = types.SimpleNamespace(rules=[])
         assert driver._compile_security_rules(port) == list(driver.DENY_ALL)
         groups.get_one_or_none.return_value = None
         assert driver._compile_security_rules(port) == list(driver.DENY_ALL)
-        groups.get_one_or_none.return_value = SimpleNamespace(
+        groups.get_one_or_none.return_value = types.SimpleNamespace(
             rules=[
                 {"direction": "ingress", "protocol": "tcp", "port": 22},
                 {"direction": "egress", "protocol": "icmp"},

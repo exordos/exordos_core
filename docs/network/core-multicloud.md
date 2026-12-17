@@ -65,6 +65,21 @@ contains the new upper hypervisor UUID. Nodes and NodeSets placed there create
 VMs through the remote Core. Provider UUIDs and ownership markers make retries
 idempotent and keep unrelated remote resources outside cleanup.
 
+For an isolated deployment, use one logical network and one /23 subnet on the
+remote Core hypervisor. Creating a standalone network directly with a Core
+connection returns HTTP 400.
+
+Grant the provider account permission to list, create and delete catalog
+addresses. Core mirrors each private IP reservation in the remote subnet before
+allocating workload ports. Removing a local reservation releases its remote
+counterpart on the next reconciliation. A gateway port holds its own IP.
+
+To add a disk to an existing VM, update the upper Node's `disk_spec` with the
+complete disk list. Keep the root disk first and append a disk with a unique
+`label` and a `size`. The provider creates and attaches it asynchronously.
+Retrying the same request keeps the existing disk. Moving disks between VMs
+and detaching them are unsupported.
+
 ## Private connectivity
 
 A logical network can span native, OpenStack and remote Core subnets. To use a

@@ -17,7 +17,7 @@
 import base64
 import uuid
 
-from cryptography.exceptions import InvalidTag
+from cryptography import exceptions
 from gcl_sdk.agents.universal.api import boot_identity
 from gcl_sdk.agents.universal.dm import models as ua_models
 from restalchemy.dm import filters
@@ -83,7 +83,7 @@ class BootProxyMiddleware:
             ValueError,
             KeyError,
             TypeError,
-            InvalidTag,
+            exceptions.InvalidTag,
             packers.BootIdentityError,
             storage_exc.RecordNotFound,
         ):

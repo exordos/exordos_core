@@ -13,16 +13,8 @@ from exordos_core.common import config
 from exordos_core.compute import constants as nc
 from exordos_core.compute.dm import models as compute
 from exordos_core.compute.node_set.dm import models as sets
-from exordos_core.tests.functional.restapi.network.test_default_network import guest
-from exordos_core.tests.functional.restapi.network.test_default_network import (
-    legacy_flat_port,
-)
-from exordos_core.tests.functional.restapi.network.test_default_network import pool
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import create
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import (
-    node_ports,
-)
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import resource
+from exordos_core.tests.functional.restapi.network import test_default_network
+from exordos_core.tests.functional.restapi.network import test_sdn_contract_api
 from exordos_core.user_api.network.dm import models as catalog
 
 
@@ -38,46 +30,46 @@ def stored(model, uid):
 
 @pytest.mark.parametrize("published", [False, True])
 def test_node_deletes_its_port_and_automatic_fip(client, published):
-    pool(client, default_floating_pool=True)
-    node = guest(client, uuid.uuid4(), default_network={"auto_floating_ip": True})
-    port = node_ports(client, node)[0]
+    test_default_network.pool(client, default_floating_pool=True)
+    node = test_default_network.guest(client, uuid.uuid4(), default_network={"auto_floating_ip": True})
+    port = test_sdn_contract_api.node_ports(client, node)[0]
     address = catalog.Address.objects.get_one(
         filters={"port": filters.EQ(port["uuid"])}
     )
     if published:
         address.claim_publication(uuid.UUID(port["uuid"]))
-    client.delete(resource(client, "compute", "nodes", node["uuid"]))
+    client.delete(test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"]))
     assert stored(compute.Port, port["uuid"]) is None
     address = stored(catalog.Address, address.uuid)
     assert address is None
 
 
 def test_detached_port_outlives_its_former_owner(client):
-    node = guest(client, uuid.uuid4())
-    uid = node_ports(client, node)[0]["uuid"]
-    client.put(resource(client, "network", "ports", uid), json={"node": None})
-    client.delete(resource(client, "compute", "nodes", node["uuid"]))
+    node = test_default_network.guest(client, uuid.uuid4())
+    uid = test_sdn_contract_api.node_ports(client, node)[0]["uuid"]
+    client.put(test_sdn_contract_api.resource(client, "network", "ports", uid), json={"node": None})
+    client.delete(test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"]))
     assert stored(compute.Port, uid).owner_node is None
 
 
 def test_independent_port_outlives_node(client):
     project = uuid.uuid4()
-    node = guest(client, project, default_network={})
-    port = create(
+    node = test_default_network.guest(client, project, default_network={})
+    port = test_sdn_contract_api.create(
         client, ("network", "ports"), project_id=str(project), node=node["uuid"]
     )
-    client.delete(resource(client, "compute", "nodes", node["uuid"]))
+    client.delete(test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"]))
     saved = stored(compute.Port, port["uuid"])
     assert saved is not None and saved.node is None and saved.owner_node is None
 
 
 @pytest.mark.parametrize("published", [False, True])
 def test_independent_fip_outlives_owned_port(client, published):
-    public = pool(client)
+    public = test_default_network.pool(client)
     project = uuid.uuid4()
-    node = guest(client, project)
-    port = node_ports(client, node)[0]
-    fip = create(
+    node = test_default_network.guest(client, project)
+    port = test_sdn_contract_api.node_ports(client, node)[0]
+    fip = test_sdn_contract_api.create(
         client,
         ("network", "catalog", "addresses"),
         project_id=str(project),
@@ -88,7 +80,7 @@ def test_independent_fip_outlives_owned_port(client, published):
     address = stored(catalog.Address, fip["uuid"])
     if published:
         address.claim_publication(uuid.UUID(port["uuid"]))
-    client.delete(resource(client, "compute", "nodes", node["uuid"]))
+    client.delete(test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"]))
     assert stored(compute.Port, port["uuid"]) is None
     saved = stored(catalog.Address, address.uuid)
     assert saved is not None and saved.port is None
@@ -96,8 +88,8 @@ def test_independent_fip_outlives_owned_port(client, published):
 
 
 def test_nodeset_deletes_replica_ports_and_fips(client):
-    pool(client, default_floating_pool=True)
-    body = create(
+    test_default_network.pool(client, default_floating_pool=True)
+    body = test_sdn_contract_api.create(
         client,
         ("compute", "sets"),
         project_id=str(uuid.uuid4()),
@@ -111,12 +103,12 @@ def test_nodeset_deletes_replica_ports_and_fips(client):
     nodes = node_set.gen_nodes(project_id=nc.NODE_SET_PROJECT)
     for node in nodes:
         node.insert()
-    ports = [node_ports(client, node)[0]["uuid"] for node in nodes]
+    ports = [test_sdn_contract_api.node_ports(client, node)[0]["uuid"] for node in nodes]
     fips = [
         catalog.Address.objects.get_one(filters={"port": filters.EQ(uid)}).uuid
         for uid in ports
     ]
-    client.delete(resource(client, "compute", "sets", body["uuid"]))
+    client.delete(test_sdn_contract_api.resource(client, "compute", "sets", body["uuid"]))
     assert all(stored(compute.Node, node.uuid) is None for node in nodes)
     assert all(stored(compute.Port, uid) is None for uid in ports)
     assert all(stored(catalog.Address, uid) is None for uid in fips)
@@ -124,58 +116,58 @@ def test_nodeset_deletes_replica_ports_and_fips(client):
 
 def test_port_detach_releases_owner_and_allows_adoption(client):
     project = uuid.uuid4()
-    first, second = guest(client, project), guest(client, project, default_network={})
-    uid = node_ports(client, first)[0]["uuid"]
-    url = resource(client, "network", "ports", uid)
+    first, second = test_default_network.guest(client, project), test_default_network.guest(client, project, default_network={})
+    uid = test_sdn_contract_api.node_ports(client, first)[0]["uuid"]
+    url = test_sdn_contract_api.resource(client, "network", "ports", uid)
     assert client.put(url, json={"node": None}).json().get("owner_node") is None
     client.put(url, json={"node": second["uuid"], "owner_node": second["uuid"]})
-    client.delete(resource(client, "compute", "nodes", first["uuid"]))
+    client.delete(test_sdn_contract_api.resource(client, "compute", "nodes", first["uuid"]))
     assert stored(compute.Port, uid).owner_node == uuid.UUID(second["uuid"])
-    client.delete(resource(client, "compute", "nodes", second["uuid"]))
+    client.delete(test_sdn_contract_api.resource(client, "compute", "nodes", second["uuid"]))
     assert stored(compute.Port, uid) is None
 
 
 def test_fip_detach_releases_owner_and_allows_adoption(client):
-    pool(client, default_floating_pool=True)
+    test_default_network.pool(client, default_floating_pool=True)
     project = uuid.uuid4()
-    node = guest(client, project, default_network={"auto_floating_ip": True})
-    port = node_ports(client, node)[0]
+    node = test_default_network.guest(client, project, default_network={"auto_floating_ip": True})
+    port = test_sdn_contract_api.node_ports(client, node)[0]
     address = catalog.Address.objects.get_one(
         filters={"port": filters.EQ(port["uuid"])}
     )
-    other = create(client, ("network", "ports"), project_id=str(project))
-    url = resource(client, "network", "catalog", "addresses", str(address.uuid))
+    other = test_sdn_contract_api.create(client, ("network", "ports"), project_id=str(project))
+    url = test_sdn_contract_api.resource(client, "network", "catalog", "addresses", str(address.uuid))
     assert client.put(url, json={"port": None}).json().get("owner_port") is None
     client.put(url, json={"port": other["uuid"], "owner_port": other["uuid"]})
-    client.delete(resource(client, "network", "ports", port["uuid"]))
+    client.delete(test_sdn_contract_api.resource(client, "network", "ports", port["uuid"]))
     assert stored(catalog.Address, address.uuid).owner_port == uuid.UUID(other["uuid"])
-    client.delete(resource(client, "network", "ports", other["uuid"]))
+    client.delete(test_sdn_contract_api.resource(client, "network", "ports", other["uuid"]))
     assert stored(catalog.Address, address.uuid) is None
 
 
 def test_ownership_can_be_released_without_detaching(client):
     project = uuid.uuid4()
-    node = guest(client, project)
-    port = node_ports(client, node)[0]
-    url = resource(client, "network", "ports", port["uuid"])
+    node = test_default_network.guest(client, project)
+    port = test_sdn_contract_api.node_ports(client, node)[0]
+    url = test_sdn_contract_api.resource(client, "network", "ports", port["uuid"])
     released = client.put(url, json={"owner_node": None}).json()
     assert released["node"] == node["uuid"] and released.get("owner_node") is None
-    client.delete(resource(client, "compute", "nodes", node["uuid"]))
+    client.delete(test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"]))
     assert stored(compute.Port, port["uuid"]) is not None
 
 
 def test_fip_ownership_can_be_released_without_unbinding(client):
-    pool(client, default_floating_pool=True)
-    node = guest(client, uuid.uuid4(), default_network={"auto_floating_ip": True})
-    port = node_ports(client, node)[0]
+    test_default_network.pool(client, default_floating_pool=True)
+    node = test_default_network.guest(client, uuid.uuid4(), default_network={"auto_floating_ip": True})
+    port = test_sdn_contract_api.node_ports(client, node)[0]
     address = catalog.Address.objects.get_one(
         filters={"port": filters.EQ(port["uuid"])}
     )
     client.put(
-        resource(client, "network", "catalog", "addresses", str(address.uuid)),
+        test_sdn_contract_api.resource(client, "network", "catalog", "addresses", str(address.uuid)),
         json={"owner_port": None},
     )
-    client.delete(resource(client, "compute", "nodes", node["uuid"]))
+    client.delete(test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"]))
     assert stored(catalog.Address, address.uuid).owner_port is None
     assert stored(catalog.Address, address.uuid).port is None
 
@@ -183,10 +175,10 @@ def test_fip_ownership_can_be_released_without_unbinding(client):
 def test_adopting_port_requires_node_update_permission(
     client, user_api_client, auth_test1_user
 ):
-    node = guest(client, uuid.UUID(int=0), default_network={})
-    port = create(client, ("network", "ports"), node=node["uuid"])
+    node = test_default_network.guest(client, uuid.UUID(int=0), default_network={})
+    port = test_sdn_contract_api.create(client, ("network", "ports"), node=node["uuid"])
     limited = user_api_client(auth_test1_user, permissions=["network.port.update"])
-    url = resource(limited, "network", "ports", port["uuid"])
+    url = test_sdn_contract_api.resource(limited, "network", "ports", port["uuid"])
     with pytest.raises(exceptions.ForbiddenError):
         limited.put(url, json={"owner_node": node["uuid"]})
 
@@ -194,10 +186,10 @@ def test_adopting_port_requires_node_update_permission(
 def test_nodeset_reports_fip_and_manages_replica_ownership(client):
     from unittest import mock
 
-    from exordos_core.compute.builders.node_set import NodeSetBuilderService
+    from exordos_core.compute.builders import node_set as builders_node_set
 
-    pool(client, default_floating_pool=True)
-    body = create(
+    test_default_network.pool(client, default_floating_pool=True)
+    body = test_sdn_contract_api.create(
         client,
         ("compute", "sets"),
         project_id=str(uuid.uuid4()),
@@ -210,34 +202,34 @@ def test_nodeset_reports_fip_and_manages_replica_ownership(client):
     node_set = stored(sets.NodeSet, body["uuid"])
     node = node_set.gen_nodes(project_id=nc.NODE_SET_PROJECT)[0]
     node.insert()
-    port = node_ports(client, node)[0]
+    port = test_sdn_contract_api.node_ports(client, node)[0]
     address = catalog.Address.objects.get_one(
         filters={"port": filters.EQ(port["uuid"])}
     )
-    service = object.__new__(NodeSetBuilderService)
+    service = object.__new__(builders_node_set.NodeSetBuilderService)
     service._project_id = nc.NODE_SET_PROJECT
     infra = mock.Mock(infra_objects=[(node, node)])
     service.actualize_infra(node_set, infra)
     node_set.update()
-    response = client.get(resource(client, "compute", "sets", body["uuid"])).json()
+    response = client.get(test_sdn_contract_api.resource(client, "compute", "sets", body["uuid"])).json()
     assert response["nodes"][str(node.uuid)] == {
         "ipv4": port["ipv4"],
         "floating_ip": address.address,
     }
     with pytest.raises(exceptions.BadRequestError):
         client.put(
-            resource(client, "network", "ports", port["uuid"]), json={"node": None}
+            test_sdn_contract_api.resource(client, "network", "ports", port["uuid"]), json={"node": None}
         )
     with pytest.raises(exceptions.BadRequestError):
         client.put(
-            resource(client, "network", "ports", port["uuid"]),
+            test_sdn_contract_api.resource(client, "network", "ports", port["uuid"]),
             json={"owner_node": None},
         )
     with pytest.raises(exceptions.BadRequestError):
-        client.delete(resource(client, "network", "ports", port["uuid"]))
+        client.delete(test_sdn_contract_api.resource(client, "network", "ports", port["uuid"]))
     with pytest.raises(exceptions.BadRequestError):
         client.put(
-            resource(client, "network", "catalog", "addresses", str(address.uuid)),
+            test_sdn_contract_api.resource(client, "network", "catalog", "addresses", str(address.uuid)),
             json={"owner_port": None},
         )
     previous_update = stored(sets.NodeSet, body["uuid"]).updated_at
@@ -247,7 +239,7 @@ def test_nodeset_reports_fip_and_manages_replica_ownership(client):
     service.actualize_infra(node_set, infra)
     assert node_set.nodes[str(node.uuid)] == {"ipv4": port["ipv4"]}
     with pytest.raises(exceptions.BadRequestError):
-        create(
+        test_sdn_contract_api.create(
             client,
             ("network", "catalog", "addresses"),
             project_id=body["project_id"],
@@ -255,7 +247,7 @@ def test_nodeset_reports_fip_and_manages_replica_ownership(client):
             subnet=str(address.subnet),
             port=port["uuid"],
         )
-    address_url = resource(client, "network", "catalog", "addresses", str(address.uuid))
+    address_url = test_sdn_contract_api.resource(client, "network", "catalog", "addresses", str(address.uuid))
     with pytest.raises(exceptions.BadRequestError):
         client.put(address_url, json={"port": port["uuid"]})
     address.port = uuid.UUID(port["uuid"])
@@ -265,19 +257,19 @@ def test_nodeset_reports_fip_and_manages_replica_ownership(client):
 
 
 def test_node_ownership_does_not_make_an_address_pool_placeable(client):
-    public = pool(client)
+    public = test_default_network.pool(client)
     with pytest.raises(exceptions.BadRequestError):
-        guest(client, uuid.uuid4(), default_network={"subnet": public["uuid"]})
+        test_default_network.guest(client, uuid.uuid4(), default_network={"subnet": public["uuid"]})
 
 
 def test_released_flat_port_can_be_reused_with_compatibility_disabled(client):
     project = uuid.uuid4()
-    previous = legacy_flat_port(project)
-    first = guest(client, project)
-    second = guest(client, project, default_network={})
-    foreign = guest(client, uuid.uuid4(), default_network={})
-    uid = node_ports(client, first)[0]["uuid"]
-    url = resource(client, "network", "ports", uid)
+    previous = test_default_network.legacy_flat_port(project)
+    first = test_default_network.guest(client, project)
+    second = test_default_network.guest(client, project, default_network={})
+    foreign = test_default_network.guest(client, uuid.uuid4(), default_network={})
+    uid = test_sdn_contract_api.node_ports(client, first)[0]["uuid"]
+    url = test_sdn_contract_api.resource(client, "network", "ports", uid)
     config.CONF.set_override("legacy_flat_default", False, group="network")
     try:
         client.put(url, json={"owner_node": None})
@@ -292,7 +284,7 @@ def test_released_flat_port_can_be_reused_with_compatibility_disabled(client):
             client.put(url, json={"node": foreign["uuid"]})
         assert stored(compute.Port, uid).node is None
         # The admin wildcard includes use_foreign_subnet for explicit placement.
-        extra = create(
+        extra = test_sdn_contract_api.create(
             client,
             ("network", "ports"),
             project_id=str(project),
@@ -306,13 +298,13 @@ def test_released_flat_port_can_be_reused_with_compatibility_disabled(client):
 
 @pytest.mark.parametrize("change", ["detach", "release"])
 def test_node_delete_can_race_with_primary_port_release(client, monkeypatch, change):
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent import futures as concurrent_futures
     import threading
 
     from restalchemy.storage.sql import orm
 
-    node = guest(client, uuid.uuid4())
-    port_id = node_ports(client, node)[0]["uuid"]
+    node = test_default_network.guest(client, uuid.uuid4())
+    port_id = test_sdn_contract_api.node_ports(client, node)[0]["uuid"]
     held, deleting = threading.Event(), threading.Event()
     operation = threading.local()
     original = orm.ObjectCollection.get_one
@@ -343,7 +335,7 @@ def test_node_delete_can_race_with_primary_port_release(client, monkeypatch, cha
         assert held.wait(5)
         stored(compute.Node, node["uuid"]).delete()
 
-    with ThreadPoolExecutor(max_workers=2) as workers:
+    with concurrent_futures.ThreadPoolExecutor(max_workers=2) as workers:
         futures = [workers.submit(detach), workers.submit(delete)]
         for future in futures:
             future.result(timeout=15)
@@ -352,14 +344,14 @@ def test_node_delete_can_race_with_primary_port_release(client, monkeypatch, cha
 
 
 def test_node_delete_can_race_with_fip_ownership_release(client, monkeypatch):
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent import futures as concurrent_futures
     import threading
 
     from restalchemy.storage.sql import orm
 
-    pool(client, default_floating_pool=True)
-    node = guest(client, uuid.uuid4(), default_network={"auto_floating_ip": True})
-    port_id = node_ports(client, node)[0]["uuid"]
+    test_default_network.pool(client, default_floating_pool=True)
+    node = test_default_network.guest(client, uuid.uuid4(), default_network={"auto_floating_ip": True})
+    port_id = test_sdn_contract_api.node_ports(client, node)[0]["uuid"]
     address = catalog.Address.objects.get_one(filters={"port": filters.EQ(port_id)})
     held, deleting = threading.Event(), threading.Event()
     operation = threading.local()
@@ -394,7 +386,7 @@ def test_node_delete_can_race_with_fip_ownership_release(client, monkeypatch):
         assert held.wait(5)
         stored(compute.Node, node["uuid"]).delete()
 
-    with ThreadPoolExecutor(max_workers=2) as workers:
+    with concurrent_futures.ThreadPoolExecutor(max_workers=2) as workers:
         futures = [workers.submit(release), workers.submit(delete)]
         for future in futures:
             future.result(timeout=15)
