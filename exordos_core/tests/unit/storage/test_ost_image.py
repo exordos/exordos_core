@@ -121,7 +121,8 @@ def test_preparation_rejects_wrong_volume_group_devices(physical_volumes):
     invoked.assert_not_called()
 
 
-def test_build_configuration_contains_ost_provisioner_and_manifest_reference():
+@pytest.mark.parametrize("suffix", ["raw_zst", "raw_gz", "raw", "qcow2"])
+def test_build_configuration_contains_ost_provisioner_and_manifest_reference(suffix):
     import jinja2
     import yaml
 
@@ -129,12 +130,11 @@ def test_build_configuration_contains_ost_provisioner_and_manifest_reference():
     configuration = yaml.safe_load((root / "exordos/exordos.yaml").read_text())
     images = configuration["build"]["elements"][0]["images"]
     ost = next(image for image in images if image["name"] == "rawstor-ost")
-    assert ost["enabled_if_env"] == "RAWSTOR_ENABLED"
     assert ost["script"] == "images/install_rawstor_ost.sh"
     core = next(image for image in images if image["name"] == "exordos-core")
     assert ost["profile"] == core["profile"]
     assert ost["profile_version"] == core["profile_version"]
-    assert ost["format"] == "GEN_IMG_FORMAT_RAWSTOR_OST=raw,zst"
+    assert ost["format"] == "GEN_IMG_FORMAT_RAWSTOR_OST="
     template = jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(
         (root / "exordos/manifests/core.yaml.j2").read_text()
     )
@@ -148,7 +148,7 @@ def test_build_configuration_contains_ost_provisioner_and_manifest_reference():
             version="0.3.3",
             images={
                 "exordos_core_raw_zst": "urn:images:core",
-                "rawstor_ost_raw_zst": "urn:images:ost",
+                f"rawstor_ost_{suffix}": "urn:images:ost",
             },
         )
     )

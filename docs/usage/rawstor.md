@@ -340,10 +340,13 @@ gone.
 
 ## Managed OST virtual machines
 
-Use an Exordos CLI with support for `enabled_if_env`. Only
-`RAWSTOR_ENABLED=true exordos build` builds the `rawstor-ost` image and
-publishes its reference in the core manifest. With the flag unset or set to
-`false`, the build skips both steps.
+Set `GEN_IMG_FORMAT_RAWSTOR_OST` to build the OST image and publish its
+reference in the Core manifest. An unset or empty value skips both steps.
+`RAWSTOR_ENABLED` controls the feature in Core independently.
+
+```bash
+GEN_IMG_FORMAT_RAWSTOR_OST=raw,zst exordos build .
+```
 
 The image includes the pinned RawStor packages, matching SDK and LVM support.
 Before starting an OST it creates the `rawstor-<OST_UUID>` volume group on the
