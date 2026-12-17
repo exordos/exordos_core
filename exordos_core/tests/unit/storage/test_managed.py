@@ -69,9 +69,6 @@ def test_managed_vms_wait_for_storage_agent_and_reconcile_idempotently(cpu, ram)
     target = cluster(cpu=cpu, ram=ram)
     vms, osts, agents = {}, {}, []
 
-    def find(items, **kwargs):
-        return items.get(kwargs["filters"]["uuid"].value)
-
     with (
         mock.patch.object(
             managed.vs.Variable,
@@ -85,8 +82,10 @@ def test_managed_vms_wait_for_storage_agent_and_reconcile_idempotently(cpu, ram)
         mock.patch.object(
             managed.compute.Node,
             "objects",
-            mock.Mock(get_one_or_none=lambda **kwargs: find(vms, **kwargs)),
-        ),
+            mock.Mock(
+                get_all=mock.Mock(side_effect=lambda **kwargs: list(vms.values()))
+            ),
+        ) as node_objects,
         mock.patch.object(
             managed.compute.Node,
             "insert",
@@ -95,7 +94,9 @@ def test_managed_vms_wait_for_storage_agent_and_reconcile_idempotently(cpu, ram)
         mock.patch.object(
             models.StorageNode,
             "objects",
-            mock.Mock(get_one_or_none=lambda **kwargs: find(osts, **kwargs)),
+            mock.Mock(
+                get_all=mock.Mock(side_effect=lambda **kwargs: list(osts.values()))
+            ),
         ),
         mock.patch.object(
             models.StorageNode,
@@ -107,7 +108,7 @@ def test_managed_vms_wait_for_storage_agent_and_reconcile_idempotently(cpu, ram)
             "objects",
             mock.Mock(
                 get_all=lambda **kwargs: [
-                    a for a in agents if a.node == kwargs["filters"]["node"].value
+                    a for a in agents if a.node in kwargs["filters"]["node"].value
                 ]
             ),
         ),
@@ -136,7 +137,12 @@ def test_managed_vms_wait_for_storage_agent_and_reconcile_idempotently(cpu, ram)
         for agent in agents:
             agent.list_capabilities.append("storage_node")
         managed.reconcile(target)
+        node_objects.get_all.reset_mock()
         managed.reconcile(target)
+        node_objects.get_all.assert_called_once()
+        assert set(
+            node_objects.get_all.call_args.kwargs["filters"]["uuid"].value
+        ) == set(vms)
         assert len(vms) == len(osts) == 2
         assert len({n.driver_spec.failure_domain_path for n in osts.values()}) == 2
         for ost in osts.values():
@@ -147,16 +153,15 @@ def test_managed_vms_wait_for_storage_agent_and_reconcile_idempotently(cpu, ram)
 
 def test_managed_node_cleanup_uses_only_deterministic_vm_ids():
     target = cluster()
-    nodes = {managed.vm_uuid(target, i): mock.Mock() for i in range(target.nodes)}
-    with mock.patch.object(
-        managed.compute.Node,
-        "objects",
-        mock.Mock(
-            get_one_or_none=lambda **kwargs: nodes[kwargs["filters"]["uuid"].value]
-        ),
-    ):
+    nodes = [mock.Mock() for _ in range(target.nodes)]
+    with mock.patch.object(managed.compute.Node, "objects") as objects:
+        objects.get_all.return_value = nodes
         managed.delete_nodes(target)
-    for node in nodes.values():
+    objects.get_all.assert_called_once()
+    assert objects.get_all.call_args.kwargs["filters"]["uuid"].value == [
+        managed.vm_uuid(target, i) for i in range(target.nodes)
+    ]
+    for node in nodes:
         node.delete.assert_called_once()
 
 

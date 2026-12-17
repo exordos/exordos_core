@@ -40,6 +40,7 @@ from restalchemy.common import contexts
 from restalchemy.dm import filters as dm_filters
 from restalchemy.storage.sql import engines
 
+from exordos_core.common import constants as cc
 from exordos_core.compute.dm import models as compute
 from exordos_core.storage.builders import cluster as cluster_builder
 from exordos_core.storage.dm import models
@@ -783,7 +784,6 @@ def managed_database(empty_database):
     import gcl_sdk.migrations as sdk_migrations
     from restalchemy.storage.sql import migrations
 
-    from exordos_core.common import constants as cc
     from exordos_core.storage import managed
     from exordos_core.vs.dm import models as vs
 
@@ -871,9 +871,12 @@ def test_managed_ost_vm_creation_and_drained_cleanup_use_real_models(managed_dat
         managed.reconcile(cluster)
         nodes = compute.Node.objects.get_all()
         assert len(nodes) == 2
+        assert all(node.project_id == cc.EM_HIDDEN_PROJECT_ID for node in nodes)
         assert all(node.cores == 4 and node.ram == 4096 for node in nodes)
-        assert len(compute.Volume.objects.get_all()) == 4
-        assert all(v.local_only for v in compute.Volume.objects.get_all())
+        volumes = compute.Volume.objects.get_all()
+        assert len(volumes) == 4
+        assert all(v.local_only for v in volumes)
+        assert all(v.project_id == cc.EM_HIDDEN_PROJECT_ID for v in volumes)
         assert len(ua_models.NodeEncryptionKey.objects.get_all()) == 2
         assert not models.StorageNode.objects.get_all()
         for index, node in enumerate(nodes):

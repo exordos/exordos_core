@@ -16,6 +16,7 @@
 
 """Managed OST virtual machines, created and retired by core reconciliation."""
 
+import collections
 import logging
 import re
 import uuid
@@ -53,6 +54,12 @@ def disk_spec(image, size):
     )
 
 
+def _existing_nodes(node_ids):
+    if not node_ids:
+        return []
+    return compute.Node.objects.get_all(filters={"uuid": filters.In(node_ids)})
+
+
 def reconcile(cluster):
     if not cluster.nodes:
         return
@@ -62,16 +69,30 @@ def reconcile(cluster):
     if variable is None or not variable.value:
         LOG.warning("OST image has not been published for cluster %s", cluster.uuid)
         return
-    for index in range(cluster.nodes):
-        node_id = vm_uuid(cluster, index)
-        node = compute.Node.objects.get_one_or_none(
-            filters={"uuid": filters.EQ(node_id)}
+    node_ids = [vm_uuid(cluster, index) for index in range(cluster.nodes)]
+    nodes = {node.uuid: node for node in _existing_nodes(node_ids)}
+    registered = {
+        ost.uuid
+        for ost in models.StorageNode.objects.get_all(
+            filters={"cluster": filters.EQ(cluster.uuid)}
         )
+    }
+    agents = collections.defaultdict(list)
+    if nodes:
+        for agent in ua.UniversalAgent.objects.get_all(
+            filters={"node": filters.In(list(nodes))}
+        ):
+            if agent.status == "ACTIVE" and "storage_node" in agent.list_capabilities:
+                agents[agent.node].append(agent.uuid)
+
+    prefix = re.sub(r"[^A-Za-z0-9_.-]", "-", cluster.name)[:200]
+    for index, node_id in enumerate(node_ids):
+        node = nodes.get(node_id)
         if node is None:
-            prefix = re.sub(r"[^A-Za-z0-9_.-]", "-", cluster.name)[:200]
             node = compute.Node(
                 uuid=node_id,
-                project_id=cc.EM_PROJECT_ID,
+                # These VMs are owned by Storage and absent from the EM manifest.
+                project_id=cc.EM_HIDDEN_PROJECT_ID,
                 name=f"{prefix}-ost-{index + 1}",
                 hostname=f"rawstor-ost-{node_id.hex[:12]}",
                 cores=cluster.cpu,
@@ -80,31 +101,16 @@ def reconcile(cluster):
             )
             # An OST cannot depend on the storage it serves.
             node.insert(local_disks_only=True)
-        address = node.default_network.get("ipv4")
-        if not address:
-            continue
-        agents = [
-            a
-            for a in ua.UniversalAgent.objects.get_all(
-                filters={"node": filters.EQ(node_id)}
-            )
-            if "storage_node" in a.list_capabilities and a.status == "ACTIVE"
-        ]
-        if len(agents) != 1:
             continue
         ost_id = uuid.uuid5(cluster.uuid, f"ost-{index}")
-        if (
-            models.StorageNode.objects.get_one_or_none(
-                filters={"uuid": filters.EQ(ost_id)}
-            )
-            is not None
-        ):
+        address = node.default_network.get("ipv4")
+        if ost_id in registered or not address or len(agents[node_id]) != 1:
             continue
         host = f"[{address}]" if ":" in address else address
         models.StorageNode(
             uuid=ost_id,
             cluster=cluster.uuid,
-            agent=agents[0].uuid,
+            agent=agents[node_id][0],
             name=node.name,
             driver_spec=rawstor_specs.RawstorNodeDriverSpec(
                 endpoint=f"ost://{host}:7777",
@@ -117,9 +123,6 @@ def reconcile(cluster):
 
 def delete_nodes(cluster):
     # Called only once all OST target and actual resources have disappeared.
-    for index in range(cluster.nodes):
-        node = compute.Node.objects.get_one_or_none(
-            filters={"uuid": filters.EQ(vm_uuid(cluster, index))}
-        )
-        if node is not None:
-            node.delete()
+    node_ids = [vm_uuid(cluster, index) for index in range(cluster.nodes)]
+    for node in _existing_nodes(node_ids):
+        node.delete()
