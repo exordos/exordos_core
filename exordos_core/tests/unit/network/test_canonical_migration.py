@@ -31,6 +31,7 @@ def test_sdn_migrations_follow_master():
         "0021-evpn-egress-policy-c3a4f1.py",
         "0022-cloud-connections-74db81.py",
         "0023-routed-networks-a7162c.py",
+        "0024-subnet-placement-f3cf12.py",
     ]
     assert engine.get_latest_migration() == chain[-1]
     steps = engine.get_all_migrations()

@@ -1378,3 +1378,44 @@ def test_member_delete_checks_permission_before_lookup_and_validation(database, 
         api.delete(uuid.uuid4())
     lookup.assert_not_called()
     validate.assert_not_called()
+
+
+def test_routed_upgrade_preserves_gateway_defaults_and_allows_retirement(empty_database):
+    import gcl_sdk.migrations as sdk_migrations
+    from restalchemy.storage.sql import migrations
+
+    sdk = migrations.MigrationEngine(str(pathlib.Path(sdk_migrations.__file__).parent))
+    sdk.apply_migration(sdk.get_latest_migration())
+    engine = migrations.MigrationEngine(str(ROOT / "migrations"))
+    engine.apply_migration("0023-routed-networks-a7162c.py")
+    project, root, local, subnet = (uuid.uuid4() for _ in range(4))
+    with psycopg.connect(empty_database) as db:
+        for network in (root, local):
+            db.execute(
+                "INSERT INTO compute_networks(uuid, name, description, project_id) "
+                "VALUES (%s, 'test', '', %s)", (network, project)
+            )
+        db.execute(
+            "INSERT INTO compute_subnets(uuid, name, description, project_id, "
+            "network, logical_network, cidr) VALUES (%s, 'test', '', %s, %s, %s, '10.0.0.0/23')",
+            (subnet, project, local, root),
+        )
+        db.execute(
+            "INSERT INTO network_segments(uuid, project_id, created_at, updated_at, "
+            "network, local_network, subnet, definition) VALUES (%s, %s, now(), now(), %s, %s, %s, %s)",
+            (subnet, project, root, local, subnet, json.dumps({"gateway": {"role": "client"}})),
+        )
+    engine.apply_migration(engine.get_latest_migration())
+    engine.rollback_migration(engine.get_latest_migration())
+    with psycopg.connect(empty_database) as db:
+        (definition,) = db.execute(
+            "SELECT definition FROM network_segments WHERE subnet = %s", (subnet,)
+        ).fetchone()
+        assert definition["subnet"] == str(subnet)
+        assert definition["gateway"] == {"role": "client"}
+    engine.apply_migration(engine.get_latest_migration())
+    with psycopg.connect(empty_database) as db:
+        (gateway,) = db.execute(
+            "DELETE FROM compute_subnets WHERE uuid = %s RETURNING gateway", (subnet,)
+        ).fetchone()
+    assert gateway == {"role": "client"}
