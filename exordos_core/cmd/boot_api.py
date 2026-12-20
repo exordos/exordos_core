@@ -14,13 +14,13 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-import logging
 import ipaddress
 import json
-import subprocess
-import shlex
+import logging
 import os
 import pwd
+import shlex
+import subprocess
 import sys
 
 from gcl_looper.services import bjoern_service
@@ -74,11 +74,7 @@ api_cli_opts = [
         default="core.local.genesis-core.tech",
         help="GC host",
     ),
-    cfg.StrOpt(
-        "gc_boot_api",
-        default="http://core.local.genesis-core.tech:11013",
-        help="GC boot API",
-    ),
+    config.BOOT_API_ENDPOINT_OPT,
     cfg.StrOpt(
         "kernel",
         default=None,

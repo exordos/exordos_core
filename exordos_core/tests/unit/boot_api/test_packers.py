@@ -98,7 +98,7 @@ def test_legacy_identity_fails_closed(legacy, failure):
             leases.read_text() + "lease 10.60.0.10 {\n binding state free;\n}\n"
         )
     with pytest.raises(packers.BootIdentityError):
-        packers.BootEncryptionInformation(request).node_uuid
+        _ = packers.BootEncryptionInformation(request).node_uuid
 
 
 def test_delegated_node_is_internal_wsgi_identity():
@@ -127,6 +127,7 @@ def test_replay_store_is_atomic_and_rejects_expiry(tmp_path, monkeypatch):
 @pytest.mark.parametrize("operation", ["get", "update", "delete"])
 def test_provisioning_and_runtime_facts_require_the_caller(kind, operation):
     from gcl_sdk.agents.universal.status_api.dm import models
+
     from exordos_core.boot_api.api import controllers
 
     node = uuid.uuid4()
@@ -166,8 +167,9 @@ def test_key_refresh_requires_own_server_authorized_installation():
 
 @pytest.mark.parametrize("delegated", [False, True])
 def test_netboot_uses_the_transport_endpoint_for_its_caller(delegated):
-    from exordos_core.boot_api.api import controllers
     from restalchemy.api import controllers as ra_controllers
+
+    from exordos_core.boot_api.api import controllers
 
     node = uuid.uuid4()
     request = mock.Mock()

@@ -1,5 +1,5 @@
-import uuid as sys_uuid
 from unittest import mock
+import uuid as sys_uuid
 
 from exordos_core.compute.scheduler import service
 
@@ -17,7 +17,7 @@ def test_a_hypervisor_node_is_not_a_workload_to_place():
     sched._machine_filters = []
     sched._machine_weighters = []
     bundles = [mock.MagicMock(), mock.MagicMock()]
-    for b, uuid in zip(bundles, (host, guest)):
+    for b, uuid in zip(bundles, (host, guest), strict=True):
         b.node.uuid = uuid
         b.node.node_type = "VM"
 

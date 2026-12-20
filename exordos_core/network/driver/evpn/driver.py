@@ -208,14 +208,11 @@ class OvsEvpnNetworkDriver(
                 {("resource", "evpn_port", str(row.uuid)): row for row in listed}
             )
         ports = tuple(ports)
-        from exordos_core.network.views import (
-            port_security_groups,
-            security_group_rules,
-        )
+        from exordos_core.network import views
         from exordos_core.user_api.network.dm import models as catalog
 
         with sql_utils.savepoint():
-            memberships = port_security_groups(ports)
+            memberships = views.port_security_groups(ports)
             group_ids = {group for groups in memberships.values() for group in groups}
             groups = (
                 {
@@ -237,7 +234,7 @@ class OvsEvpnNetworkDriver(
             cache.update(
                 {
                     ("rules", str(g)): rules
-                    for g, rules in security_group_rules(group_ids).items()
+                    for g, rules in views.security_group_rules(group_ids).items()
                 }
             )
         node_ids = {

@@ -28,16 +28,16 @@ from restalchemy.common import exceptions as ra_e
 from restalchemy.dm import filters as dm_filters
 from restalchemy.storage import exceptions as storage_exc
 
+from exordos_core.cloud import api
 from exordos_core.common import constants as core_constants
-from exordos_core.common.api.controllers import ObservationResponseMixin
-from exordos_core.common.api.controllers import StoredFieldsQueryMixin
+from exordos_core.common.api import controllers as api_controllers
 from exordos_core.common.dm import networking as networking_types
 from exordos_core.compute import constants as nc
 from exordos_core.compute.dm import models as models
 from exordos_core.user_api.compute.dm import models as user_models
 
 
-class NodeResource(resources.ResourceByRAModel):
+class NodeResource(resources.ResourceByModelWithCustomProps):
     def generate_schema_object(self, method, openapi_version):
         schema = super().generate_schema_object(method, openapi_version)
         if method in (ra_c.CREATE, ra_c.UPDATE):
@@ -142,8 +142,8 @@ class VolumesController(
 
 
 class NodesController(
-    ObservationResponseMixin,
-    StoredFieldsQueryMixin,
+    api_controllers.ObservationResponseMixin,
+    api_controllers.StoredFieldsQueryMixin,
     iam_controllers.PolicyBasedController,
     controllers.BaseResourceControllerPaginated,
 ):
@@ -151,6 +151,7 @@ class NodesController(
 
     __policy_name__ = "node"
     __policy_service_name__ = nc.POLICY_SERVICE_NAME
+    __packer__ = api.NodeBootstrapPacker
 
     __resource__ = NodeResource(
         model_class=user_models.Node,
@@ -163,26 +164,46 @@ class NodesController(
                 "power_state": {ra_c.ALL: field_p.Permissions.RO},
                 # Changed only by the power actions
                 "target_power_state": {ra_c.ALL: field_p.Permissions.HIDDEN},
+                "ports": {
+                    ra_c.ALL: field_p.Permissions.HIDDEN,
+                    ra_c.CREATE: field_p.Permissions.RW,
+                },
+                "bootstrap": {
+                    ra_c.ALL: field_p.Permissions.HIDDEN,
+                    ra_c.CREATE: field_p.Permissions.RW,
+                },
             },
         ),
     )
 
     def create(self, **kwargs):
         # Validate disk spec
+        if kwargs.get("ports"):
+            from gcl_iam import rules
+
+            self._enforcer.enforce(
+                rules.Rule("network", "port", "update"), do_raise=True
+            )
+        if kwargs.get("bootstrap"):
+            from gcl_iam import rules
+
+            self._enforcer.enforce(
+                rules.Rule("config", "config", "create"), do_raise=True
+            )
         self.model.validate_network_input(kwargs)
         self._enforce_and_override_project_id_in_kwargs("create", kwargs)
-        from exordos_core.network.permissions import gate_default_network
+        from exordos_core.network import permissions
 
-        gate_default_network(
+        allow_foreign = permissions.gate_default_network(
             self, kwargs, kwargs.get("project_id", core_constants.ZERO_UUID)
         )
+        kwargs["_allow_foreign_subnet"] = allow_foreign
         node = self.model(**kwargs)
         node.disk_spec.validate()
 
-        from exordos_core.network.contracts import atomic_session
-        from exordos_core.network.permissions import gate_allocated_private_address
+        from exordos_core.network import contracts
 
-        with atomic_session(self.model._get_engine()) as session:
+        with contracts.atomic_session(self.model._get_engine()) as session:
             node = super().create(**kwargs)
             request = kwargs.get("default_network") or {}
             if request.get("target_ipv4") is not None and node.node_type == "VM":
@@ -193,10 +214,11 @@ class NodesController(
                     },
                     session=session,
                 )
-                gate_allocated_private_address(self, port, session)
+                permissions.gate_allocated_private_address(self, port, session)
             return node
 
     def update(self, uuid, **kwargs):
+        self._require_unmanaged_gateway(api_controllers.get_for_mutation(self, uuid, "update"))
         self.model.validate_network_input(kwargs)
         kwargs["status"] = nc.NodeStatus.IN_PROGRESS.value
 
@@ -238,6 +260,32 @@ class NodesController(
     @actions.post
     def reboot(self, resource: user_models.Node):
         return self._set_target_power_state(resource, ic.PowerState.REBOOT)
+
+    def delete(self, uuid):
+        from gcl_iam import rules
+
+        node = api_controllers.get_for_mutation(self, uuid, "delete")
+        self._require_unmanaged_gateway(node)
+        node.delete(
+            authorize_bootstrap=lambda: self._enforcer.enforce(
+                rules.Rule("config", "config", "delete"), do_raise=True
+            )
+        )
+
+    @staticmethod
+    def _require_unmanaged_gateway(node):
+        from restalchemy.storage import exceptions
+
+        from exordos_core.cloud import links
+        from exordos_core.cloud import local
+
+        endpoint = links.CloudLinkEndpoint.objects.get_one_or_none(
+            filters={"uuid": dm_filters.EQ(node.uuid)}
+        )
+        if endpoint is not None and local.managed(endpoint):
+            raise exceptions.ConflictRecords(
+                model="Node", msg="owned by a cloud link; change the link instead"
+            )
 
     @actions.get
     def get_private_key(self, resource: user_models.Node):
@@ -291,11 +339,12 @@ class NodeSetsController(
     def create(self, **kwargs):
         self.model.validate_network_input(kwargs)
         self._enforce_and_override_project_id_in_kwargs("create", kwargs)
-        from exordos_core.network.permissions import gate_default_network
+        from exordos_core.network import permissions
 
-        gate_default_network(
+        allow_foreign = permissions.gate_default_network(
             self, kwargs, kwargs.get("project_id", core_constants.ZERO_UUID)
         )
+        kwargs["_allow_foreign_subnet"] = allow_foreign
         # Validate disk spec
         node_set = self.model(**kwargs)
         node_set.disk_spec.validate()
@@ -305,13 +354,25 @@ class NodeSetsController(
     def update(self, uuid, **kwargs):
         stored = self.get(uuid=uuid)
         self.model.validate_network_input(kwargs)
-        from exordos_core.network.permissions import gate_default_network
+        from exordos_core.network import permissions
 
-        if "default_network" in kwargs:
-            gate_default_network(self, kwargs, stored.project_id)
+        node_type = kwargs.get("node_type", stored.node_type)
+        request = kwargs.get("default_network", stored.default_network)
+        if request != stored.default_network or (
+            node_type == "VM" and node_type != stored.node_type
+        ):
+            stored._allow_foreign_subnet = permissions.gate_default_network(
+                self,
+                {"default_network": request, "node_type": node_type},
+                stored.project_id,
+            )
         kwargs["status"] = nc.NodeStatus.IN_PROGRESS.value
-
-        return super().update(uuid, **kwargs)
+        self._enforce("update")
+        if "project_id" in kwargs and self._ctx_project_id:
+            self._force_project_id(kwargs["project_id"])
+        stored.update_dm(values=self._apply_autovalues(kwargs))
+        stored.update()
+        return stored
 
     @actions.get
     def get_private_keys(self, resource: models.NodeSet):
@@ -328,6 +389,7 @@ class HypervisorsController(
 
     __policy_name__ = "hypervisor"
     __policy_service_name__ = nc.POLICY_SERVICE_NAME
+    __packer__ = api.HypervisorPacker
 
     __resource__ = resources.ResourceByRAModel(
         model_class=models.MachinePool,
@@ -337,6 +399,7 @@ class HypervisorsController(
             default=field_p.Permissions.RW,
             fields={
                 "status": {ra_c.ALL: field_p.Permissions.RO},
+                "driver_state": {ra_c.ALL: field_p.Permissions.RO},
             },
         ),
     )
@@ -351,6 +414,16 @@ class HypervisorsController(
         self._validate_driver_spec_uniqueness(kwargs)
 
         return super().create(**kwargs)
+
+    @actions.post
+    def update_credentials(self, resource: models.MachinePool, auth_type: str, auth: dict):
+        self._enforce("update")
+        return resource.update_credentials(auth_type=auth_type, auth=auth)
+
+    @actions.post
+    def update_driver_settings(self, resource: models.MachinePool, settings: dict):
+        self._enforce("update")
+        return resource.update_driver_settings(settings=settings)
 
     def _validate_driver_spec_uniqueness(self, kwargs: dict) -> None:
         """Validate that the driver_spec fields are unique among existing pools."""

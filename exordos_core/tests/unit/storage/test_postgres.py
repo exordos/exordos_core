@@ -812,7 +812,9 @@ def test_idle_assignment_savepoint_rolls_back_partial_writes(database, monkeypat
         for _ in range(2):
             identifier = uuid.uuid4()
             node = types.SimpleNamespace(
-                uuid=identifier, node_type="VM", status="NEW", target_power_state="ON"
+                uuid=identifier, node_type="VM", status="NEW", target_power_state="ON",
+                properties=types.SimpleNamespace(get_value=lambda key: None),
+                node_set=None, project_id=uuid.uuid4(),
             )
             node.save = lambda identifier=identifier: session.execute(
                 "INSERT INTO idle_assignment_probe VALUES (%s)", (str(identifier),)
@@ -848,6 +850,10 @@ def test_idle_assignment_savepoint_rolls_back_partial_writes(database, monkeypat
                 raise RuntimeError("machine persistence failed")
 
         machine.save = save_machine
+        # This fixture only installs the storage tables.
+        monkeypatch.setattr(scheduler, "_hypervisor_nodes", lambda: set())
+        monkeypatch.setattr(scheduler, "_network_matches_pool", lambda node, pool: True)
+        monkeypatch.setattr(compute.PlacementPolicyAllocation, "objects", mock.Mock(get_all=lambda **kw: []))
         monkeypatch.setattr(scheduler, "_get_unscheduled_nodes", lambda: nodes)
         monkeypatch.setattr(
             scheduler, "_get_idle_machines", lambda: [base.MachineBundle(machine, [])]
@@ -908,6 +914,8 @@ def test_new_vm_assignment_savepoint_rolls_back_partial_writes(
         node = types.SimpleNamespace(
             uuid=uuid.uuid4(),
             name="vm",
+            properties=types.SimpleNamespace(get_value=lambda key: None),
+            node_set=None,
             cores=1,
             ram=1024,
             project_id=uuid.uuid4(),
@@ -1370,3 +1378,44 @@ def test_member_delete_checks_permission_before_lookup_and_validation(database, 
         api.delete(uuid.uuid4())
     lookup.assert_not_called()
     validate.assert_not_called()
+
+
+def test_routed_upgrade_preserves_gateway_defaults_and_allows_retirement(empty_database):
+    import gcl_sdk.migrations as sdk_migrations
+    from restalchemy.storage.sql import migrations
+
+    sdk = migrations.MigrationEngine(str(pathlib.Path(sdk_migrations.__file__).parent))
+    sdk.apply_migration(sdk.get_latest_migration())
+    engine = migrations.MigrationEngine(str(ROOT / "migrations"))
+    engine.apply_migration("0023-routed-networks-a7162c.py")
+    project, root, local, subnet = (uuid.uuid4() for _ in range(4))
+    with psycopg.connect(empty_database) as db:
+        for network in (root, local):
+            db.execute(
+                "INSERT INTO compute_networks(uuid, name, description, project_id) "
+                "VALUES (%s, 'test', '', %s)", (network, project)
+            )
+        db.execute(
+            "INSERT INTO compute_subnets(uuid, name, description, project_id, "
+            "network, logical_network, cidr) VALUES (%s, 'test', '', %s, %s, %s, '10.0.0.0/23')",
+            (subnet, project, local, root),
+        )
+        db.execute(
+            "INSERT INTO network_segments(uuid, project_id, created_at, updated_at, "
+            "network, local_network, subnet, definition) VALUES (%s, %s, now(), now(), %s, %s, %s, %s)",
+            (subnet, project, root, local, subnet, json.dumps({"gateway": {"role": "client"}})),
+        )
+    engine.apply_migration(engine.get_latest_migration())
+    engine.rollback_migration(engine.get_latest_migration())
+    with psycopg.connect(empty_database) as db:
+        (definition,) = db.execute(
+            "SELECT definition FROM network_segments WHERE subnet = %s", (subnet,)
+        ).fetchone()
+        assert definition["subnet"] == str(subnet)
+        assert definition["gateway"] == {"role": "client"}
+    engine.apply_migration(engine.get_latest_migration())
+    with psycopg.connect(empty_database) as db:
+        (gateway,) = db.execute(
+            "DELETE FROM compute_subnets WHERE uuid = %s RETURNING gateway", (subnet,)
+        ).fetchone()
+    assert gateway == {"role": "client"}

@@ -17,8 +17,8 @@
 from unittest import mock
 import uuid
 
-import pytest
 from gcl_sdk.agents.universal.drivers import pool as ua_pool
+import pytest
 
 from exordos_core.compute.dm import models
 from exordos_core.compute.pool.dm import models as pool_models

@@ -5,10 +5,9 @@
 
 import uuid
 
-from gcl_sdk.agents.universal.clients.backend.db import DatabaseBackendClient
-from gcl_sdk.agents.universal.clients.backend.db import ModelSpec
+from gcl_sdk.agents.universal.clients.backend import db
 from gcl_sdk.agents.universal.dm import models as ua
-from gcl_sdk.agents.universal.storage.fs import TargetFieldsFileStorage
+from gcl_sdk.agents.universal.storage import fs
 import pytest
 from restalchemy.dm import filters
 from restalchemy.storage import exceptions as storage_exc
@@ -36,12 +35,12 @@ def backend(user_api, tmp_path):
         "address": catalog.Address,
         "network": compute.Network,
     }
-    client = DatabaseBackendClient(
+    client = db.DatabaseBackendClient(
         [
-            ModelSpec(model, kind, filters={"project_id": filters.EQ(str(project))})
+            db.ModelSpec(model, kind, filters={"project_id": filters.EQ(str(project))})
             for kind, model in models.items()
         ],
-        TargetFieldsFileStorage(str(tmp_path / "targets.json")),
+        fs.TargetFieldsFileStorage(str(tmp_path / "targets.json")),
     )
     node = {
         "cores": 1,

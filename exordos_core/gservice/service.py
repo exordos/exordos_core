@@ -14,6 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+from concurrent import futures
 import logging
 import time
 import uuid as sys_uuid
@@ -23,7 +24,6 @@ from gcl_sdk.agents.universal import utils as ua_utils
 from gcl_sdk.agents.universal.clients.backend import db as db_back
 from gcl_sdk.agents.universal.clients.orch import db as orch_db
 from gcl_sdk.agents.universal.drivers import core as ua_core_drivers
-from gcl_sdk.agents.universal.drivers import pool as ua_pool_drivers
 from gcl_sdk.agents.universal.services import agent as ua_agent_service
 from gcl_sdk.agents.universal.services import scheduler as ua_scheduler_service
 from gcl_sdk.events import constants as event_c
@@ -31,6 +31,8 @@ from gcl_sdk.events.services import senders
 from oslo_config import cfg
 from restalchemy.dm import filters as dm_filters
 
+from exordos_core.cloud import agent
+from exordos_core.cloud import links
 from exordos_core.common import features
 from exordos_core.compute import constants as nc
 from exordos_core.compute.builders import node as node_builder_svc
@@ -109,12 +111,14 @@ class GeneralService(basic.BasicService):
         volume_builder = volume_builder_svc.VolumeBuilderService(
             iter_min_period=iter_min_period
         )
-        pool_driver = ua_pool_drivers.PoolAgentDriver(
+        pool_driver = agent.ControllerPoolAgentDriver(
             meta_file="/var/lib/exordos/exordos_core/pool_agent_meta.json"
         )
-        agent_uuid = sys_uuid.uuid5(ua_utils.system_uuid(), "machine_pool_agent")
-        machine_pool_agent = ua_agent_service.UniversalAgentService(
-            agent_uuid=agent_uuid,
+        pool_agent_uuid = sys_uuid.uuid5(ua_utils.system_uuid(), "machine_pool_agent")
+        self._pool_agent = agent.ControllerPoolAgentService(
+            agent_uuid=pool_agent_uuid,
+            system_uuid=pool_agent_uuid,
+            verify_node_on_register=False,
             orch_client=orch_db.DatabaseOrchClient(),
             caps_drivers=[pool_driver],
             facts_drivers=[],
@@ -267,11 +271,12 @@ class GeneralService(basic.BasicService):
             infra_agent,
             n_scheduler,
             n_network,
+            links.CloudLinkService(iter_min_period=iter_min_period),
             pool_builder_service,
             *storage_services,
             node_builder,
             volume_builder,
-            machine_pool_agent,
+            self._pool_agent,
             cfg_service,
             service_builder,
             net_lb_iaas_builder,
@@ -293,6 +298,11 @@ class GeneralService(basic.BasicService):
             self._services.append(state_metrics)
         if event_sender is not None:
             self._services.append(event_sender)
+        # Glance uploads can take minutes. Keep one pool pass in flight
+        # without delaying unrelated builders or queuing stale passes.
+        self._pool_worker = futures.ThreadPoolExecutor(max_workers=1)
+        self.add_finishes(self._pool_worker.shutdown)
+        self._pool_pass = None
         self._next_run_times = {id(s): 0 for s in self._services}
 
     def _setup(self):
@@ -306,4 +316,7 @@ class GeneralService(basic.BasicService):
             svc_id = id(service)
             if now >= self._next_run_times[svc_id]:
                 self._next_run_times[svc_id] = now + service._iter_min_period
-                service._loop_iteration()
+                if service is not self._pool_agent:
+                    service._loop_iteration()
+                elif self._pool_pass is None or self._pool_pass.done():
+                    self._pool_pass = self._pool_worker.submit(service._loop_iteration)

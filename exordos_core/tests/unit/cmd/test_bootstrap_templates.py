@@ -14,8 +14,9 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+import types
+
 import pytest
-from types import SimpleNamespace
 
 from exordos_core.cmd import bootstrap_templates
 
@@ -78,7 +79,7 @@ def test_agent_credentials_are_private_when_rendered_or_restored(
     monkeypatch.setattr(
         bootstrap_templates,
         "CONF",
-        SimpleNamespace(ua_config_template_dst=str(destination)),
+        types.SimpleNamespace(ua_config_template_dst=str(destination)),
     )
     monkeypatch.setattr(bootstrap_templates.config, "parse", lambda _: None)
     monkeypatch.setattr(

@@ -130,7 +130,17 @@ def no_storage_clusters(monkeypatch):
 
 @pytest.fixture
 def scheduler(monkeypatch):
-    monkeypatch.setattr(service.SchedulerService, "_hypervisor_nodes", lambda self: set())
+    monkeypatch.setattr(
+        models.PlacementPolicyAllocation,
+        "objects",
+        mock.Mock(get_all=mock.Mock(return_value=[])),
+    )
+    monkeypatch.setattr(
+        service.SchedulerService, "_network_matches_pool", lambda self, node, pool: True
+    )
+    monkeypatch.setattr(
+        service.SchedulerService, "_hypervisor_nodes", lambda self: set()
+    )
     monkeypatch.setattr(
         service.sql_utils, "savepoint", lambda **kwargs: contextlib.nullcontext()
     )
@@ -368,12 +378,14 @@ def test_idle_machine_selection_skips_pool_without_requested_disk_policy(
             node_type=ua_pool.NodeType.VM,
             target_power_state=ua_pool.PowerState.ON.value,
             save=mock.Mock(),
+            properties=mock.Mock(get_value=lambda name: None),
+            node_set=None,
+            project_id=sys_uuid.uuid4(),
         ),
         [_requested_volume(None, 10, "WARM", False)],
     )
     monkeypatch.setattr(scheduler, "_get_unscheduled_nodes", lambda: [node])
     monkeypatch.setattr(scheduler, "_get_idle_machines", lambda: machines)
-    monkeypatch.setattr(scheduler, "_hypervisor_nodes", lambda: set())
     assert scheduler._schedule_on_existing_machines([unsuitable, suitable]) == []
     machines[0].machine.save.assert_not_called()
     machines[1].machine.save.assert_called_once()
@@ -394,6 +406,9 @@ def test_idle_machine_is_not_assigned_when_reservation_fails(scheduler, monkeypa
     )
     node = base.NodeBundle(
         types.SimpleNamespace(
+            properties=mock.Mock(get_value=lambda name: None),
+            node_set=None,
+            project_id=sys_uuid.uuid4(),
             uuid=sys_uuid.uuid4(),
             node_type=ua_pool.NodeType.VM,
             target_power_state=ua_pool.PowerState.ON.value,
@@ -839,6 +854,9 @@ def test_idle_assignment_failure_restores_reservations_for_next_node(
     nodes = [
         base.NodeBundle(
             types.SimpleNamespace(
+                properties=mock.Mock(get_value=lambda name: None),
+                node_set=None,
+                project_id=sys_uuid.uuid4(),
                 uuid=sys_uuid.uuid4(),
                 node_type=ua_pool.NodeType.VM,
                 status="NEW",
@@ -938,6 +956,8 @@ def test_new_vm_persistence_failure_restores_allocations(
     scheduler._storage_reservations = {str(cluster.uuid): {"existing": 1 << 30}}
     node = base.NodeBundle(
         types.SimpleNamespace(
+            properties=mock.Mock(get_value=lambda name: None),
+            node_set=None,
             uuid=sys_uuid.uuid4(),
             name="vm",
             cores=1,

@@ -16,7 +16,7 @@
 
 """What the pool builder makes of a node's ports (compute/builders/pool)."""
 
-from types import SimpleNamespace
+import types
 from unittest import mock
 import uuid
 
@@ -73,20 +73,28 @@ def test_the_machine_is_built_with_the_leg_at_index_zero():
 
 def test_reimage_without_a_port_does_not_switch_the_guest_to_netboot():
     builder = pool_builder.PoolBuilderService.__new__(pool_builder.PoolBuilderService)
-    machine = SimpleNamespace(uuid=uuid.uuid4(), name="guest", boot="hd0", image="old")
+    machine = types.SimpleNamespace(
+        uuid=uuid.uuid4(),
+        name="guest",
+        boot="hd0",
+        image="old",
+        pool=types.SimpleNamespace(
+            is_cloud=False, driver_spec=types.SimpleNamespace(KIND="libvirt")
+        ),
+    )
     builder._get_or_fetch_machine_ctx = mock.Mock(
-        return_value=(None, SimpleNamespace(image="new"))
+        return_value=(None, types.SimpleNamespace(image="new"))
     )
     builder._resolve_image = mock.Mock(return_value="new")
     builder._is_core_machine = mock.Mock(return_value=False)
     with mock.patch.object(
         ua_models.UniversalAgent,
         "objects",
-        **{"get_one_or_none.return_value": SimpleNamespace(uuid=uuid.uuid4())},
+        **{"get_one_or_none.return_value": types.SimpleNamespace(uuid=uuid.uuid4())},
     ):
         result = builder._actualize_machine_derivatives_on_create_update(
             machine,
-            machine_guest_pair=(None, SimpleNamespace(image="old")),
+            machine_guest_pair=(None, types.SimpleNamespace(image="old")),
         )
     assert result == ()
     assert machine.boot == "hd0"
@@ -96,18 +104,20 @@ def test_reimage_without_a_port_does_not_switch_the_guest_to_netboot():
 def test_update_before_first_guest_report_preserves_network_boot():
     builder = pool_builder.PoolBuilderService.__new__(pool_builder.PoolBuilderService)
     identity = uuid.uuid4()
-    machine = SimpleNamespace(
+    machine = types.SimpleNamespace(
         uuid=identity,
         name="guest",
         boot="network",
         image="image-url",
-        node=SimpleNamespace(uuid=identity, hostname="guest", name="guest"),
-        pool=SimpleNamespace(
-            uuid=uuid.uuid4(), driver_spec=SimpleNamespace(KIND="libvirt")
+        node=types.SimpleNamespace(uuid=identity, hostname="guest", name="guest"),
+        pool=types.SimpleNamespace(
+            uuid=uuid.uuid4(),
+            is_cloud=False,
+            driver_spec=types.SimpleNamespace(KIND="libvirt"),
         ),
     )
     builder._get_or_fetch_machine_ctx = mock.Mock(
-        return_value=(SimpleNamespace(), SimpleNamespace(image="image-url"))
+        return_value=(types.SimpleNamespace(), types.SimpleNamespace(image="image-url"))
     )
     builder._resolve_image = mock.Mock(return_value="image-url")
     builder._is_core_machine = mock.Mock(return_value=False)
@@ -116,12 +126,12 @@ def test_update_before_first_guest_report_preserves_network_boot():
         mock.patch.object(
             ua_models.UniversalAgent,
             "objects",
-            **{"get_one_or_none.return_value": SimpleNamespace(uuid=identity)},
+            **{"get_one_or_none.return_value": types.SimpleNamespace(uuid=identity)},
         ),
         mock.patch.object(pool_builder.pool_models.PoolMachine, "from_machine"),
     ):
         builder._actualize_machine_derivatives_on_create_update(
             machine,
-            machine_guest_pair=(SimpleNamespace(boot="network"), None),
+            machine_guest_pair=(types.SimpleNamespace(boot="network"), None),
         )
     assert machine.boot == "network"

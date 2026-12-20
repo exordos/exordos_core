@@ -5,7 +5,7 @@
 
 """Canonical placement selection shared by Port and Address creation."""
 
-from contextlib import contextmanager
+import contextlib
 
 import netaddr
 from restalchemy.common import contexts
@@ -16,7 +16,14 @@ from exordos_core.common import exceptions
 
 
 def resolve_subnet(
-    project_id, subnet=None, network=None, address=None, floating=False, session=None
+    project_id,
+    subnet=None,
+    network=None,
+    address=None,
+    floating=False,
+    session=None,
+    *,
+    allow_foreign=False,
 ):
     from exordos_core.compute.dm import models as compute
     from exordos_core.user_api.network.dm import models as catalog
@@ -35,7 +42,7 @@ def resolve_subnet(
     )
     eligible = []
     for candidate in candidates:
-        if not catalog.may_allocate_in(project_id, candidate):
+        if not allow_foreign and not catalog.may_allocate_in(project_id, candidate):
             continue
         if floating:
             if not catalog.is_floating_pool(candidate):
@@ -238,7 +245,7 @@ def applied_by_owner(target, actual, require_hash=True, agents=None):
     )
 
 
-@contextmanager
+@contextlib.contextmanager
 def atomic_session(engine, session=None):
     """Share one connection with nested validators, including non-HTTP calls."""
     existing = session or engine._get_session_from_storage()

@@ -334,13 +334,13 @@ class TestNetworkApi:
 
 @pytest.mark.usefixtures("user_api")
 def test_vni_allocation_is_atomic_stable_and_reports_exhaustion():
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent import futures
 
     from oslo_config import cfg
     from restalchemy.dm import filters
 
     from exordos_core.compute.dm import models as compute
-    from exordos_core.network.driver.evpn import EvpnVniExhausted
+    from exordos_core.network.driver import evpn
 
     conf = cfg.CONF
     conf.set_override("vni_range_start", 64000, "evpn")
@@ -355,7 +355,7 @@ def test_vni_allocation_is_atomic_stable_and_reports_exhaustion():
             network.insert()
             return network
 
-        with ThreadPoolExecutor(max_workers=3) as workers:
+        with futures.ThreadPoolExecutor(max_workers=3) as workers:
             networks = list(workers.map(allocate, range(3)))
         assert {n.driver_state["vni"] for n in networks} == {64000, 64001, 64002}
         for network in networks:
@@ -366,7 +366,7 @@ def test_vni_allocation_is_atomic_stable_and_reports_exhaustion():
         extra = compute.Network(
             project_id=sys_uuid.uuid4(), driver_spec={"driver": "ovs_evpn"}
         )
-        with pytest.raises(EvpnVniExhausted):
+        with pytest.raises(evpn.EvpnVniExhausted):
             extra.insert()
         assert (
             compute.Network.objects.get_one_or_none(

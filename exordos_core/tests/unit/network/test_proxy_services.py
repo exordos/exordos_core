@@ -464,7 +464,7 @@ def test_a_second_path_that_arrives_later_shuts_the_door():
         floating=[published],
         port_network=_flat(),
     ):
-        with mock.patch.object(net_models, "LOG"):
+        with mock.patch.object(net_models.sdn, "LOG"):
             assert door.upstream() is None
 
 

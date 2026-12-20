@@ -95,6 +95,10 @@ def may_allocate_in(project_id, subnet, network=None) -> bool:
 
     if str(subnet.project_id) == str(project_id) or subnet.shared_pool:
         return True
+    if getattr(subnet, "logical_network", None) is not None:
+        network = compute_models.Network.objects.get_one_or_none(
+            filters={"uuid": dm_filters.EQ(subnet.logical_network)}
+        )
     if network is None:
         network = compute_models.Network.objects.get_one_or_none(
             filters={"uuid": dm_filters.EQ(subnet.network)}
@@ -218,9 +222,9 @@ class SecurityGroup(
 
     @classmethod
     def project_observations(cls, groups, session=None):
-        from exordos_core.network.views import project_security_groups
+        from exordos_core.network import views
 
-        return project_security_groups(groups, session=session)
+        return views.project_security_groups(groups, session=session)
 
     @staticmethod
     def _lock_policy(group, session):
@@ -261,11 +265,11 @@ class SecurityGroupIdentity(models.ModelWithUUID, orm.SQLStorableMixin):
 
     @classmethod
     def ensure(cls, network, security_group, session=None):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
         network = uuid.UUID(str(network))
         security_group = uuid.UUID(str(security_group))
-        with atomic_session(cls._get_engine(), session) as s:
+        with contracts.atomic_session(cls._get_engine(), session) as s:
             compute_models.Network.objects.get_one(
                 filters={"uuid": dm_filters.EQ(network)}, session=s, locked=True
             )
@@ -330,9 +334,9 @@ class PortSecurityGroup(
         )
 
     def insert(self, session=None):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             SecurityGroup._lock_policy(self.security_group, s)
             self._validate_binding()
             group = SecurityGroup.objects.get_one(
@@ -340,8 +344,9 @@ class PortSecurityGroup(
                 session=s,
             )
             port = compute_models.Port.objects.get_one(
-                filters={"uuid": dm_filters.EQ(self.port)}, session=s
+                filters={"uuid": dm_filters.EQ(self.port)}, session=s, locked=True
             )
+            port.validate_security_group_policy(binding=True, session=s)
             SecurityGroup.project_observations([group], session=s)
             SecurityGroupIdentity.reserve_for_port(port, group.rules, session=s)
             return super().insert(session=s)
@@ -424,17 +429,17 @@ class SecurityGroupRule(
             SecurityGroupIdentity.ensure(network, self.remote_group_id, session=session)
 
     def insert(self, session=None):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             self._validate_rule()
             self._reserve_identities(s)
             return super().insert(session=s)
 
     def update(self, session=None, force=False):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             self._validate_rule()
             stored = type(self).objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.uuid)}, session=s
@@ -724,15 +729,15 @@ class Address(
 
     @staticmethod
     def validate_input(value, stored=None):
-        from exordos_core.network.contracts import validate_address_input
+        from exordos_core.network import contracts
 
-        validate_address_input(value, stored)
+        contracts.validate_address_input(value, stored)
 
     @classmethod
     def project_observations(cls, addresses, session=None):
-        from exordos_core.network.views import project_addresses
+        from exordos_core.network import views
 
-        return project_addresses(addresses, session=session)
+        return views.project_addresses(addresses, session=session)
 
     def _validate_port(self, session=None, *, lock=True):
 
@@ -887,11 +892,11 @@ class Address(
 
     def _resolve_subnet(self, session=None):
         """Fetch the target subnet, refusing one this project may not use."""
-        from exordos_core.network.contracts import resolve_subnet
+        from exordos_core.network import contracts
 
         selector = getattr(self, "_network_selector", None)
         if self.subnet is None:
-            self.subnet = resolve_subnet(
+            self.subnet = contracts.resolve_subnet(
                 self.project_id,
                 self.subnet,
                 selector,
@@ -939,11 +944,15 @@ class Address(
             err=f"No free addresses left in subnet {self.subnet}"
         )
 
-    def insert(self, session=None):
-        from exordos_core.network.contracts import atomic_session
+    def insert(self, session=None, *, provider_locked=False):
+        from exordos_core.cloud import locking
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             subnet = self._resolve_subnet(session=current)
+            # A cloud gateway already holds this lock on a separate connection.
+            if self.kind == "reservation" and not provider_locked:
+                locking.lock_network_provider(subnet.network, current)
             self._validate_port(current)
             compute_models.Subnet.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.subnet)},
@@ -970,9 +979,9 @@ class Address(
             )
 
     def update(self, session=None, force=False):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             stored = Address.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.uuid)}, session=current, locked=True
             )
@@ -1002,9 +1011,9 @@ class Address(
             return result
 
     def claim_publication(self, port, session=None):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             stored = Address.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.uuid)}, session=current, locked=True
             )
@@ -1017,9 +1026,9 @@ class Address(
             self.association = port
 
     def delete(self, session=None, **kwargs):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             stored = Address.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.uuid)}, session=current, locked=True
             )
