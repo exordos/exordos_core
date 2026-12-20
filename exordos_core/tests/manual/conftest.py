@@ -43,16 +43,16 @@ from exordos_core.orch_api.api import app as orch_app
 from exordos_core.secret import constants as sc
 from exordos_core.secret.dm import models as secret_models
 from exordos_core.status_api.api import app as status_app
+from exordos_core.tests.functional import conftest as functional
 from exordos_core.tests.functional import utils as test_utils
-from exordos_core.tests.functional.conftest import node_factory as node_factory
-from exordos_core.tests.functional.conftest import (
-    setup_db_for_worker as setup_db_for_worker,
-)
-from exordos_core.tests.functional.conftest import user_api_client as user_api_client
 from exordos_core.user_api.api import app as user_app
 from exordos_core.user_api.iam import constants as iam_c
 from exordos_core.user_api.iam import drivers as user_drivers
 from exordos_core.user_api.iam.dm import models as iam_models
+
+node_factory = functional.node_factory
+setup_db_for_worker = functional.setup_db_for_worker
+user_api_client = functional.user_api_client
 
 FIRST_MIGRATION = "0000-root-d34de1.py"
 
