@@ -29,6 +29,7 @@ from gcl_sdk.infra.dm import models as infra_models
 from oslo_config import cfg
 from restalchemy.dm import filters as dm_filters
 
+from exordos_core.common import config
 from exordos_core.compute.dm import models
 from exordos_core.network import exceptions
 from exordos_core.repo.dm import models as repo_models
@@ -56,7 +57,7 @@ NF_SLICE_NS = sys_uuid.UUID("6e66736c-0000-0000-0000-000000000001")
 # What the agent reports for a resource it has applied, and the only status
 # this driver may copy onto a target row without further thought.
 ACTIVE_STATUS = "ACTIVE"
-CONF = cfg.CONF
+CONF = config.CONF
 
 SUBNET_KIND = "evpn_subnet"
 # VXLAN encapsulation cost per nesting level (design decision 11)
@@ -178,7 +179,6 @@ except cfg.DuplicateOptError:  # pragma: no cover
 # read the same `[boot_api]` section.
 boot_api_opts = [
     cfg.StrOpt("proxy_endpoint", default="", help="Encrypted metadata proxy endpoint"),
-    cfg.StrOpt("gc_boot_api", default="", help="Boot API endpoint machines use"),
     cfg.StrOpt("kernel", default="", help="Endpoint for the netboot kernel"),
     cfg.StrOpt(
         "gc_host",

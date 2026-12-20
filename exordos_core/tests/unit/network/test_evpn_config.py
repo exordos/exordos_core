@@ -7,15 +7,23 @@
 import subprocess
 import sys
 
+import pytest
 
-def test_boot_options_are_available_after_shared_config_initialization():
+
+@pytest.mark.parametrize("evpn_first", [False, True])
+def test_boot_options_are_available_in_either_import_order(evpn_first):
+    imports = [
+        "from exordos_core.common import config; ",
+        "from exordos_core.network.driver import evpn; ",
+    ]
+    if evpn_first:
+        imports.reverse()
     result = subprocess.run(
         [
             sys.executable,
             "-c",
-            "from exordos_core.common import config; "
-            "from exordos_core.network.driver import evpn; "
-            "assert config.CONF.boot_api.gc_host; "
+            "".join(imports)
+            + "assert config.CONF.boot_api.gc_host; "
             "assert config.CONF.boot_api.kernel == ''; "
             "assert config.CONF.boot_api.proxy_endpoint == ''; "
             "assert config.CONF.boot_api.gc_boot_api",
