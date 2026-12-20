@@ -49,23 +49,16 @@ class MigrationStep(migrations.AbstractMigrationStep):
         session.execute(
             "ALTER TABLE compute_placement_policies ADD COLUMN scope VARCHAR(16) NOT NULL DEFAULT 'pool'"
         )
-        session.execute("""CREATE TABLE network_segments (
-            uuid UUID PRIMARY KEY, project_id UUID NOT NULL,
-            name VARCHAR(255) NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
-            created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL,
-            network UUID NOT NULL REFERENCES compute_networks(uuid),
-            local_network UUID NOT NULL REFERENCES compute_networks(uuid),
-            subnet UUID NOT NULL UNIQUE REFERENCES compute_subnets(uuid) DEFERRABLE INITIALLY DEFERRED,
-            definition JSONB NOT NULL, status VARCHAR(32) NOT NULL DEFAULT 'IN_PROGRESS',
-            error TEXT NOT NULL DEFAULT ''
-        )""")
+        session.execute(
+            "CREATE INDEX compute_subnets_logical_network ON compute_subnets(logical_network) "
+            "WHERE logical_network IS NOT NULL"
+        )
         session.execute(
             "ALTER TABLE cloud_network_links ADD COLUMN owner_network UUID REFERENCES compute_networks(uuid)"
         )
 
     def downgrade(self, session):
         session.execute("ALTER TABLE cloud_network_links DROP COLUMN owner_network")
-        session.execute("DROP TABLE network_segments")
         for column in ("logical_network", "hypervisors", "gateway", "status", "error"):
             session.execute(f"ALTER TABLE compute_subnets DROP COLUMN {column}")
         session.execute("ALTER TABLE compute_networks DROP COLUMN connectivity")

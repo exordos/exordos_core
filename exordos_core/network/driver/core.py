@@ -159,9 +159,6 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
     def refresh_generated(self, subnet):
         self.update_subnet(subnet)
 
-    def native_ready(self, subnet, router):
-        return self._subnet(subnet)["status"] == "ACTIVE"
-
     def sync_reservations(self, subnet):
         reservations.core(
             self.cloud, self._subnet(subnet.uuid), reservations.desired(subnet.uuid)

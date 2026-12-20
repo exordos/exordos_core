@@ -169,7 +169,16 @@ def boot(link, endpoint, state, bundle):
     node = compute.Node.objects.get_one_or_none(
         filters={"uuid": filters.EQ(endpoint.uuid)}
     )
-    return node is not None and node.status == "ACTIVE"
+    machines = compute.Machine.objects.get_all(filters={"node": filters.EQ(endpoint.uuid)})
+    machine = machines[0] if len(machines) == 1 else None
+    ready = bool(node and node.status == "ACTIVE" and machine and machine.status == "ACTIVE")
+    if link.status == "ACTIVE" and (
+        not ready or state.get("machine_id") != str(machine.uuid)
+    ):
+        link.observed(status="IN_PROGRESS")
+    if machine:
+        state["machine_id"] = str(machine.uuid)
+    return ready
 
 
 def fence(endpoint):

@@ -145,8 +145,7 @@ def activate(members):
 
     for member in members:
         part = routed.owner(subnet=member["uuid"])
-        part.status = "ACTIVE"
-        part.update()
+        routed._observe(part, "ACTIVE")
 
 
 def node(client, net, **kwargs):
@@ -174,7 +173,7 @@ def test_local_subnet_spans_multiple_hypervisors_without_pinning_to_one_host(cli
         stored = models.MachinePool.objects.get_one(
             filters={"uuid": filters.EQ(pool["uuid"])}
         )
-        assert routed.candidate(model, stored).subnet == uuid.UUID(member["uuid"])
+        assert routed.candidate(model, stored).uuid == uuid.UUID(member["uuid"])
     unrelated = local(client, site="dc1")
     assert (
         routed.candidate(
@@ -250,11 +249,7 @@ def test_logical_placement_requires_automatic_private_addressing(client, field, 
         )
 
 
-def test_native_subnets_share_router_without_a_public_gateway_image(
-    client, monkeypatch
-):
-    import types
-
+def test_native_subnets_share_router_without_a_public_gateway_image(client):
     from exordos_core.cloud import links
     from exordos_core.network import routed
 
@@ -264,35 +259,21 @@ def test_native_subnets_share_router_without_a_public_gateway_image(
     locals_ = [
         models.Network.objects.get_one(
             filters={
-                "uuid": filters.EQ(routed.owner(subnet=member["uuid"]).local_network)
+                "uuid": filters.EQ(routed.owner(subnet=member["uuid"]).network)
             }
         )
         for member in members
     ]
     assert routed.router_id(locals_[0]) == routed.router_id(locals_[1])
-    monkeypatch.setattr(
-        models.Network,
-        "load_driver",
-        lambda self: types.SimpleNamespace(list_subnets=lambda: []),
-    )
     routed.reconcile(root(net))
     assert links.CloudNetworkLink.objects.get_all() == []
 
 
-def test_openvpn_link_is_automatically_owned_and_not_publicly_mutable(
-    client, monkeypatch
-):
-    import types
-
+def test_openvpn_link_is_automatically_owned_and_not_publicly_mutable(client):
     from exordos_core.cloud import links
     from exordos_core.network import routed
 
     net, _, members = mesh(client)
-    monkeypatch.setattr(
-        models.Network,
-        "load_driver",
-        lambda self: types.SimpleNamespace(list_subnets=lambda: []),
-    )
     routed.reconcile(root(net))
     link = links.CloudNetworkLink.objects.get_one(
         filters={"owner_network": filters.EQ(net["uuid"])}
@@ -500,16 +481,27 @@ def test_import_cannot_overlap_allocated_ranges(client):
         )
 
 
-def test_subnet_cleanup_retains_allocation_on_failure_and_retries(client, monkeypatch):
+@pytest.mark.parametrize("fail_at", [1, 2])
+def test_subnet_cleanup_retains_allocation_on_failure_and_retries(client, monkeypatch, fail_at):
     import types
     from unittest import mock
 
+    from exordos_core.cloud import locking
     from exordos_core.network import routed
 
-    net, _, members = mesh(client, count=1)
+    net, pools, members = mesh(client, count=1)
+    observations = []
+
+    def cleanup(*args):
+        session = models.Network._get_engine()._get_session_from_storage()
+        with locking.provider_lock(pools[0]["uuid"], blocking=False) as acquired:
+            observations.append((session, acquired))
+        if len(observations) == fail_at:
+            raise RuntimeError("provider unavailable")
+
     driver = types.SimpleNamespace(
-        delete_subnet=mock.Mock(side_effect=[RuntimeError("provider unavailable"), None]),
-        delete_network=mock.Mock(),
+        delete_subnet=mock.Mock(side_effect=cleanup),
+        delete_network=mock.Mock(side_effect=cleanup),
     )
     monkeypatch.setattr(models.Network, "load_driver", lambda self: driver)
     client.delete(test_sdn_contract_api.resource(client, "network", "subnets", members[0]["uuid"]))
@@ -518,12 +510,14 @@ def test_subnet_cleanup_retains_allocation_on_failure_and_retries(client, monkey
         test_sdn_contract_api.resource(client, "network", "subnets", members[0]["uuid"])
     ).json()
     assert observed["status"] == "DELETING"
+    assert "retrying" in observed["error"]
     assert observed["cidr"] == members[0]["cidr"]
     routed.reconcile(root(net))
     with pytest.raises(exceptions.NotFoundError):
         client.get(test_sdn_contract_api.resource(client, "network", "subnets", members[0]["uuid"]))
     assert driver.delete_subnet.call_count == 2
-    driver.delete_network.assert_called_once()
+    assert driver.delete_network.call_count == fail_at
+    assert observations == [(None, False)] * (2 + fail_at)
 
 
 def test_group_membership_rules_resolve_only_addresses_in_the_same_logical_network(
@@ -625,7 +619,7 @@ def test_new_workloads_reference_the_logical_network_not_backing_resources(
 
     net, _, members = mesh(client, count=1)
     part = routed.owner(subnet=members[0]["uuid"])
-    ref = str(part.subnet if selector == "subnet" else part.local_network)
+    ref = str(part.uuid if selector == "subnet" else part.network)
     with pytest.raises(exceptions.BadRequestError):
         test_sdn_contract_api.create(
             client,
@@ -684,21 +678,12 @@ def test_user_address_reservation_blocks_subnet_and_network_removal(client):
             client.delete(test_sdn_contract_api.resource(client, "network", *path))
 
 
-def test_managed_gateway_reservation_does_not_block_network_delete_intent(
-    client, monkeypatch
-):
-    import types
-
+def test_managed_gateway_reservation_does_not_block_network_delete_intent(client):
     from exordos_core.cloud import links
     from exordos_core.network import routed
     from exordos_core.user_api.network.dm import models as catalog
 
     net, _, members = mesh(client)
-    monkeypatch.setattr(
-        models.Network,
-        "load_driver",
-        lambda self: types.SimpleNamespace(list_subnets=lambda: []),
-    )
     routed.reconcile(root(net))
     link = links.CloudNetworkLink.objects.get_one(
         filters={"owner_network": filters.EQ(net["uuid"])}
@@ -816,35 +801,20 @@ def test_hypervisor_credentials_can_switch_authentication_method_in_the_same_sco
     assert "new-private-sentinel" not in str(changed)
 
 
-def test_idle_reconciliation_does_not_rewrite_observed_state(client, monkeypatch):
-    import types
-
+def test_idle_reconciliation_does_not_rewrite_observed_state(client):
     from exordos_core.network import routed
 
-    pool = local(client)
     net = network(client)
-    member = subnet(client, net, pool)
-    monkeypatch.setattr(
-        models.Network,
-        "load_driver",
-        lambda self: types.SimpleNamespace(
-            list_subnets=lambda: [types.SimpleNamespace(uuid=uuid.UUID(member["uuid"]))]
-        ),
-    )
-    routed.reconcile(root(net))
-    part = routed.owner(subnet=member["uuid"])
-    observed = models.Subnet.objects.get_one(
-        filters={"uuid": filters.EQ(member["uuid"])}
-    )
-    stamp = (root(net).updated_at, part.updated_at, observed.updated_at)
-    routed.reconcile(root(net))
-    assert stamp == (
-        root(net).updated_at,
-        routed.owner(subnet=member["uuid"]).updated_at,
-        models.Subnet.objects.get_one(
-            filters={"uuid": filters.EQ(member["uuid"])}
-        ).updated_at,
-    )
+    member = subnet(client, net, local(client))
+    stored = routed.owner(subnet=member["uuid"])
+    observed = {stored.network: {stored.uuid}}
+    routed.reconcile(root(net), observed=observed)
+    active = routed.owner(subnet=stored.uuid)
+    assert active.status == "ACTIVE"
+    assert "subnets" not in root(net).driver_state
+    stamp = root(net).updated_at, active.updated_at
+    routed.reconcile(root(net), observed=observed)
+    assert stamp == (root(net).updated_at, routed.owner(subnet=stored.uuid).updated_at)
 
 
 def test_public_logical_network_allows_allocation_in_imported_private_subnet(client):
@@ -908,9 +878,7 @@ def test_import_cannot_change_the_existing_address_range(client):
         )
 
 
-def test_owned_local_gateway_bootstraps_in_a_logical_subnet(client, monkeypatch):
-    import types
-
+def test_owned_local_gateway_bootstraps_in_a_logical_subnet(client):
     from exordos_core.cloud import links
     from exordos_core.cloud import local as local_gateway
     from exordos_core.compute.scheduler import service
@@ -946,11 +914,6 @@ def test_owned_local_gateway_bootstraps_in_a_logical_subnet(client, monkeypatch)
     net = network(client)
     member = subnet(client, net, allowed)
     subnet(client, net, remote)
-    monkeypatch.setattr(
-        models.Network,
-        "load_driver",
-        lambda self: types.SimpleNamespace(list_subnets=lambda: []),
-    )
     routed.reconcile(root(net))
     link = links.CloudNetworkLink.objects.get_one(
         filters={"owner_network": filters.EQ(net["uuid"])}
@@ -993,3 +956,117 @@ def test_node_accepts_reserved_port_in_imported_subnet(client):
     guest = node(client, net, ports=[port["uuid"]])
     attached = client.get(test_sdn_contract_api.resource(client, "network", "ports", port["uuid"])).json()
     assert attached["node"] == guest["uuid"]
+
+
+def test_network_pass_observes_logical_subnet_once(client, monkeypatch):
+    from unittest import mock
+
+    from exordos_core.network import routed
+    from exordos_core.network import service
+
+    net = network(client)
+    member = subnet(client, net, local(client))
+    driver = mock.MagicMock()
+    driver.list_subnets.return_value = [models.Subnet.objects.get_one(
+        filters={"uuid": filters.EQ(member["uuid"])}
+    )]
+    monkeypatch.setattr(models.Network, "load_driver", lambda self: driver)
+    worker = service.NetworkService()
+    monkeypatch.setattr(worker, "_actualize_subnet", lambda *args: True)
+    worker._iteration()
+    assert routed.owner(subnet=member["uuid"]).status == "ACTIVE"
+    driver.list_subnets.assert_called_once()
+
+
+def test_mixed_mesh_keeps_native_pairs_out_of_vpn(client):
+    from exordos_core.cloud import links
+    from exordos_core.network import routed
+
+    net, _, members = mesh(client, native=True)
+    third = cloud(client, network_defaults={
+        "gateway_image": "gateway", "external_network": str(uuid.uuid4())
+    })
+    remote = subnet(client, net, third)
+    routed.reconcile(root(net))
+    link = links.CloudNetworkLink.objects.get_one(
+        filters={"owner_network": filters.EQ(net["uuid"])}
+    )
+    assert routed.native_subnets(link) == {frozenset(m["uuid"] for m in members)}
+    assert {e["subnet"] for e in link.endpoints} == {
+        m["uuid"] for m in [*members, remote]
+    }
+
+
+def test_failed_link_blocks_placement_before_next_network_poll(client):
+    from exordos_core.cloud import links
+    from exordos_core.network import routed
+
+    net, pools, members = mesh(client)
+    routed.reconcile(root(net))
+    activate(members)
+    pending = node(client, net)
+    model = models.Node.objects.get_one(filters={"uuid": filters.EQ(pending["uuid"])})
+    pool = models.MachinePool.objects.get_one(filters={"uuid": filters.EQ(pools[0]["uuid"])})
+    link = links.CloudNetworkLink.objects.get_one(
+        filters={"owner_network": filters.EQ(net["uuid"])}
+    )
+    link.observed(status="ERROR")
+    assert routed.candidate(model, pool) is False
+    routed.reconcile(root(net))
+    assert {s.status for s in routed.parts(root(net))} == {"IN_PROGRESS"}
+
+
+def test_gateway_replacement_requires_ack_of_current_generation(client):
+    from gcl_sdk.agents.universal.dm import models as ua
+
+    from exordos_core.cloud import links
+    from exordos_core.network import routed
+
+    net, _, members = mesh(client)
+    routed.reconcile(root(net))
+    member = routed.owner(subnet=members[0]["uuid"])
+    endpoint = links.endpoints_for_subnet(member.uuid)[0]
+    link = links.CloudNetworkLink.objects.get_one(filters={"uuid": filters.EQ(endpoint.link)})
+    agent = str(endpoint.uuid)
+    ua.UniversalAgent(
+        uuid=endpoint.uuid, node=endpoint.uuid, name="gateway",
+        capabilities={"capabilities": [links.KIND]}, facts={"facts": []},
+    ).insert()
+    old = links.CloudLinkService._target(endpoint, {}, agent, "old")
+    actual = old.replace_value(dict(old.value, status="ACTIVE"))
+    actual.insert()
+    link.observed(status="ACTIVE", state={agent: {"server_id": "old"}})
+    assert routed._gateway_ready(member, link)
+    link.request_recovery(member.uuid)
+    link.observed(status="ACTIVE")
+    assert link.status == "IN_PROGRESS"
+    link.complete_recovery(endpoint.uuid, "old")
+    link.observed(status="ACTIVE", state={agent: {"server_id": "new"}})
+    assert not routed._gateway_ready(member, link)
+    new = links.CloudLinkService._target(endpoint, {}, agent, "new")
+    assert not routed._gateway_ready(member, link)
+    actual.delete()
+    ua.Resource.from_value(dict(new.value, status="ACTIVE"), links.KIND, new.value).insert()
+    assert routed._gateway_ready(member, link)
+
+
+def test_one_topology_per_network_iteration(client, monkeypatch):
+    from unittest import mock
+
+    from exordos_core.cloud import links
+    from exordos_core.network import routed
+
+    net, _, members = mesh(client, count=3)
+    logical = root(net)
+    routed.reconcile(logical)
+    link = links.CloudNetworkLink.objects.get_one(
+        filters={"owner_network": filters.EQ(net["uuid"])}
+    )
+    plan = mock.Mock(wraps=routed.topology)
+    monkeypatch.setattr(routed, "topology", plan)
+    for count in (1, 2):
+        with routed.route_plans():
+            for member in members:
+                assert len(routed.link_destinations(link, member["uuid"])) == 2
+            routed.reconcile(logical)
+        assert plan.call_count == count

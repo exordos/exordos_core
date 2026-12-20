@@ -226,11 +226,7 @@ class _SecurityCompilationMixin:
                 ("rules", str(sg_uuid)),
                 lambda sg_uuid=sg_uuid: self._security_group_rules(sg_uuid),
             )
-            network = getattr(self, "_network", None)
-            if isinstance(getattr(network, "owner_network", None), sys_uuid.UUID) or (
-                isinstance(getattr(network, "driver_state", None), dict)
-                and network.driver_state.get("routed_segments")
-            ):
+            if isinstance(getattr(subnet, "logical_network", None), sys_uuid.UUID):
                 from exordos_core.network import routed
 
                 source_rules = routed.expand_security_rules(port, source_rules)

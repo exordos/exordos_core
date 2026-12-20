@@ -6,61 +6,45 @@
 
 """Logical routed networks, their local segments and deferred port placement."""
 
+import contextlib
+import contextvars
+import dataclasses
 import ipaddress
+import itertools
 import logging
 import uuid
 
 from restalchemy.dm import filters
-from restalchemy.dm import models as ra_models
-from restalchemy.dm import properties
-from restalchemy.dm import types
 from restalchemy.storage import exceptions
 from restalchemy.storage.sql import orm
 
 from exordos_core.common import exceptions as common_exceptions
-from exordos_core.common.dm import models as dm_models
 from exordos_core.network import contracts
 
 LOG = logging.getLogger(__name__)
 
 
-class NetworkSegment(
-    dm_models.ModelWithFullAsset, orm.SQLStorableWithJSONFieldsMixin, ra_models.SimpleViewMixin
-):
-    __tablename__ = "network_segments"
-    __jsonfields__ = ["definition"]
-
-    network = properties.property(types.UUID(), required=True)
-    local_network = properties.property(types.UUID(), required=True)
-    subnet = properties.property(types.UUID(), required=True)
-    definition = properties.property(types.Dict(), required=True)
-    status = properties.property(
-        types.Enum(["IN_PROGRESS", "ACTIVE", "ERROR", "DELETING"]),
-        default="IN_PROGRESS",
-    )
-    error = properties.property(types.String(), default="")
-
-
 def parts(network, session=None):
-    return NetworkSegment.objects.get_all(
-        filters={"network": filters.EQ(network.uuid)}, session=session
+    from exordos_core.compute.dm import models
+
+    return models.Subnet.objects.get_all(
+        filters={"logical_network": filters.EQ(network.uuid)}, session=session
     )
 
 
 def owner(*, subnet=None, network=None, session=None):
-    query = (
-        {"subnet": filters.EQ(subnet)}
-        if subnet is not None
-        else {"local_network": filters.EQ(network)}
-    )
-    rows = NetworkSegment.objects.get_all(filters=query, session=session, limit=1)
+    from exordos_core.compute.dm import models
+
+    query = {"uuid": filters.EQ(subnet)} if subnet is not None else {"network": filters.EQ(network)}
+    query["logical_network"] = filters.IsNot(None)
+    rows = models.Subnet.objects.get_all(filters=query, session=session, limit=1)
     return rows[0] if rows else None
 
 
 def require_unmanaged(**kwargs):
     if owner(**kwargs) is not None:
         raise exceptions.ConflictRecords(
-            model="NetworkSegment", msg="manage the segment through its logical network"
+            model="Subnet", msg="manage the segment through its logical network"
         )
 
 
@@ -93,10 +77,7 @@ def requested_network(
     if network is None or network.driver_spec.get("driver") != "routed":
         return None
     if session is not None:
-        session.execute(
-            "SELECT pg_advisory_xact_lock(1381258580, hashtext(%s))",
-            (str(network.uuid),),
-        )
+        lock(network, session)
         network = models.Network.objects.get_one(
             filters={"uuid": filters.EQ(network.uuid)}, session=session
         )
@@ -116,20 +97,6 @@ def requested_network(
             err="logical network placement requires automatic private addressing"
         )
     return network
-
-
-def native_pair(left, right):
-    """New segments in one Neutron scope share a managed router."""
-    from exordos_core.cloud import models as cloud_models
-
-    a, b = left["driver_spec"], right["driver_spec"]
-    return (
-        not left.get("subnet")
-        and not right.get("subnet")
-        and a.get("driver") == b.get("driver") == "cloud"
-        and a["connection"] == b["connection"]
-        and cloud_models.connection(a["connection"]).driver_spec.KIND == "openstack"
-    )
 
 
 def validate_gateway_options(value, cloud=False):
@@ -219,20 +186,17 @@ def save_network(network, session=None, update=False):
                     model="Network", msg="network cleanup is in progress"
                 )
             network.driver_state = stored.driver_state
-            for part in parts(network, current):
-                if not part.definition.get("subnet"):
-                    local = models.Network.objects.get_one(
-                        filters={"uuid": filters.EQ(part.local_network)},
-                        session=current,
-                    )
-                    if local.access != network.access:
-                        local.access = network.access
-                        local.update(session=current)
+            for local in models.Network.objects.get_all(
+                filters={"owner_network": filters.EQ(network.uuid)}, session=current
+            ):
+                if local.access != network.access:
+                    local.access = network.access
+                    local.update(session=current)
             return orm.SQLStorableMixin.update(network, session=current)
         return orm.SQLStorableMixin.insert(network, session=current)
 
 
-def definition_for(subnet, root, session, imported=None):
+def placement(subnet, session, imported=None):
     from exordos_core.compute.dm import models
 
     refs = [str(ref) for ref in subnet.hypervisors]
@@ -253,7 +217,7 @@ def definition_for(subnet, root, session, imported=None):
         raise common_exceptions.ValidateException(
             err="A provider subnet belongs to exactly one cloud hypervisor"
         )
-    if clouds and clouds[0].project_id != root.project_id:
+    if clouds and clouds[0].project_id != subnet.project_id:
         raise common_exceptions.ValidateException(err="Cloud hypervisor belongs to another project")
     if not clouds and any(
         pool.driver_spec.KIND not in {"libvirt", "exordos_local_hyper"}
@@ -288,52 +252,88 @@ def definition_for(subnet, root, session, imported=None):
                 err="Imported subnet belongs to another cloud hypervisor"
             )
         driver = local.driver_spec
-    result = {"driver_spec": driver, "hypervisors": refs, "gateway": gateway}
-    if imported is not None:
-        result["subnet"] = str(imported.uuid)
+    return driver, gateway
+
+
+def backing_networks(subnets, session=None):
+    from exordos_core.compute.dm import models
+
+    return {
+        local.uuid: local for local in models.Network.objects.get_all(
+            filters={"uuid": filters.In({s.network for s in subnets})}, session=session
+        )
+    } if subnets else {}
+
+
+@dataclasses.dataclass(frozen=True)
+class Site:
+    subnet: uuid.UUID
+    driver: dict
+    gateway: dict
+    router: uuid.UUID | None
+
+
+def sites(root, members, session=None):
+    from exordos_core.cloud import models as cloud_models
+
+    if len(members) < 2:
+        return []
+    networks = backing_networks(members, session)
+    providers = {}
+    result = []
+    for member in members:
+        local = networks[member.network]
+        spec = local.driver_spec
+        router = None
+        if local.owner_network and spec["driver"] == "cloud":
+            ref = spec["connection"]
+            if ref not in providers:
+                providers[ref] = cloud_models.connection(ref, session=session).driver_spec.KIND
+            if providers[ref] == "openstack":
+                router = shared_router(root, ref)
+        result.append(Site(member.uuid, spec, member.gateway, router))
     return result
 
 
-def validate_topology(root, definitions):
+def topology(members):
+    """Plan VPN endpoints and pairs already connected by a Neutron router."""
     from gcl_sdk.cloud import openvpn
 
-    policy = root.connectivity.get("driver", "auto")
-    for index, left in enumerate(definitions):
-        for right in definitions[index + 1 :]:
-            if policy == "auto" and native_pair(left, right):
-                if left["driver_spec"].get("external_network") != right[
-                    "driver_spec"
-                ].get("external_network"):
-                    raise common_exceptions.ValidateException(
-                        err="Native subnets must use the same external network"
-                    )
+    native = set()
+    endpoints = {}
+    for left, right in itertools.combinations(members, 2):
+        if left.router is not None and left.router == right.router:
+            if left.driver.get("external_network") != right.driver.get("external_network"):
+                raise common_exceptions.ValidateException(
+                    err="Native subnets must use the same external network"
+                )
+            native.add(frozenset((str(left.subnet), str(right.subnet))))
+            continue
+        for site in (left, right):
+            if site.subnet in endpoints:
                 continue
-            for endpoint in (left, right):
-                gateway = endpoint["gateway"]
-                if endpoint["driver_spec"]["driver"] == "cloud":
-                    if not gateway.get("gateway_image") or not (
-                        gateway.get("external_network")
-                        or gateway.get("external_subnet")
-                        or endpoint["driver_spec"].get("external_network")
-                    ):
-                        raise common_exceptions.ValidateException(
-                            err="Cloud connectivity requires a gateway image and external network"
-                        )
-                elif not gateway.get("agent") and not (
-                    gateway.get("gateway_image") and gateway.get("external_subnet")
+            gateway = dict(site.gateway)
+            if external := site.driver.get("external_network"):
+                gateway.setdefault("external_network", external)
+            if site.driver["driver"] == "cloud":
+                if not gateway.get("gateway_image") or not (
+                    gateway.get("external_network") or gateway.get("external_subnet")
                 ):
                     raise common_exceptions.ValidateException(
-                        err="Local connectivity requires a gateway image and transport subnet"
+                        err="Cloud connectivity requires a gateway image and external network"
                     )
-            try:
-                openvpn.serves(
-                    uuid.UUID(int=1),
-                    uuid.UUID(int=2),
-                    left["gateway"].get("role", "auto"),
-                    right["gateway"].get("role", "auto"),
+            elif not gateway.get("agent") and not (
+                gateway.get("gateway_image") and gateway.get("external_subnet")
+            ):
+                raise common_exceptions.ValidateException(
+                    err="Local connectivity requires a gateway image and transport subnet"
                 )
-            except ValueError as error:
-                raise common_exceptions.ValidateException(err=str(error)) from None
+            endpoints[site.subnet] = {"subnet": str(site.subnet), **gateway}
+        try:
+            openvpn.serves(left.subnet, right.subnet, left.gateway.get("role", "auto"), right.gateway.get("role", "auto"))
+        except ValueError as error:
+            raise common_exceptions.ValidateException(err=str(error)) from None
+    return list(endpoints.values()), native
 
 
 def save_subnet(subnet, network, session, imported=None):
@@ -357,23 +357,15 @@ def save_subnet(subnet, network, session, imported=None):
         raise common_exceptions.ValidateException(
             err="Logical network subnets must support private workload placement"
         )
-    definition = definition_for(subnet, root, session, imported)
-    current = parts(root, session)
-    validate_topology(
-        root,
-        [part.definition for part in current if part.status != "DELETING"]
-        + [definition],
-    )
-    reserved = [
-        ipaddress.IPv4Network(
-            str(
-                models.Subnet.objects.get_one(
-                    filters={"uuid": filters.EQ(part.subnet)}, session=session
-                ).cidr
-            )
+    if imported is not None:
+        imported = models.Subnet.objects.get_one(
+            filters={"uuid": filters.EQ(subnet.uuid)}, session=session, locked=True
         )
-        for part in current
-    ]
+        if imported.logical_network is not None:
+            raise exceptions.ConflictRecords(model="Subnet", msg="subnet already attached")
+    driver, subnet.gateway = placement(subnet, session, imported)
+    current = parts(root, session)
+    reserved = [ipaddress.IPv4Network(str(part.cidr)) for part in current]
     pool = ipaddress.IPv4Network(str(root.cidr))
     if imported is not None:
         for field in ("cidr", "ip_range"):
@@ -408,7 +400,7 @@ def save_subnet(subnet, network, session, imported=None):
             name=subnet.name or str(subnet.uuid),
             access=root.access,
             owner_network=root.uuid,
-            driver_spec=definition["driver_spec"],
+            driver_spec=driver,
         )
         local.insert(session=session)
         subnet.properties["cidr"].set_value_force(netaddr.IPNetwork(str(prefix)))
@@ -428,31 +420,13 @@ def save_subnet(subnet, network, session, imported=None):
             filters={"uuid": filters.EQ(subnet.network)}, session=session
         )
         subnet._validate_cloud_gateway_update(imported, local, session)
-        local.driver_state = {
-            **local.driver_state,
-            "routed_segments": {
-                **local.driver_state.get("routed_segments", {}),
-                str(subnet.uuid): str(root.uuid),
-            },
-        }
-        orm.SQLStorableMixin.update(local, session=session)
     subnet.logical_network = root.uuid
     subnet.status, subnet.error = "IN_PROGRESS", ""
     subnet._validate_routes()
+    topology(sites(root, [s for s in current if s.status != "DELETING"] + [subnet], session))
     if imported is None:
-        result = orm.SQLStorableMixin.insert(subnet, session=session)
-    else:
-        result = orm.SQLStorableMixin.update(subnet, session=session)
-    NetworkSegment(
-        uuid=subnet.uuid,
-        project_id=root.project_id,
-        name=subnet.name,
-        network=root.uuid,
-        local_network=subnet.network,
-        subnet=subnet.uuid,
-        definition=definition,
-    ).insert(session=session)
-    return result
+        return orm.SQLStorableMixin.insert(subnet, session=session)
+    return orm.SQLStorableMixin.update(subnet, session=session)
 
 
 def update_subnet(subnet, stored, session, force=False):
@@ -463,8 +437,10 @@ def update_subnet(subnet, stored, session, force=False):
         filters={"uuid": filters.EQ(stored.logical_network)}, session=session
     )
     lock(root, session)
-    part = owner(subnet=subnet.uuid, session=session)
-    if root.driver_state.get("deleting") or part.status == "DELETING":
+    stored = models.Subnet.objects.get_one(
+        filters={"uuid": filters.EQ(subnet.uuid)}, session=session, locked=True
+    )
+    if root.driver_state.get("deleting") or stored.status == "DELETING":
         raise exceptions.ConflictRecords(
             model="Subnet", msg="subnet cleanup is in progress"
         )
@@ -480,9 +456,10 @@ def update_subnet(subnet, stored, session, force=False):
             raise exceptions.ConflictRecords(
                 model="Subnet", msg=f"{field} is immutable"
             )
-    if subnet.routers != stored.routers:
+    subnet.status, subnet.error = stored.status, stored.error
+    if subnet.routers != stored.routers or subnet.gateway != stored.gateway:
         local = models.Network.objects.get_one(
-            filters={"uuid": filters.EQ(part.local_network)}, session=session
+            filters={"uuid": filters.EQ(stored.network)}, session=session
         )
         subnet._validate_cloud_gateway_update(stored, local, session)
     if subnet.gateway != stored.gateway:
@@ -490,26 +467,14 @@ def update_subnet(subnet, stored, session, force=False):
             raise exceptions.ConflictRecords(
                 model="Subnet", msg="gateway placement is immutable while connected"
             )
-        definition = definition_for(
-            subnet,
-            root,
-            session,
-            imported=stored if part.definition.get("subnet") else None,
-        )
-        if definition["driver_spec"] != part.definition["driver_spec"]:
+        driver, subnet.gateway = placement(subnet, session, stored if not local.owner_network else None)
+        if driver != local.driver_spec:
             raise exceptions.ConflictRecords(
                 model="Subnet", msg="subnet provider placement is immutable"
             )
-        validate_topology(
-            root,
-            [
-                definition if other.uuid == part.uuid else other.definition
-                for other in parts(root, session)
-                if other.status != "DELETING"
-            ],
-        )
-        part.definition = definition
-        part.update(session=session)
+        members = [subnet if other.uuid == subnet.uuid else other
+                   for other in parts(root, session) if other.status != "DELETING"]
+        topology(sites(root, members, session))
     subnet._validate_routes()
     return orm.SQLStorableMixin.update(subnet, session=session, force=force)
 
@@ -521,13 +486,11 @@ def delete_subnet(subnet, session):
         filters={"uuid": filters.EQ(subnet.logical_network)}, session=session
     )
     lock(root, session)
-    part = owner(subnet=subnet.uuid, session=session)
-    if busy(part, session):
+    if busy(subnet, session):
         raise exceptions.ConflictRecords(
             model="Subnet", msg="subnet has allocated resources"
         )
-    part.status = subnet.status = "DELETING"
-    part.update(session=session)
+    subnet.status = "DELETING"
     return orm.SQLStorableMixin.update(subnet, session=session)
 
 
@@ -540,10 +503,10 @@ def busy(segment, session=None):
     owned_links = {
         link.uuid
         for link in links.CloudNetworkLink.objects.get_all(
-            filters={"owner_network": filters.EQ(segment.network)}, session=session
+            filters={"owner_network": filters.EQ(segment.logical_network)}, session=session
         )
     }
-    endpoints = links.endpoints_for_subnet(segment.subnet, session)
+    endpoints = links.endpoints_for_subnet(segment.uuid, session)
     if any(endpoint.link not in owned_links for endpoint in endpoints):
         return True
     gateways = {e.uuid for e in endpoints if cloud_local.managed(e)}
@@ -552,11 +515,11 @@ def busy(segment, session=None):
             not (model is models.Node and item.uuid in gateways)
             and (
                 str((item.properties.get_value("default_network") or {}).get("subnet"))
-                == str(segment.subnet)
+                == str(segment.uuid)
                 or str(
                     (item.properties.get_value("default_network") or {}).get("network")
                 )
-                == str(segment.local_network)
+                == str(segment.network)
             )
             for item in model.objects.get_all(session=session)
         ):
@@ -565,17 +528,17 @@ def busy(segment, session=None):
     if any(
         address.uuid not in reservations or address.kind != "reservation"
         for address in catalog.Address.objects.get_all(
-            filters={"subnet": filters.EQ(segment.subnet)}, session=session
+            filters={"subnet": filters.EQ(segment.uuid)}, session=session
         )
     ) or models.NodeSet.objects.get_all(
-        filters={"network_subnet": filters.EQ(segment.subnet)}, session=session
+        filters={"network_subnet": filters.EQ(segment.uuid)}, session=session
     ):
         return True
 
     return any(
         p.node not in gateways and p.owner_node not in gateways
         for p in models.Port.objects.get_all(
-            filters={"subnet": filters.EQ(segment.subnet)}, session=session
+            filters={"subnet": filters.EQ(segment.uuid)}, session=session
         )
     )
 
@@ -583,9 +546,7 @@ def busy(segment, session=None):
 def delete_network(network, session=None):
     from exordos_core.compute.dm import models
 
-    session.execute(
-        "SELECT pg_advisory_xact_lock(1381258580, hashtext(%s))", (str(network.uuid),)
-    )
+    lock(network, session)
     for model in (models.Node, models.NodeSet):
         if any(
             str((item.properties.get_value("default_network") or {}).get("network"))
@@ -601,54 +562,94 @@ def delete_network(network, session=None):
                 model="Network", msg="network has allocated ports"
             )
         segment.status = "DELETING"
-        segment.update(session=session)
-        subnet = models.Subnet.objects.get_one(
-            filters={"uuid": filters.EQ(segment.subnet)}, session=session
-        )
-        subnet.status = "DELETING"
-        orm.SQLStorableMixin.update(subnet, session=session)
+        orm.SQLStorableMixin.update(segment, session=session)
     network.driver_state = {**network.driver_state, "deleting": True}
     return orm.SQLStorableMixin.update(network, session=session)
 
 
+def shared_router(root, connection):
+    if root.connectivity.get("driver", "auto") == "auto":
+        return uuid.uuid5(root.uuid, "router:" + str(connection))
+    return None
+
+
 def router_id(network, session=None):
-    if network.driver_spec.get("driver") != "cloud":
-        return None
-    if getattr(network, "owner_network", None) is None:
-        return None
-    segment = owner(network=network.uuid, session=session)
-    if segment is None or segment.definition.get("subnet"):
-        return None
     from exordos_core.compute.dm import models
 
-    root = models.Network.objects.get_one(
-        filters={"uuid": filters.EQ(segment.network)}, session=session
-    )
-    if root.connectivity.get("driver", "auto") != "auto":
+    if network.driver_spec.get("driver") != "cloud" or not getattr(network, "owner_network", None):
         return None
-    return uuid.uuid5(root.uuid, "router:" + str(network.driver_spec["connection"]))
+    root = models.Network.objects.get_one(
+        filters={"uuid": filters.EQ(network.owner_network)}, session=session
+    )
+    return shared_router(root, network.driver_spec["connection"])
 
 
-def native_subnets(link):
+_plans = contextvars.ContextVar("route_plans", default=None)
+
+
+@contextlib.contextmanager
+def route_plans():
+    token = _plans.set({})
+    try:
+        yield
+    finally:
+        _plans.reset(token)
+
+
+def _plan(root, members, session=None):
+    # Recheck the inputs after taking the logical network lock. A concurrent
+    # membership change must not be overwritten with a previous snapshot.
+    inputs = sorted(sites(root, members, session), key=lambda site: site.subnet)
+    plans = _plans.get()
+    if plans is None:
+        return topology(inputs)
+    cached = plans.get(root.uuid)
+    if cached is None or cached[0] != inputs:
+        plans[root.uuid] = inputs, topology(inputs)
+    return plans[root.uuid][1]
+
+
+def link_destinations(link, subnet):
+    from exordos_core.compute.dm import models
+
+    plans = _plans.get()
+    wanted = frozenset(e["subnet"] for e in link.endpoints)
+    key = (link.uuid, wanted)
+    if plans is not None and key in plans:
+        return plans[key].get(str(subnet), [])
+    native = native_subnets(link)
+    prefixes = {
+        str(s.uuid): str(s.cidr)
+        for s in models.Subnet.objects.get_all(filters={"uuid": filters.In(list(wanted))})
+    }
+    ordered = sorted(prefixes.items(), key=lambda item: item[1])
+    routes = {
+        src: [
+            cidr for dst, cidr in ordered
+            if dst != src and frozenset((src, dst)) not in native
+        ]
+        for src in wanted
+    }
+    if plans is not None:
+        plans[key] = routes
+    return routes.get(str(subnet), [])
+
+
+def native_subnets(link, session=None):
+    from exordos_core.compute.dm import models
+
     if not isinstance(getattr(link, "owner_network", None), uuid.UUID):
         return set()
-    from exordos_core.compute.dm import models
-
-    network = models.Network.objects.get_one(
-        filters={"uuid": filters.EQ(link.owner_network)}
+    root = models.Network.objects.get_one(
+        filters={"uuid": filters.EQ(link.owner_network)}, session=session
     )
-    if network.connectivity.get("driver", "auto") != "auto":
-        return set()
-    members = parts(network)
-    return {
-        frozenset((str(a.subnet), str(b.subnet)))
-        for a in members
-        for b in members
-        if a.uuid != b.uuid and native_pair(a.definition, b.definition)
-    }
+    wanted = {e["subnet"] for e in link.endpoints}
+    members = [s for s in parts(root, session) if str(s.uuid) in wanted]
+    return _plan(root, members, session)[1]
 
 
 def candidate(node, pool):
+    from exordos_core.cloud import links
     from exordos_core.compute.dm import models
 
     network = requested_network(
@@ -660,15 +661,15 @@ def candidate(node, pool):
         return None
     ports = models.Port.objects.get_all(filters={"node": filters.EQ(node.uuid)})
     for segment in parts(network):
-        if ports and any(p.subnet != segment.subnet for p in ports if p.index == 0):
+        if ports and any(p.subnet != segment.uuid for p in ports if p.index == 0):
             continue
         if (
             segment.status != "ACTIVE"
-            or str(pool.uuid) not in segment.definition["hypervisors"]
+            or pool.uuid not in segment.hypervisors
         ):
             continue
         local = models.Network.objects.get_one(
-            filters={"uuid": filters.EQ(segment.local_network)}
+            filters={"uuid": filters.EQ(segment.network)}
         )
         spec = local.driver_spec
         cloud = pool.is_cloud
@@ -677,6 +678,11 @@ def candidate(node, pool):
             and spec.get("driver") == "cloud"
             and str(pool.uuid) == str(spec["connection"])
         ) or (not cloud and spec.get("driver") != "cloud"):
+            link = links.CloudNetworkLink.objects.get_one_or_none(
+                filters={"owner_network": filters.EQ(network.uuid)}
+            )
+            if link is not None and not _gateway_ready(segment, link):
+                continue
             return segment
     return False
 
@@ -692,7 +698,7 @@ def bind(node, pool, session):
         raise common_exceptions.ValidateException(err="No active network segment on the selected site")
     session.execute(
         "SELECT pg_advisory_xact_lock(1381258580, hashtext(%s))",
-        (str(segment.network),),
+        (str(segment.logical_network),),
     )
     segment = candidate(node, pool)
     if segment is False:
@@ -703,7 +709,7 @@ def bind(node, pool, session):
         return
     value = dict(node.properties.get_value("default_network"))
     value.pop("network")
-    value["subnet"] = str(segment.subnet)
+    value["subnet"] = str(segment.uuid)
     node_creation.create_default_port(
         node, value, workload_project(node, session), session, allow_foreign=True
     )
@@ -727,21 +733,67 @@ def placement_project(node, session=None):
     )
 
 
-def reconcile(network, *, idle=frozenset(), paused=frozenset()):
+def _cleanup_cloud(network):
+    """Keep the DELETING allocation until both provider deletes succeed."""
+    from gcl_sdk.cloud.drivers import openstack
+
+    from exordos_core.cloud import links
+    from exordos_core.cloud import locking
     from exordos_core.compute.dm import models
 
+    cleaned = set()
+    pending = models.Subnet.objects.get_all(
+        filters={"logical_network": filters.EQ(network.uuid), "status": filters.EQ("DELETING")}
+    )
+    for part in pending:
+        local = models.Network.objects.get_one_or_none(
+            filters={"uuid": filters.EQ(part.network)}
+        )
+        if (
+            local is None
+            or local.owner_network != network.uuid
+            or local.driver_spec.get("driver") != "cloud"
+        ):
+            continue
+        try:
+            # A pre-lock inventory miss cannot prove that deletion completed.
+            with (
+                locking.provider_lock(local.driver_spec["connection"]),
+                openstack.network_inventory(),
+            ):
+                # Another worker may have finished while we waited.
+                current = owner(subnet=part.uuid)
+                if (
+                    current is None
+                    or current.status != "DELETING"
+                    or current.logical_network != network.uuid
+                    or current.network != local.uuid
+                    or links.endpoints_for_subnet(part.uuid)
+                    or busy(current)
+                ):
+                    continue
+                driver = local.load_driver()
+                driver.delete_subnet(current)
+                driver.delete_network()
+                cleaned.add(part.uuid)
+        except Exception:
+            LOG.exception("Error cleaning up cloud subnet %s", part.uuid)
+    return cleaned
+
+
+def reconcile(network, *, observed=None, idle=frozenset()):
+    from exordos_core.compute.dm import models
+
+    cleaned = _cleanup_cloud(network)
     with contracts.atomic_session(network._get_engine()) as session:
         session.execute("SAVEPOINT routed_network")
-        session.execute(
-            "SELECT pg_advisory_xact_lock(1381258580, hashtext(%s))",
-            (str(network.uuid),),
-        )
+        lock(network, session)
         current = models.Network.objects.get_one_or_none(
             filters={"uuid": filters.EQ(network.uuid)}, session=session
         )
         try:
             if current is not None:
-                _reconcile(current, idle=idle, paused=paused)
+                _reconcile(current, observed=observed, idle=idle, cleaned=cleaned)
         except Exception:
             session.execute("ROLLBACK TO SAVEPOINT routed_network")
             raise
@@ -749,206 +801,143 @@ def reconcile(network, *, idle=frozenset(), paused=frozenset()):
             session.execute("RELEASE SAVEPOINT routed_network")
 
 
-def _segment_state(part):
-    return {
-        "hypervisors": part.definition["hypervisors"],
-        "subnet": str(part.subnet),
-        "status": part.status,
-        "error": part.error,
-    }
-
-
-def _reconcile(network, *, idle=frozenset(), paused=frozenset()):
+def _sync_link(network, endpoints):
     from exordos_core.cloud import links
-    from exordos_core.compute.dm import models
 
-    current = parts(network)
-    deleting = network.driver_state.get("deleting", False)
-    active = [p for p in current if p.status != "DELETING" and not deleting]
-    pairs = [(a, b) for i, a in enumerate(active) for b in active[i + 1 :]]
     policy = network.connectivity
-    vpn = any(
-        policy.get("driver", "auto") != "auto"
-        or not native_pair(a.definition, b.definition)
-        for a, b in pairs
-    )
     link_id = uuid.uuid5(network.uuid, "connectivity")
     link = links.CloudNetworkLink.objects.get_one_or_none(
         filters={"uuid": filters.EQ(link_id)}
     )
-    if not vpn and link is not None:
-        if link.status != "DELETING":
+    if not endpoints:
+        if link is not None and link.status != "DELETING":
             link.delete()
-    if vpn:
-        endpoints = []
-        for part in active:
-            endpoint = {
-                "subnet": str(part.subnet),
-                **part.definition.get("gateway", {}),
-            }
-            if part.definition["driver_spec"].get("external_network"):
-                endpoint.setdefault(
-                    "external_network",
-                    part.definition["driver_spec"].get("external_network"),
-                )
-            endpoints.append(endpoint)
-        if link is None:
-            link = links.CloudNetworkLink(
-                uuid=link_id,
-                owner_network=network.uuid,
-                project_id=network.project_id,
-                name=network.name,
-                endpoints=endpoints,
-                transport={
-                    k: policy.get(k, v)
-                    for k, v in {
-                        "driver": "openvpn",
-                        "protocol": "tcp",
-                        "port": 443,
-                    }.items()
-                },
-                mtu=policy.get("mtu", 1380),
-            )
-            link.transport["driver"] = "openvpn"
-            link.insert()
-        elif link.status != "DELETING" and {e["subnet"] for e in link.endpoints} != {
-            e["subnet"] for e in endpoints
-        }:
-            link.endpoints = endpoints
-            link.update()
-    state = {}
-    for part in current:
-        if deleting or part.status == "DELETING":
-            if links.endpoints_for_subnet(part.subnet):
-                state[str(part.subnet)] = {
-                    "subnet": str(part.subnet),
-                    "status": "DELETING",
-                    "error": part.error,
-                }
-                continue
-            session = models.Network._get_engine()._get_session_from_storage()
-            session.execute("SAVEPOINT routed_segment")
-            try:
-                subnet = models.Subnet.objects.get_one(
-                    filters={"uuid": filters.EQ(part.subnet)}
-                )
-                local = models.Network.objects.get_one(
-                    filters={"uuid": filters.EQ(part.local_network)}
-                )
-                if not part.definition.get("subnet"):
-                    subnet._retire_routed = True
-                    subnet.delete()
-                    part.delete()
-                    local.delete()
-                else:
-                    part.delete()
-                    subnet.logical_network = None
-                    subnet.hypervisors, subnet.gateway = [], {}
-                    subnet.status, subnet.error = "ACTIVE", ""
-                    orm.SQLStorableMixin.update(subnet)
-                    marker = dict(local.driver_state.get("routed_segments", {}))
-                    marker.pop(str(part.subnet), None)
-                    local.driver_state = {
-                        **local.driver_state,
-                        "routed_segments": marker,
-                    }
-                    orm.SQLStorableMixin.update(local)
-            except Exception:
-                session.execute("ROLLBACK TO SAVEPOINT routed_segment")
-                LOG.exception("Error retiring network segment %s", part.uuid)
-                part = NetworkSegment.objects.get_one(
-                    filters={"uuid": filters.EQ(part.uuid)}
-                )
-                part.status, part.error = "DELETING", "Segment cleanup failed; retrying"
-                part.update()
-                state[str(part.subnet)] = {
-                    "hypervisors": part.definition["hypervisors"],
-                    "subnet": str(part.subnet),
-                    "status": part.status,
-                    "error": part.error,
-                }
-            finally:
-                session.execute("RELEASE SAVEPOINT routed_segment")
-            continue
-        if part.local_network in paused:
-            state[str(part.subnet)] = _segment_state(part)
-            continue
-        try:
-            local = models.Network.objects.get_one(
-                filters={"uuid": filters.EQ(part.local_network)}
-            )
-            ready = local.uuid in idle and part.status == "ACTIVE"
-            if not ready:
-                driver = local.load_driver()
-                ready = any(s.uuid == part.subnet for s in driver.list_subnets())
-                if ready and (shared := router_id(local)):
-                    ready = driver.native_ready(part.subnet, shared)
-            if vpn:
-                from gcl_sdk.agents.universal.dm import models as ua
-
-                from exordos_core.cloud import links
-
-                endpoint = next(iter(links.endpoints_for_subnet(part.subnet)), None)
-                target = (
-                    ua.TargetResource.objects.get_one_or_none(
-                        filters={
-                            "uuid": filters.EQ(endpoint.uuid),
-                            "kind": filters.EQ(links.KIND),
-                        }
-                    )
-                    if endpoint
-                    else None
-                )
-                actual = (
-                    ua.Resource.objects.get_one_or_none(
-                        filters={
-                            "uuid": filters.EQ(endpoint.uuid),
-                            "kind": filters.EQ(links.KIND),
-                        }
-                    )
-                    if endpoint
-                    else None
-                )
-                ready = ready and bool(
-                    target
-                    and actual
-                    and target.hash == actual.hash
-                    and actual.value.get("status") == "ACTIVE"
-                )
-            part.status, part.error = ("ACTIVE" if ready else "IN_PROGRESS"), ""
-        except Exception:
-            LOG.exception("Error reconciling network segment %s", part.uuid)
-            part.status, part.error = "ERROR", "Local network reconciliation failed"
-        part.update()
-        observed = models.Subnet.objects.get_one(
-            filters={"uuid": filters.EQ(part.subnet)}
+    elif link is None:
+        link = links.CloudNetworkLink(
+            uuid=link_id,
+            owner_network=network.uuid,
+            project_id=network.project_id,
+            name=network.name,
+            endpoints=endpoints,
+            transport={
+                "driver": "openvpn",
+                "protocol": policy.get("protocol", "tcp"),
+                "port": policy.get("port", 443),
+            },
+            mtu=policy.get("mtu", 1380),
         )
-        observed.status, observed.error = part.status, part.error
-        orm.SQLStorableMixin.update(observed)
-        state[str(part.subnet)] = _segment_state(part)
+        link.insert()
+    elif link.status != "DELETING" and {e["subnet"] for e in link.endpoints} != {
+        e["subnet"] for e in endpoints
+    }:
+        link.endpoints = endpoints
+        link.update()
+    return link
+
+
+def _observe(subnet, status, error=""):
+    if (subnet.status, subnet.error) != (status, error):
+        subnet.status, subnet.error = status, error
+        orm.SQLStorableMixin.update(subnet)
+
+
+def _retire(subnet, cleaned):
+    from exordos_core.cloud import links
+    from exordos_core.compute.dm import models
+
+    if links.endpoints_for_subnet(subnet.uuid):
+        return
+    session = models.Network._get_engine()._get_session_from_storage()
+    session.execute("SAVEPOINT routed_segment")
+    try:
+        local = models.Network.objects.get_one(filters={"uuid": filters.EQ(subnet.network)})
+        if local.owner_network == subnet.logical_network:
+            cloud = local.driver_spec.get("driver") == "cloud"
+            if cloud and subnet.uuid not in cleaned:
+                _observe(subnet, "DELETING", "Subnet cleanup failed; retrying")
+                return
+            subnet.delete(_retire_routed=True)
+            local.delete(_provider_cleaned=cloud)
+        else:
+            subnet.logical_network = None
+            subnet.hypervisors, subnet.gateway = [], {}
+            subnet.status, subnet.error = "ACTIVE", ""
+            orm.SQLStorableMixin.update(subnet)
+    except Exception:
+        session.execute("ROLLBACK TO SAVEPOINT routed_segment")
+        LOG.exception("Error retiring subnet %s", subnet.uuid)
+        _observe(owner(subnet=subnet.uuid), "DELETING", "Subnet cleanup failed; retrying")
+    finally:
+        session.execute("RELEASE SAVEPOINT routed_segment")
+
+
+def _gateway_ready(subnet, link):
+    from gcl_sdk.agents.universal.dm import models as ua
+
+    from exordos_core.cloud import links
+
+    if link.status != "ACTIVE" or link.recovery:
+        return False
+    endpoint = next(
+        (e for e in links.endpoints_for_subnet(subnet.uuid) if e.link == link.uuid),
+        None,
+    )
+    if endpoint is None:
+        return False
+    query = {"uuid": filters.EQ(endpoint.uuid), "kind": filters.EQ(links.KIND)}
+    target = ua.TargetResource.objects.get_one_or_none(filters=query)
+    actual = ua.Resource.objects.get_one_or_none(filters=query)
+    state = link.state.get(str(endpoint.uuid), {})
+    generation = state.get("server_id") if endpoint.connection else state.get(
+        "machine_id", str(endpoint.uuid)
+    )
+    return bool(
+        generation
+        and target
+        and target.value.get("generation") == generation
+        and actual
+        and target.hash == actual.hash
+        and actual.value.get("status") == "ACTIVE"
+    )
+
+
+def _reconcile(network, *, observed, idle, cleaned=frozenset()):
+    current = parts(network)
+    deleting = network.driver_state.get("deleting", False)
+    active = [s for s in current if s.status != "DELETING" and not deleting]
+    endpoints, _ = _plan(network, active)
+    link = _sync_link(network, endpoints)
+    for subnet in current:
+        if deleting or subnet.status == "DELETING":
+            _retire(subnet, cleaned)
+            continue
+        if endpoints and not _gateway_ready(subnet, link):
+            _observe(subnet, "IN_PROGRESS")
+            continue
+        if subnet.network in idle:
+            ready = subnet.status == "ACTIVE"
+        elif observed is not None and subnet.network in observed:
+            ready = subnet.uuid in observed[subnet.network]
+        else:
+            # No complete inventory for this network (e.g. provider backoff).
+            continue
+        _observe(subnet, "ACTIVE" if ready else "IN_PROGRESS")
     if deleting and not parts(network):
         orm.SQLStorableMixin.delete(network)
-        return
-    network.driver_state = {"subnets": state, "deleting": deleting}
-    orm.SQLStorableMixin.update(network)
 
 
-def reconcile_all(networks=None, *, idle=frozenset(), paused=frozenset()):
+def reconcile_all(networks=None, *, observed=None, idle=frozenset()):
     from exordos_core.compute.dm import models
 
     for network in models.Network.objects.get_all() if networks is None else networks:
         if network.driver_spec.get("driver") == "routed":
             try:
-                reconcile(network, idle=idle, paused=paused)
+                reconcile(network, observed=observed, idle=idle)
             except Exception:
                 LOG.exception("Error reconciling logical network %s", network.uuid)
                 for part in parts(network):
                     if part.status not in {"ACTIVE", "DELETING"}:
-                        part.status, part.error = (
-                            "ERROR",
-                            "Network connectivity reconciliation failed",
-                        )
-                        part.update()
+                        _observe(part, "ERROR", "Network connectivity reconciliation failed")
 
 
 def expand_security_rules(port, rules):
@@ -963,8 +952,8 @@ def expand_security_rules(port, rules):
     )
     if segment is None:
         return rules
-    root = models.Network.objects.get_one(filters={"uuid": filters.EQ(segment.network)})
-    subnets = {p.subnet for p in parts(root)}
+    root = models.Network.objects.get_one(filters={"uuid": filters.EQ(segment.logical_network)})
+    subnets = {p.uuid for p in parts(root)}
     memberships = catalog.PortSecurityGroup.objects.get_all(
         filters={"security_group": filters.In(groups)}
     )

@@ -6,6 +6,7 @@
 
 """Manage OpenStack gateways for cloud network links."""
 
+import functools
 import uuid
 
 from gcl_sdk.agents.universal.dm import models as ua
@@ -22,13 +23,18 @@ from exordos_core.user_api.network.dm import models as catalog
 class OpenStackGateway:
     def __init__(self, cloud):
         self.cloud = cloud
+        self._reserved = {}
+
+    @functools.cached_property
+    def _groups(self):
+        return self.cloud.security_group_index(None)
 
     def _subnet(self, endpoint):
         cloud = self.cloud
         subnet = compute.Subnet.objects.get_one(
             filters={"uuid": filters.EQ(endpoint.subnet)}
         )
-        external = cloud._find(cloud.networks(), "network", subnet.network)
+        external = cloud.network(subnet.network)
         remote = (
             cloud._find(cloud.subnets(external), "subnet", subnet.uuid)
             if external
@@ -66,13 +72,14 @@ class OpenStackGateway:
         ]
         if endpoint.definition.get("role") == "client":
             rules = rules[1:]
-        group = cloud.security_group(endpoint.uuid, rules)
+        group = cloud.security_group(endpoint.uuid, rules, index=self._groups)
         port = cloud.ensure_port(
             endpoint.uuid,
             provider_subnet,
             security_group_ids=[group.id],
             allowed_address_pairs=[{"ip_address": c} for c in remote_cidrs],
         )
+        self._reserved[endpoint.uuid] = provider_subnet, port
         assigned = port.fixed_ips[0]["ip_address"]
         reservation = catalog.Address.objects.get_one_or_none(
             filters={"uuid": filters.EQ(endpoint.uuid)}
@@ -107,7 +114,10 @@ class OpenStackGateway:
         }
 
     def routes(self, endpoint, state, remote_cidrs):
-        _, subnet = self._subnet(endpoint)
+        if getattr(endpoint, "uuid", None) in self._reserved:
+            subnet, _ = self._reserved[endpoint.uuid]
+        else:
+            _, subnet = self._subnet(endpoint)
         old = list(subnet.host_routes or [])
         routes = local.gateway_routes(old, state["gateway_ip"], remote_cidrs)
         if routes != old:
@@ -115,16 +125,16 @@ class OpenStackGateway:
 
     def boot(self, link, endpoint, state, bundle):
         cloud = self.cloud
-        agent_data = bootstrap.gateway_agent_data(endpoint.uuid)
-        port = cloud.api.network.get_port(state["port_id"])
         server = cloud.server(
             endpoint.uuid, uuid.uuid5(endpoint.connection, "network-gateways")
         )
         recovering = link.recovery.get(str(endpoint.uuid))
-        if server and recovering == server.id:
-            cloud.delete_server(server)
-            server = None
-        if server and server.status in {"ERROR", "SHUTOFF"}:
+        if link.status == "ACTIVE" and (
+            server is None or server.id != state.get("server_id")
+            or server.status != "ACTIVE" or recovering
+        ):
+            link.observed(status="IN_PROGRESS")
+        if server and (recovering == server.id or server.status in {"ERROR", "SHUTOFF"}):
             cloud.delete_server(server)
             return False
         if server is None:
@@ -135,17 +145,19 @@ class OpenStackGateway:
                 }
             ):
                 actual.delete()
-        server = cloud.ensure_server(
-            endpoint.uuid,
-            name="exordos-gateway-" + endpoint.uuid.hex[:8],
-            pool=uuid.uuid5(endpoint.connection, "network-gateways"),
-            project=link.project_id,
-            cores=endpoint.definition["gateway_cores"],
-            ram=endpoint.definition["gateway_ram"],
-            image=endpoint.definition["gateway_image"],
-            ports=[port],
-            user_data=openvpn.bootstrap_user_data(endpoint.uuid, bundle, agent_data),
-        )
+            _, port = self._reserved[endpoint.uuid]
+            agent_data = bootstrap.gateway_agent_data(endpoint.uuid)
+            server = cloud.ensure_server(
+                endpoint.uuid,
+                name="exordos-gateway-" + endpoint.uuid.hex[:8],
+                pool=uuid.uuid5(endpoint.connection, "network-gateways"),
+                project=link.project_id,
+                cores=endpoint.definition["gateway_cores"],
+                ram=endpoint.definition["gateway_ram"],
+                image=endpoint.definition["gateway_image"],
+                ports=[port],
+                user_data=openvpn.bootstrap_user_data(endpoint.uuid, bundle, agent_data),
+            )
         state["server_id"] = server.id
         if recovering and server.id != recovering:
             link.complete_recovery(endpoint.uuid, recovering)

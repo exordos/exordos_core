@@ -1169,7 +1169,7 @@ class Network(
     )
 
     @locking.network_delete_guard
-    def delete(self, session=None, **kwargs):
+    def delete(self, session=None, *, _provider_cleaned=False, **kwargs):
         from exordos_core.network import contracts
         from exordos_core.user_api.network.dm import models as catalog
 
@@ -1195,7 +1195,7 @@ class Network(
                 filters={"owner_network": dm_filters.EQ(self.uuid)}, session=s
             ):
                 nf.collect_generated(session=s)
-            if self.driver_spec.get("driver") == "cloud":
+            if not _provider_cleaned and self.driver_spec.get("driver") == "cloud":
                 self.load_driver().delete_network()
             self.__driver_map__.pop(self.uuid, None)
             return super().delete(session=s, **kwargs)
@@ -1498,14 +1498,12 @@ class Subnet(
             )
 
     @locking.network_delete_guard
-    def delete(self, session=None, **kwargs):
+    def delete(self, session=None, *, _retire_routed=False, **kwargs):
         from exordos_core.network import contracts
         from exordos_core.user_api.network.dm import models as net_models
 
         with contracts.atomic_session(self._get_engine(), session) as s:
-            if self.logical_network is not None and not getattr(
-                self, "_retire_routed", False
-            ):
+            if self.logical_network is not None and not _retire_routed:
                 from exordos_core.network import routed
 
                 return routed.delete_subnet(self, s)
@@ -1547,7 +1545,8 @@ class Subnet(
                 network = Network.objects.get_one(
                     filters={"uuid": dm_filters.EQ(self.network)}
                 )
-                network.load_driver().delete_subnet(self)
+                if not _retire_routed or network.driver_spec.get("driver") != "cloud":
+                    network.load_driver().delete_subnet(self)
             except Exception:
                 LOG.exception("Could not retire subnet %s on the data plane", self.uuid)
                 if network is not None and network.driver_spec.get("driver") == "cloud":

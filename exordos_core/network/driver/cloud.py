@@ -40,22 +40,11 @@ def link_routes(subnet):
         link = cloud_links.CloudNetworkLink.objects.get_one(
             filters={"uuid": filters.EQ(endpoint.link)}
         )
-        native = routed.native_subnets(link)
         state = link.state.get(str(endpoint.uuid), {})
         if state.get("gateway_ip") and link.status != "DELETING":
-            destinations = {
-                e["subnet"]
-                for e in link.endpoints
-                if e["subnet"] != str(subnet.uuid)
-                and frozenset((e["subnet"], str(subnet.uuid))) not in native
-            }
+            destinations = routed.link_destinations(link, subnet.uuid)
             if destinations:
-                yield state["gateway_ip"], sorted(
-                    str(other.cidr)
-                    for other in models.Subnet.objects.get_all(
-                        filters={"uuid": filters.In(list(destinations))}
-                    )
-                )
+                yield state["gateway_ip"], destinations
 
 
 class _Inventory:
@@ -106,7 +95,7 @@ class CloudNetworkDriver(base.AbstractNetworkDriver):
         )
         if config.driver_spec.KIND == "core":
             raise ValueError("Not an OpenStack network")
-        self.cloud = config.load_driver()
+        self.cloud = cloud_models.provider(config)
         self.external = None
 
     def _network(self):
@@ -126,6 +115,13 @@ class CloudNetworkDriver(base.AbstractNetworkDriver):
             current = models.Network.objects.get_one(
                 filters={"uuid": filters.EQ(self.network.uuid)}
             )
+            if current.owner_network:
+                from exordos_core.network import routed
+
+                segment = routed.owner(network=current.uuid)
+                if segment is None or segment.status == "DELETING":
+                    yield False
+                    return
             self.bind(current)
             self._inventory = _Inventory(self.cloud, self._network(), current.uuid)
             try:
@@ -143,18 +139,6 @@ class CloudNetworkDriver(base.AbstractNetworkDriver):
         if subnet is None:
             raise ValueError(f"Cloud subnet is not ready: {resource}")
         return subnet
-
-    def native_ready(self, subnet, shared):
-        router = self.cloud._find(self.cloud.api.network.routers(), "router", shared)
-        external = self._subnet(subnet)
-        return bool(
-            router
-            and any(
-                ip["subnet_id"] == external.id
-                for port in self.cloud.api.network.ports(device_id=router.id)
-                for ip in port.fixed_ips
-            )
-        )
 
     def list_subnets(self):
         subnets = (
@@ -258,9 +242,10 @@ class CloudNetworkDriver(base.AbstractNetworkDriver):
         )
 
     def delete_subnet(self, subnet):
-        external = self.cloud._find(
-            self.cloud.subnets(self._network()), "subnet", subnet.uuid
-        )
+        network = self.cloud.network(self.network.uuid)
+        if network is None:
+            return
+        external = self.cloud._find(self.cloud.subnets(network), "subnet", subnet.uuid)
         if external is None:
             return
         reservations.neutron(self.cloud, external, set())
@@ -290,7 +275,7 @@ class CloudNetworkDriver(base.AbstractNetworkDriver):
         self.cloud.delete_subnet(external)
 
     def delete_network(self):
-        external = self.cloud._find(self.cloud.networks(), "network", self.network.uuid)
+        external = self.cloud.network(self.network.uuid)
         if external:
             self.cloud.delete_network(external)
         self.cloud.delete_network_security_groups(self.network.uuid)
@@ -353,12 +338,9 @@ class CloudNetworkDriver(base.AbstractNetworkDriver):
                 filters={"security_group": filters.EQ(group.uuid)}
             )
             source_rules = [r.dump_to_simple_view() for r in source_rules]
-            if getattr(
-                self.network, "owner_network", None
-            ) is not None or self.network.driver_state.get("routed_segments"):
-                from exordos_core.network import routed
+            from exordos_core.network import routed
 
-                source_rules = routed.expand_security_rules(port, source_rules)
+            source_rules = routed.expand_security_rules(port, source_rules)
             for source_rule in source_rules:
                 item = {"direction": source_rule["direction"], "ethertype": "IPv4"}
                 if source_rule["protocol"] != "any":

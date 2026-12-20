@@ -13,6 +13,7 @@ import uuid
 from gcl_looper.services import basic
 from gcl_sdk.agents.universal.dm import models as ua
 from gcl_sdk.cloud import openvpn
+from gcl_sdk.cloud.drivers import openstack
 from restalchemy.dm import filters
 from restalchemy.dm import models as dm
 from restalchemy.dm import properties
@@ -50,6 +51,15 @@ def endpoints_for_subnet(subnet, session=None):
     )
 
 
+def _tunnel_blocks(allocated, cidrs):
+    # A gateway belongs to one link. Retain the blocks of peers still draining.
+    used = {e["tunnel_cidr"] for e in allocated.values()}
+    prefixes = [ipaddress.IPv4Network(cidr) for cidr in cidrs.values()]
+    for block in ipaddress.IPv4Network("100.127.0.0/16").subnets(new_prefix=24):
+        if str(block) not in used and not any(block.overlaps(p) for p in prefixes):
+            yield block
+
+
 class CloudNetworkLink(
     dm_models.ModelWithFullAsset, orm.SQLStorableWithJSONFieldsMixin, ua.ResourceMixin
 ):
@@ -74,7 +84,7 @@ class CloudNetworkLink(
     def _validate(self, session):
         from exordos_core.network import routed
 
-        native = routed.native_subnets(self)
+        native = routed.native_subnets(self, session)
         transport = {
             "driver": "openvpn",
             "protocol": "tcp",
@@ -95,8 +105,7 @@ class CloudNetworkLink(
         seen, local_nodes, prefixes, definitions = set(), set(), [], []
         allocated = [
             ipaddress.IPv4Network(e["tunnel_cidr"])
-            for link in self.objects.get_all(session=session)
-            for e in link.secrets.get("endpoints", {}).values()
+            for e in self.secrets.get("endpoints", {}).values()
         ]
 
         for endpoint in self.endpoints:
@@ -352,17 +361,17 @@ class CloudNetworkLink(
                     model="CloudNetworkLink",
                     msg="Link transport and project are immutable",
                 )
+            self.state, self.secrets, self.recovery = (
+                stored.state,
+                stored.secrets,
+                stored.recovery,
+            )
             self._sync_bindings(
                 self._validate(current),
                 current,
                 previous_subnets={
                     uuid.UUID(endpoint["subnet"]) for endpoint in stored.endpoints
                 },
-            )
-            self.state, self.secrets, self.recovery = (
-                stored.state,
-                stored.secrets,
-                stored.recovery,
             )
             self.status = (
                 "IN_PROGRESS" if self.endpoints != stored.endpoints else stored.status
@@ -423,13 +432,20 @@ class CloudNetworkLink(
             stored = self.objects.get_one(
                 filters={"uuid": filters.EQ(self.uuid)}, session=current
             )
+            changed = False
             for name, value in fields.items():
                 if name == "status" and stored.status == "DELETING":
                     continue
-                if name == "status" and stored.endpoints != self.endpoints:
+                if name == "status" and (
+                    stored.endpoints != self.endpoints
+                    or (value == "ACTIVE" and stored.recovery)
+                ):
                     value = "IN_PROGRESS"
-                setattr(stored, name, value)
-            orm.SQLStorableMixin.update(stored, session=current)
+                if getattr(stored, name) != value:
+                    setattr(stored, name, value)
+                    changed = True
+            if changed:
+                orm.SQLStorableMixin.update(stored, session=current)
             for name in fields:
                 setattr(self, name, getattr(stored, name))
 
@@ -465,15 +481,15 @@ class CloudLinkService(basic.BasicService):
         )
 
     @staticmethod
-    def _subnet(endpoint):
-        return compute.Subnet.objects.get_one(
-            filters={"uuid": filters.EQ(endpoint.subnet)}
+    def _cidrs(endpoints):
+        subnets = compute.Subnet.objects.get_all(
+            filters={"uuid": filters.In([e.subnet for e in endpoints])}
         )
+        prefixes = {s.uuid: str(s.cidr) for s in subnets}
+        return {e.uuid: prefixes[e.subnet] for e in endpoints}
 
-    def _material(self, link, endpoints):
-        from exordos_core.network import routed
-
-        native = routed.native_subnets(link)
+    @staticmethod
+    def _material(link, endpoints, cidrs, native=frozenset()):
         secrets = link.secrets
         changed = False
         if not secrets:
@@ -486,16 +502,7 @@ class CloudLinkService(basic.BasicService):
                 str(link.uuid), private_key=secrets["ca"]["key"]
             )
             changed = True
-        used = [
-            ipaddress.IPv4Network(e["tunnel_cidr"])
-            for other in CloudNetworkLink.objects.get_all()
-            for e in other.secrets.get("endpoints", {}).values()
-        ]
-        prefixes = [
-            ipaddress.IPv4Network(str(self._subnet(e).cidr))
-            for other in CloudNetworkLink.objects.get_all()
-            for e in self._bindings(other)
-        ]
+        available = _tunnel_blocks(secrets["endpoints"], cidrs)
         for endpoint in endpoints:
             own = str(endpoint.uuid)
             if own in secrets["endpoints"]:
@@ -509,19 +516,9 @@ class CloudLinkService(basic.BasicService):
                         )
                         changed = True
                 continue
-            tunnel = next(
-                (
-                    s
-                    for s in ipaddress.IPv4Network("100.127.0.0/16").subnets(
-                        new_prefix=24
-                    )
-                    if s not in used and not any(s.overlaps(p) for p in prefixes)
-                ),
-                None,
-            )
+            tunnel = next(available, None)
             if tunnel is None:
                 raise ValueError("No free OpenVPN tunnel subnet")
-            used.append(tunnel)
             secrets["endpoints"][own] = {
                 "server": openvpn.certificate(
                     endpoint.uuid.hex + "-server", secrets["ca"], server=True
@@ -570,7 +567,7 @@ class CloudLinkService(basic.BasicService):
         from exordos_core.cloud import core_links
         from exordos_core.cloud import openstack_links
 
-        cloud = models.connection(connection).load_driver()
+        cloud = models.provider(models.connection(connection))
         if isinstance(cloud, core.CoreDriver):
             return core_links.CoreGateway(cloud)
         return openstack_links.OpenStackGateway(cloud)
@@ -618,7 +615,6 @@ class CloudLinkService(basic.BasicService):
     def reconcile(self, link):
         from exordos_core.network import routed
 
-        native = routed.native_subnets(link)
         bindings = self._bindings(link)
         # Share clients only for this pass. Load removed sites before survivors.
         provider = functools.cache(self._gateway)
@@ -639,8 +635,9 @@ class CloudLinkService(basic.BasicService):
             provider(endpoint.connection).fence(endpoint)
         if len(endpoints) < 2:
             raise ValueError("Cloud link endpoints are missing")
-        secrets = self._material(link, endpoints)
-        cidrs = {e.uuid: str(self._subnet(e).cidr) for e in endpoints}
+        native = routed.native_subnets(link)
+        cidrs = self._cidrs(endpoints)
+        secrets = self._material(link, endpoints, cidrs, native)
         state = {
             str(e.uuid): provider(e.connection).reserve(
                 link, e, [cidrs[p.uuid] for p in endpoints if p.uuid != e.uuid]
@@ -655,8 +652,10 @@ class CloudLinkService(basic.BasicService):
             }
         )
         for key, value in state.items():
-            if link.state.get(key, {}).get("server_id"):
-                value["server_id"] = link.state[key]["server_id"]
+            previous = link.state.get(key, {})
+            for field in ("server_id", "machine_id"):
+                if field in previous:
+                    value[field] = previous[field]
         # All public endpoints exist before the first gateway VM is created.
         link.observed(
             state=state,
@@ -698,7 +697,7 @@ class CloudLinkService(basic.BasicService):
                 endpoint,
                 bundle,
                 current["agent"],
-                current.get("server_id", str(endpoint.uuid)),
+                current.get("server_id", current.get("machine_id", str(endpoint.uuid))),
             )
             actual = ua.Resource.objects.get_one_or_none(
                 filters={"uuid": filters.EQ(endpoint.uuid), "kind": filters.EQ(KIND)}
@@ -722,6 +721,7 @@ class CloudLinkService(basic.BasicService):
             state=state, secrets=secrets, status="ACTIVE" if ready else "IN_PROGRESS"
         )
 
+    @openstack.network_inventory()
     def _iteration(self):
         with locking.provider_lock("cloud-network-links", blocking=False) as acquired:
             if not acquired:

@@ -217,7 +217,8 @@ def test_remote_subnet_reconciles_user_and_link_routes(monkeypatch):
     peer = types.SimpleNamespace(uuid=uuid.uuid4(), cidr="10.1.0.0/24")
     link = types.SimpleNamespace(
         state={str(endpoint.uuid): {"gateway_ip": "10.0.0.2"}},
-        status="ACTIVE", endpoints=[{"subnet": str(peer.uuid)}],
+        uuid=endpoint.link, status="ACTIVE",
+        endpoints=[{"subnet": str(subnet.uuid)}, {"subnet": str(peer.uuid)}],
     )
     monkeypatch.setattr(cloud.cloud_links, "endpoints_for_subnet", lambda uid: [endpoint])
     monkeypatch.setattr(cloud.cloud_links.CloudNetworkLink, "objects", mock.Mock())

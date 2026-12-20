@@ -79,6 +79,9 @@ network preserves its original subnet and network.
 router; their external network must match. Other pairs, including imports, use
 an owned CloudNetworkLink with managed OpenVPN gateways.
 `connectivity.driver: "openvpn"` uses OpenVPN for every pair.
+Each gateway receives a /24 tunnel subnet from `100.127.0.0/16`. Allocation
+excludes member subnets and reserves retiring gateways' ranges until cleanup
+finishes. Independent links can reuse tunnel addresses.
 
 Configure `Hypervisor.network_defaults` before adding subnets, or override it
 through `Subnet.gateway`. Cloud options are `external_network`, `gateway_image`,
@@ -123,6 +126,10 @@ then creates its primary port. Hypervisor `site` is an optional failure-domain
 label; without it the hypervisor UUID is the domain. Several physical
 hypervisors may share a site. Subnets do not duplicate this label.
 
+For VPN-connected subnets, scheduling also requires an ACTIVE link. During
+gateway replacement, new placements wait for the agent to acknowledge the
+new gateway generation. Existing nodes stay in place.
+
 `placement.kind` is `anti-affinity` (required separation) or
 `soft-anti-affinity` (prefer separation); `scope` is `site` or `pool`.
 Logical-network NodeSets default to soft anti-affinity across sites. Hard
@@ -140,7 +147,6 @@ separately.
 
 `GET /v1/network/subnets/?network=<NETWORK_ID>` returns members with their logical
 `network`, `hypervisors`, allocated `cidr`, `status` and `error`.
-`Network.driver_state.subnets` summarizes observations by subnet UUID.
 
 Delete a member through `DELETE /v1/network/subnets/<SUBNET_ID>`. Cleanup is
 asynchronous; failures retain DELETING records for retry. Workloads, user address

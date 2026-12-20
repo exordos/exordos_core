@@ -2,7 +2,7 @@
 #    Licensed under the Apache License, Version 2.0 (the "License")
 
 import contextlib
-from types import SimpleNamespace
+import types
 from unittest import mock
 import uuid
 
@@ -11,15 +11,14 @@ from gcl_sdk.agents.universal.dm import models as ua
 from exordos_core.cloud import agent
 from exordos_core.cloud import links
 from exordos_core.cloud import polling
-from exordos_core.compute.dm import models
 from exordos_core.network import routed
 from exordos_core.network import service
 
 
 def test_link_polling(monkeypatch):
     worker = links.CloudLinkService()
-    endpoint = SimpleNamespace(uuid=uuid.uuid4(), connection=uuid.uuid4())
-    link = SimpleNamespace(
+    endpoint = types.SimpleNamespace(uuid=uuid.uuid4(), connection=uuid.uuid4())
+    link = types.SimpleNamespace(
         uuid=uuid.uuid4(),
         status="ACTIVE",
         endpoints=[],
@@ -37,8 +36,8 @@ def test_link_polling(monkeypatch):
     )
     worker._bindings = lambda link: [endpoint]
     worker.reconcile = mock.Mock()
-    target = SimpleNamespace(hash="gateway", agent=uuid.uuid4())
-    actual = SimpleNamespace(hash=target.hash, value={"status": "ACTIVE"})
+    target = types.SimpleNamespace(hash="gateway", agent=uuid.uuid4())
+    actual = types.SimpleNamespace(hash=target.hash, value={"status": "ACTIVE"})
     monkeypatch.setattr(
         ua.TargetResource, "fetch_by_uuids", lambda *_: {endpoint.uuid: target}
     )
@@ -83,7 +82,7 @@ def _two_pools(tmp_path, monkeypatch):
     connections = {str(i): "same" for i in ids}
     monkeypatch.setattr(polling, "connection_stamps", lambda ids: connections)
     clock = mock.Mock(return_value=1000)
-    monkeypatch.setattr(polling, "time", SimpleNamespace(monotonic=clock))
+    monkeypatch.setattr(polling, "time", types.SimpleNamespace(monotonic=clock))
 
     failing = {}
 
@@ -165,7 +164,7 @@ def test_stable_pool_does_not_hide_changes_in_another_pool(tmp_path, monkeypatch
 
 def test_failed_pass_does_not_restore_an_expired_deadline(monkeypatch):
     clock = mock.Mock(return_value=0)
-    monkeypatch.setattr(polling, "time", SimpleNamespace(monotonic=clock))
+    monkeypatch.setattr(polling, "time", types.SimpleNamespace(monotonic=clock))
     schedule = polling.PollSchedule()
     assert schedule.due("net", "original")
     schedule.settled("net", "original")
@@ -180,7 +179,7 @@ def test_failed_pass_does_not_restore_an_expired_deadline(monkeypatch):
 
 def test_backoff_deadlines(monkeypatch):
     clock = mock.Mock(return_value=0)
-    monkeypatch.setattr(polling, "time", SimpleNamespace(monotonic=clock))
+    monkeypatch.setattr(polling, "time", types.SimpleNamespace(monotonic=clock))
     schedule = polling.PollSchedule()
     for maximum in (6, 12, 24, 48, 60, 60):
         assert schedule.due("net", "same")
@@ -193,7 +192,7 @@ def test_backoff_deadlines(monkeypatch):
     schedule.failed("net", "same", TimeoutError())
     assert schedule.due("net", "changed")
     error = RuntimeError()
-    error.response = SimpleNamespace(headers={"Retry-After": "120"})
+    error.response = types.SimpleNamespace(headers={"Retry-After": "120"})
     schedule.failed("net", "changed", error)
     clock.return_value += 59
     assert not schedule.due("net", "changed")
@@ -209,9 +208,9 @@ def test_backoff_deadlines(monkeypatch):
 
 def test_retry_after_http_date_and_invalid_header(monkeypatch):
     monkeypatch.setattr(polling.time, "time", lambda: 0)
-    response = SimpleNamespace(status_code=429, headers={})
+    response = types.SimpleNamespace(status_code=429, headers={})
     error = RuntimeError()
-    error.cause = SimpleNamespace(response=response)
+    error.cause = types.SimpleNamespace(response=response)
     response.headers["Retry-After"] = "Thu, 01 Jan 1970 00:00:45 GMT"
     assert polling.retry_after(error) == 45
     response.headers["Retry-After"] = "bad header"
@@ -273,9 +272,8 @@ def test_routed_segment_respects_provider_backoff(monkeypatch):
     root = mock.Mock(uuid=uuid.uuid4(), driver_state={}, connectivity={})
     part = mock.Mock(
         status="IN_PROGRESS",
-        subnet=uuid.uuid4(),
-        local_network=local.uuid,
-        definition={"hypervisors": []},
+        uuid=uuid.uuid4(),
+        network=local.uuid,
         error="",
     )
     monkeypatch.setattr(service.contexts, "Context", mock.MagicMock())
@@ -293,13 +291,8 @@ def test_routed_segment_respects_provider_backoff(monkeypatch):
         "objects",
         mock.Mock(get_one_or_none=mock.Mock(return_value=None)),
     )
-    monkeypatch.setattr(
-        models.Network, "objects", mock.Mock(get_one=mock.Mock(return_value=local))
-    )
-    monkeypatch.setattr(models.Subnet, "objects", mock.Mock())
-    monkeypatch.setattr(routed.orm.SQLStorableMixin, "update", mock.Mock())
     clock = mock.Mock(return_value=0)
-    monkeypatch.setattr(polling, "time", SimpleNamespace(monotonic=clock))
+    monkeypatch.setattr(polling, "time", types.SimpleNamespace(monotonic=clock))
     local.load_driver.side_effect = TimeoutError()
     worker._iteration()
     worker._iteration()

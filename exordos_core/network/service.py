@@ -15,12 +15,14 @@
 #    under the License.
 
 import collections
+import contextlib
 import functools
 import logging
 import typing as tp
 
 from gcl_looper.services import basic
 from gcl_sdk.agents.universal.dm import models as ua_models
+from gcl_sdk.cloud.drivers import openstack
 from restalchemy.common import contexts
 from restalchemy.dm import filters as dm_filters
 
@@ -133,7 +135,8 @@ class NetworkService(basic.BasicService):
         self,
         driver: net_base.AbstractNetworkDriver,
         subnet_map: tp.Dict[net_models.Subnet, tp.List[net_models.Port]],
-    ) -> bool:
+    ) -> tuple[bool, set]:
+        observed = set()
         actual_subnets = {s.uuid: s for s in driver.list_subnets()}
         target_subnets = {s.uuid: s for s in subnet_map.keys()}
 
@@ -166,6 +169,7 @@ class NetworkService(basic.BasicService):
                 settled = False
             try:
                 driver.refresh_generated(target_subnet.cast_to_base())
+                observed.add(uuid)
             except Exception as error:
                 settled = False
                 self._reconcile_error(
@@ -185,7 +189,7 @@ class NetworkService(basic.BasicService):
                 self._reconcile_error(
                     error, "Error actualizing subnet %s", actual_subnet.uuid
                 )
-        return settled
+        return settled, observed
 
     def _actualize_subnet(
         self,
@@ -334,6 +338,7 @@ class NetworkService(basic.BasicService):
             ):
                 target.delete()
 
+    @openstack.network_inventory()
     def _iteration(self) -> None:
         ipam = None
 
@@ -357,7 +362,15 @@ class NetworkService(basic.BasicService):
                 except Exception:
                     LOG.exception("Error allocating IP for machine %s", port.machine)
 
-            # Actualize ports and subnets on the data plane
+        # Provider locks use a separate autocommit connection. Never hold
+        # the discovery transaction while waiting for Neutron or Nova.
+        from exordos_core.network import routed
+
+        with routed.route_plans():
+            self._actualize_networks(network_map)
+
+    def _actualize_networks(self, network_map):
+        with contexts.Context().session_manager():
             try:
                 stamps = polling.network_stamps(network_map)
             except Exception:
@@ -365,22 +378,26 @@ class NetworkService(basic.BasicService):
                     "Cannot determine cloud network changes, polling all networks"
                 )
                 stamps = {}
-            self._polls.retain(stamps)
-            idle = set()
-            paused = set()
-            driver_ready = {}
-            for network, net_subnet_map in network_map.items():
-                if network.driver_spec.get("driver") == "routed":
-                    continue
-                stamp = stamps.get(network.uuid)
-                if stamp is not None and not self._polls.due(network.uuid, stamp):
-                    if self._polls.backing_off(network.uuid):
-                        paused.add(network.uuid)
-                    else:
-                        idle.add(network.uuid)
-                    continue
-                try:
-                    self._cloud_pass = stamp is not None
+        self._polls.retain(stamps)
+        idle = set()
+        observed = {}
+        driver_ready = {}
+        for network, net_subnet_map in network_map.items():
+            if network.driver_spec.get("driver") == "routed":
+                continue
+            stamp = stamps.get(network.uuid)
+            if stamp is not None and not self._polls.due(network.uuid, stamp):
+                if not self._polls.backing_off(network.uuid):
+                    idle.add(network.uuid)
+                continue
+            try:
+                self._cloud_pass = stamp is not None
+                scope = (
+                    contextlib.nullcontext()
+                    if network.driver_spec.get("driver") == "cloud"
+                    else contexts.Context().session_manager()
+                )
+                with scope:
                     driver = network.load_driver()
                     driver_type = type(driver)
                     if driver_type not in driver_ready:
@@ -388,22 +405,22 @@ class NetworkService(basic.BasicService):
                         driver.refresh_global()
                         driver_ready[driver_type] = True
                     if driver_ready[driver_type]:
-                        with driver.reconcile():
+                        with driver.reconcile() as proceed:
+                            if proceed is False:
+                                continue
                             if network.driver_spec.get("driver") == "cloud":
                                 net_subnet_map = self._get_subnet_map(network)
-                            settled = self._actualize_network(driver, net_subnet_map)
+                            settled, ready = self._actualize_network(driver, net_subnet_map)
+                        observed[network.uuid] = ready
                         if stamp is not None and settled:
                             self._polls.settled(network.uuid, stamp)
                         else:
                             self._polls.succeeded(network.uuid)
-                except Exception as error:
-                    if stamp is not None:
-                        self._polls.failed(network.uuid, stamp, error)
-                        if self._polls.backing_off(network.uuid):
-                            paused.add(network.uuid)
-                    LOG.exception("Error actualizing network %s", network.uuid)
-                finally:
-                    self._cloud_pass = False
-            from exordos_core.network import routed
-
-            routed.reconcile_all(network_map, idle=idle, paused=paused)
+            except Exception as error:
+                if stamp is not None:
+                    self._polls.failed(network.uuid, stamp, error)
+                LOG.exception("Error actualizing network %s", network.uuid)
+            finally:
+                self._cloud_pass = False
+        from exordos_core.network import routed
+        routed.reconcile_all(network_map, idle=idle, observed=observed)

@@ -323,8 +323,7 @@ exordos network subnets list --filters "network=$NETWORK_ID"
 ```
 
 Wait for the cloud hypervisor and both subnets to become ACTIVE. JSON subnet
-responses contain `status` and `error`; network observations are under
-`driver_state.subnets`. Resolve reported errors before creating workloads.
+responses contain `status` and `error`. Resolve reported errors before creating workloads.
 Renew DHCP in existing guests so they receive the peer routes.
 The Core service address still needs its own attachment and return route
 to the connected subnet.

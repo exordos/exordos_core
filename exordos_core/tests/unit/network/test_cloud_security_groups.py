@@ -55,10 +55,10 @@ def topology(monkeypatch):
     group = types.SimpleNamespace(uuid=uuid.uuid4())
     roots = [types.SimpleNamespace(uuid=uuid.uuid4()) for _ in range(2)]
     segments = [
-        types.SimpleNamespace(subnet=uuid.uuid4(), network=root.uuid) for root in roots
+        types.SimpleNamespace(uuid=uuid.uuid4(), logical_network=root.uuid) for root in roots
     ]
     ports = [
-        types.SimpleNamespace(uuid=uuid.uuid4(), subnet=segment.subnet, ipv4=f"10.{i}.0.10")
+        types.SimpleNamespace(uuid=uuid.uuid4(), subnet=segment.uuid, ipv4=f"10.{i}.0.10")
         for i, segment in enumerate(segments, 1)
     ]
     members = [
@@ -95,13 +95,13 @@ def topology(monkeypatch):
         routed,
         "owner",
         lambda *, subnet: next(
-            segment for segment in segments if segment.subnet == subnet
+            segment for segment in segments if segment.uuid == subnet
         ),
     )
     monkeypatch.setattr(
         routed,
         "parts",
-        lambda root: [segment for segment in segments if segment.network == root.uuid],
+        lambda root: [segment for segment in segments if segment.logical_network == root.uuid],
     )
     drivers = []
     for root in roots:
@@ -134,8 +134,9 @@ def test_shared_catalog_group_keeps_both_networks_rules_after_repeated_reconcile
     assert len(neutron.rules) == 2
 
 
-def test_remote_group_reference_uses_same_network_scope(topology):
+def test_remote_group_reference_uses_same_network_scope(topology, monkeypatch):
     drivers, ports, neutron = topology
+    monkeypatch.setattr(routed, "owner", lambda **kwargs: None)
     # Legacy cloud rules retain provider remote_group_id instead of CIDR expansion.
     for driver in drivers:
         driver.network.owner_network = None
@@ -172,9 +173,19 @@ def test_openstack_rejects_security_groups_without_port_security(monkeypatch, bi
 def test_native_pair_requires_a_provider_that_creates_shared_routers(monkeypatch, kind, expected):
     from exordos_core.cloud import models as cloud_models
 
-    monkeypatch.setattr(cloud_models, "connection", lambda ref: types.SimpleNamespace(driver_spec=types.SimpleNamespace(KIND=kind)))
-    spec = {"driver_spec": {"driver": "cloud", "connection": str(uuid.uuid4())}}
-    assert routed.native_pair(spec, spec) is expected
+    root = types.SimpleNamespace(uuid=uuid.uuid4(), connectivity={})
+    ref = str(uuid.uuid4())
+    members = [types.SimpleNamespace(uuid=uuid.uuid4(), network=uuid.uuid4(),
+               gateway={"gateway_image": "image", "external_network": "net"}) for _ in range(2)]
+    networks = {m.network: types.SimpleNamespace(owner_network=root.uuid,
+        driver_spec={"driver": "cloud", "connection": ref}) for m in members}
+    monkeypatch.setattr(routed, "backing_networks", lambda *args: networks)
+    provider = mock.Mock(return_value=types.SimpleNamespace(driver_spec=types.SimpleNamespace(KIND=kind)))
+    monkeypatch.setattr(cloud_models, "connection", provider)
+    endpoints, native = routed.topology(routed.sites(root, members))
+    assert bool(native) is expected
+    assert bool(endpoints) is not expected
+    provider.assert_called_once()
 
 
 def test_standalone_cleanup_retries_after_network_disappeared(topology):

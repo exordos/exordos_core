@@ -68,8 +68,8 @@ class NodeSet(compute_models.NodeSet):
                 network is not None
                 and network.driver_spec.get("driver") == "routed"
                 and any(
-                    segment.definition["driver_spec"].get("driver") == "cloud"
-                    for segment in routed.parts(network)
+                    local.driver_spec.get("driver") == "cloud"
+                    for local in routed.backing_networks(routed.parts(network)).values()
                 )
             ):
                 return (

@@ -78,6 +78,27 @@ def test_cloud_reconcile_does_not_recreate_a_deleted_core_network():
     driver._network.assert_not_called()
 
 
+def test_retiring_network_is_not_recreated_during_reconciliation_or_retry():
+    from exordos_core.network import routed
+    from exordos_core.network.driver import cloud
+
+    driver = object.__new__(cloud.CloudNetworkDriver)
+    driver.network = types.SimpleNamespace(uuid=uuid.uuid4(), owner_network=uuid.uuid4())
+    driver.cloud = mock.Mock()
+    driver.cloud.network.return_value = None
+    with (
+        mock.patch.object(cloud.locking, "provider_lock", return_value=contextlib.nullcontext()),
+        mock.patch.object(cloud.models.Network, "objects") as networks,
+        mock.patch.object(routed, "owner", return_value=mock.Mock(status="DELETING")),
+    ):
+        networks.get_one.return_value = driver.network
+        with driver.reconcile() as proceed:
+            assert proceed is False
+    driver.delete_subnet(mock.Mock())
+    driver.cloud.ensure_network.assert_not_called()
+    driver.cloud.subnets.assert_not_called()
+
+
 def test_link_cleanup_preserves_routes_owned_by_another_gateway():
     endpoint = types.SimpleNamespace(
         uuid=uuid.uuid4(), connection=uuid.uuid4(), delete=mock.Mock()
@@ -163,23 +184,13 @@ def test_link_material_issues_tls_keys_for_the_selected_server(explicit):
     )
     endpoints = [first, second]
     link = types.SimpleNamespace(uuid=uuid.uuid4(), secrets={}, observed=mock.Mock())
-    service = links.CloudLinkService()
-    with (
-        mock.patch.object(links.CloudNetworkLink, "objects") as stored,
-        mock.patch.object(service, "_bindings", return_value=endpoints),
-        mock.patch.object(
-            service,
-            "_subnet",
-            side_effect=lambda e: types.SimpleNamespace(cidr=f"10.{e.uuid.int}.0.0/24"),
-        ),
-        mock.patch.object(
-            links.openvpn,
-            "tls_key",
-            side_effect=lambda key=None: "client-key" if key else "server-key",
-        ),
+    cidrs = {e.uuid: f"10.{e.uuid.int}.0.0/24" for e in endpoints}
+    with mock.patch.object(
+        links.openvpn,
+        "tls_key",
+        side_effect=lambda key=None: "client-key" if key else "server-key",
     ):
-        stored.get_all.return_value = [link]
-        material = service._material(link, endpoints)["endpoints"]
+        material = links.CloudLinkService._material(link, endpoints, cidrs)["endpoints"]
     client, server = (first, second) if explicit else (second, first)
     assert material[str(client.uuid)]["tls_clients"] == {server.uuid.hex: "client-key"}
     assert material[str(server.uuid)]["tls_clients"] == {}
@@ -372,3 +383,64 @@ def test_link_cleanup_visits_all_sites_and_reloads_providers_next_pass():
     assert load.call_args_list == [mock.call(first), mock.call(second)] * 2
     assert [call.args[1] for call in remove.call_args_list] == endpoints * 2
     delete.assert_not_called()
+
+
+def test_tunnel_allocation_is_local_to_the_link():
+    endpoints = [types.SimpleNamespace(uuid=uuid.UUID(int=i), definition={}) for i in (1, 2)]
+    cidrs = {e.uuid: f"100.127.{e.uuid.int - 1}.0/24" for e in endpoints}
+    with (
+        mock.patch.object(links.CloudNetworkLink, "objects") as stored,
+        mock.patch.object(links.openvpn, "tls_key", return_value="key"),
+    ):
+        for _ in range(2):
+            link = types.SimpleNamespace(uuid=uuid.uuid4(), secrets={}, observed=mock.Mock())
+            material = links.CloudLinkService._material(link, endpoints, cidrs)
+            assert {e["tunnel_cidr"] for e in material["endpoints"].values()} == {
+                "100.127.2.0/24", "100.127.3.0/24"
+            }
+        stored.get_all.assert_not_called()
+
+
+def test_tunnel_allocator_reserves_draining_peers():
+    allocated = {"draining": {"tunnel_cidr": "100.127.0.0/24"}}
+    assert str(next(links._tunnel_blocks(allocated, {}))) == "100.127.1.0/24"
+
+
+def test_gateway_is_unavailable_before_nova_deletion():
+    endpoint = types.SimpleNamespace(uuid=uuid.uuid4(), connection=uuid.uuid4())
+    cloud = mock.Mock()
+    cloud.server.return_value = types.SimpleNamespace(id="old", status="SHUTOFF")
+    gateway = openstack_links.OpenStackGateway(cloud)
+    link = mock.Mock(status="ACTIVE", recovery={})
+    cloud.delete_server.side_effect = lambda server: link.observed.assert_called_once_with(
+        status="IN_PROGRESS"
+    )
+    assert not gateway.boot(link, endpoint, {"server_id": "old"}, {})
+    cloud.delete_server.assert_called_once()
+    cloud.server.return_value = types.SimpleNamespace(id="new", status="ACTIVE")
+    state = {"server_id": "new"}
+    assert gateway.boot(link, endpoint, state, {})
+    cloud.ensure_server.assert_not_called()
+    cloud.api.network.get_port.assert_not_called()
+
+
+def test_local_gateway_tracks_machine_replacement_under_same_node():
+    from exordos_core.cloud import local
+
+    endpoint = types.SimpleNamespace(
+        uuid=uuid.uuid4(), connection=None, definition={"external_subnet": "uplink"}
+    )
+    link = mock.Mock(status="ACTIVE")
+    state = {"machine_id": "previous"}
+    machine = types.SimpleNamespace(uuid=uuid.uuid4(), status="ACTIVE")
+    with (
+        mock.patch.object(local.compute.Node, "objects") as nodes,
+        mock.patch.object(local.compute.Machine, "objects") as machines,
+    ):
+        nodes.get_one_or_none.return_value = types.SimpleNamespace(status="ACTIVE")
+        machines.get_all.return_value = [machine]
+        assert local.boot(link, endpoint, state, {})
+        assert state["machine_id"] == str(machine.uuid)
+        link.observed.assert_called_once_with(status="IN_PROGRESS")
+        machines.get_all.return_value = []
+        assert not local.boot(link, endpoint, state, {})

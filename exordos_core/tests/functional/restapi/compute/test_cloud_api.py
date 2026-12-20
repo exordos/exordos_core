@@ -464,6 +464,7 @@ def test_cloud_reconciliation_refreshes_subnets_after_waiting_for_provider_lock(
 
     @contextlib.contextmanager
     def reconcile():
+        assert compute.Network._get_engine()._get_session_from_storage() is None
         waiting.set()
         assert proceed.wait(10)
         yield
@@ -472,7 +473,7 @@ def test_cloud_reconciliation_refreshes_subnets_after_waiting_for_provider_lock(
     monkeypatch.setattr(compute.Network, "load_driver", lambda self: driver)
     service = network_service.NetworkService()
     monkeypatch.setattr(service, "_get_new_hw_ports", lambda subnets: [])
-    actualize = mock.Mock()
+    actualize = mock.Mock(return_value=(True, set()))
     monkeypatch.setattr(service, "_actualize_network", actualize)
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
         future = executor.submit(service._iteration)
@@ -703,11 +704,12 @@ def test_reconciliation_renews_certificates_without_changing_endpoint_identity(
         filters={"link": filters.EQ(model.uuid)}
     )
     service = links.CloudLinkService()
-    before = service._material(model, endpoints)
+    cidrs = service._cidrs(endpoints)
+    before = service._material(model, endpoints, cidrs)
     ca_key = before["ca"]["key"]
     leaves = {key: e["client"]["key"] for key, e in before["endpoints"].items()}
     monkeypatch.setattr(openvpn, "expiring", lambda pem: True)
-    current = service._material(model, endpoints)
+    current = service._material(model, endpoints, cidrs)
     assert current["ca"]["key"] == ca_key
     assert set(current["endpoints"]) == set(leaves)
     assert all(
@@ -795,7 +797,7 @@ def test_floating_ip_failure_keeps_gateway_private_ip_reserved(client, monkeypat
         links.endpoints_for_subnet(uuid.UUID(e["subnet"]))[0] for e in endpoints
     ]
     service = links.CloudLinkService()
-    subnet = service._subnet(endpoint)
+    subnet = compute.Subnet.objects.get_one(filters={"uuid": filters.EQ(endpoint.subnet)})
     cloud = mock.Mock()
     cloud.ensure_port.return_value = _types.SimpleNamespace(
         id="port", fixed_ips=[{"ip_address": "10.244.0.50"}], allowed_address_pairs=[]
@@ -808,7 +810,7 @@ def test_floating_ip_failure_keeps_gateway_private_ip_reserved(client, monkeypat
         gateway, "_subnet", lambda e: (subnet, _types.SimpleNamespace(id="subnet"))
     )
     with pytest.raises(RuntimeError, match="quota"):
-        gateway.reserve(link, endpoint, [str(service._subnet(peer).cidr)])
+        gateway.reserve(link, endpoint, [service._cidrs([peer])[peer.uuid]])
     reserved = models.Address.objects.get_one(filters={"uuid": filters.EQ(endpoint.uuid)})
     assert reserved.address == "10.244.0.50"
     from exordos_core.cloud import reservations
@@ -1058,7 +1060,7 @@ def test_client_cloud_gateway_needs_no_floating_ip_or_transport_ingress(
     monkeypatch.setattr(
         gateway, "_subnet", lambda e: (subnet, _types.SimpleNamespace(id="subnet"))
     )
-    state = gateway.reserve(link, endpoint, [str(service._subnet(peer).cidr)])
+    state = gateway.reserve(link, endpoint, [service._cidrs([peer])[peer.uuid]])
     assert state["endpoint"] is None
     assert state["gateway_ip"] == "10.244.0.50"
     cloud.ensure_floating_ip.assert_not_called()
