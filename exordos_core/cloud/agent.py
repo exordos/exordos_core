@@ -38,7 +38,7 @@ class ControllerMetaPool(pool.MetaPool):
                 driver_class = cloud.CloudPoolDriver
             cached = (
                 stamp,
-                driver_class(self, provider=config.load_driver()),
+                driver_class(self, provider=models.provider(config)),
             )
             self.__driver_map__[key] = cached
         return cached[1]

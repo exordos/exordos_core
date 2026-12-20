@@ -4,6 +4,7 @@
 # You may obtain a copy of the License at
 # http://www.apache.org/licenses/LICENSE-2.0
 
+import threading
 import types
 from unittest import mock
 import uuid
@@ -16,13 +17,15 @@ from exordos_core.gservice import service as gservice
 
 
 @pytest.fixture
-def controller(monkeypatch):
+def general(monkeypatch):
     host = uuid.uuid4()
     driver = mock.Mock()
     driver.get_capabilities.return_value = ["pool"]
     monkeypatch.setattr(gservice.ua_utils, "system_uuid", lambda: host)
     monkeypatch.setattr(gservice.ua_utils, "node_uuid", lambda: host)
-    monkeypatch.setattr(gservice.agent, "ControllerPoolAgentDriver", lambda **kw: driver)
+    monkeypatch.setattr(
+        gservice.agent, "ControllerPoolAgentDriver", lambda **kw: driver
+    )
     monkeypatch.setattr(
         gservice.ua_core_drivers, "DatabaseCapabilityDriver", mock.Mock()
     )
@@ -34,12 +37,15 @@ def controller(monkeypatch):
             gservice.metrics_opts.DOMAIN: types.SimpleNamespace(enabled=False),
         },
     )
-    service = next(
-        s
-        for s in gservice.GeneralService()._services
-        if isinstance(s, services_agent.UniversalAgentService) and driver in s._caps_drivers
-    )
-    return host, service
+    general = gservice.GeneralService(iter_min_period=0)
+    yield host, general
+    general._finish()
+
+
+@pytest.fixture
+def controller(general):
+    host, service = general
+    return host, service._pool_agent
 
 
 def test_colocated_pool_agents_preserve_each_others_observations(
@@ -109,3 +115,30 @@ def test_controller_registration_does_not_require_a_compute_node(controller):
     assert (
         cloud._orch_client.agents_create.call_args.kwargs["check_node_exists"] is False
     )
+
+
+def test_slow_provider_does_not_block_other_services(general, monkeypatch):
+    _, service = general
+    cloud = service._pool_agent
+    started, release = threading.Event(), threading.Event()
+
+    def upload():
+        started.set()
+        assert release.wait(3), "Other services did not run during the upload"
+
+    operation = mock.Mock(side_effect=upload)
+    monkeypatch.setattr(cloud, "_loop_iteration", operation)
+    other = mock.Mock(_iter_min_period=0)
+    service._services = [cloud, other]
+    service._next_run_times[id(other)] = 0
+    try:
+        service._iteration()
+        assert started.wait(1)
+        pending = service._pool_pass
+        service._iteration()
+        assert other._loop_iteration.call_count == 2
+        assert service._pool_pass is pending
+    finally:
+        release.set()
+    service._pool_pass.result(timeout=3)
+    operation.assert_called_once()

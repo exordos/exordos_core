@@ -2,7 +2,7 @@
 #    Licensed under the Apache License, Version 2.0 (the "License")
 
 import contextlib
-from types import SimpleNamespace
+import types
 from unittest import mock
 import uuid
 
@@ -20,10 +20,10 @@ from exordos_core.network.driver import cloud
 def test_network_inventory(count, drift):
     api = mock.Mock()
     provider = openstack.OpenStackDriver(
-        SimpleNamespace(connection=uuid.uuid4()), connection=api
+        types.SimpleNamespace(connection=uuid.uuid4()), connection=api
     )
     neutron = api.network
-    network = SimpleNamespace(
+    network = types.SimpleNamespace(
         uuid=uuid.uuid4(),
         project_id=uuid.uuid4(),
         name="test",
@@ -45,7 +45,7 @@ def test_network_inventory(count, drift):
         next_server=None,
     )
     subnet.cast_to_base.return_value = subnet
-    external = SimpleNamespace(
+    external = types.SimpleNamespace(
         id=str(uuid.uuid4()),
         network_id="net",
         cidr=str(subnet.cidr),
@@ -59,7 +59,7 @@ def test_network_inventory(count, drift):
     neutron.get_subnet.return_value = external
     group = uuid.uuid5(network.uuid, "deny-security")
     neutron.security_groups.return_value = [
-        SimpleNamespace(
+        types.SimpleNamespace(
             id="sg",
             get={
                 "description": provider.marker(f"security_group:{network.uuid}", group)
@@ -84,7 +84,7 @@ def test_network_inventory(count, drift):
         port.cast_to_base.return_value = port
         targets.append(port)
         ports.append(
-            SimpleNamespace(
+            types.SimpleNamespace(
                 id=port.source,
                 mac_address=port.mac,
                 security_group_ids=["sg"],
@@ -140,11 +140,11 @@ def test_remote_core_reuses_port_list_and_shared_group():
     from exordos_core.network.driver import core
 
     driver = object.__new__(core.CoreNetworkDriver)
-    driver.network = SimpleNamespace(uuid=uuid.uuid4(), owner_network=None)
+    driver.network = types.SimpleNamespace(uuid=uuid.uuid4(), owner_network=None)
     driver.cloud = mock.Mock()
     driver.bind = mock.Mock()
     driver._network = mock.Mock()
-    subnet = SimpleNamespace(uuid=uuid.uuid4())
+    subnet = types.SimpleNamespace(uuid=uuid.uuid4())
     external = dict(uuid=str(uuid.uuid4()), cidr="10.0.0.0/24")
     group = uuid.uuid4()
     ports = [
@@ -174,8 +174,8 @@ def test_remote_core_reuses_port_list_and_shared_group():
         mock.patch.object(core.catalog.SecurityGroup, "objects") as groups,
         mock.patch.object(core.catalog.SecurityGroupRule, "objects") as rules,
     ):
-        bindings.get_all.return_value = [SimpleNamespace(security_group=group)]
-        groups.get_one.return_value = SimpleNamespace(uuid=group)
+        bindings.get_all.return_value = [types.SimpleNamespace(security_group=group)]
+        groups.get_one.return_value = types.SimpleNamespace(uuid=group)
         rules.get_all.return_value = []
         with driver.reconcile():
             listed = driver.list_ports(subnet)
@@ -184,7 +184,7 @@ def test_remote_core_reuses_port_list_and_shared_group():
                 p for p in ports if p["uuid"] == str(identity)
             )
             for port in listed:
-                target = SimpleNamespace(
+                target = types.SimpleNamespace(
                     uuid=port.uuid, port_security=True, enforce_security_group=False
                 )
                 assert not driver.port_is_stale(target)
@@ -195,18 +195,18 @@ def test_remote_core_reuses_port_list_and_shared_group():
 
 
 def test_shared_catalog_group_is_synced_once_and_refreshed_next_pass():
-    from exordos_core.tests.unit.network.test_cloud_security_groups import Neutron
+    from exordos_core.tests.unit.network import test_cloud_security_groups
 
     provider = object.__new__(openstack.OpenStackDriver)
-    provider.config = SimpleNamespace(connection=uuid.uuid4())
-    neutron = Neutron()
-    provider.api = SimpleNamespace(network=neutron)
+    provider.config = types.SimpleNamespace(connection=uuid.uuid4())
+    neutron = test_cloud_security_groups.Neutron()
+    provider.api = types.SimpleNamespace(network=neutron)
     neutron.ports = mock.Mock(return_value=[])
     neutron.security_groups = mock.Mock(wraps=neutron.security_groups)
     neutron.security_group_rules = mock.Mock(wraps=neutron.security_group_rules)
     provider.subnets = mock.Mock(return_value=[])
     driver = object.__new__(cloud.CloudNetworkDriver)
-    driver.network = SimpleNamespace(
+    driver.network = types.SimpleNamespace(
         uuid=uuid.uuid4(), owner_network=None, driver_state={}
     )
     driver.cloud = provider
@@ -226,19 +226,20 @@ def test_shared_catalog_group_is_synced_once_and_refreshed_next_pass():
             side_effect=lambda _: contextlib.nullcontext(),
         ),
         mock.patch.object(cloud.models.Network, "objects") as networks,
+        mock.patch.object(routed, "owner", return_value=None),
         mock.patch.object(cloud.catalog.PortSecurityGroup, "objects") as bindings,
         mock.patch.object(cloud.catalog.SecurityGroup, "objects") as groups,
         mock.patch.object(cloud.catalog.SecurityGroupRule, "objects") as rules,
     ):
         networks.get_one.return_value = driver.network
-        bindings.get_all.return_value = [SimpleNamespace(security_group=group)]
-        groups.get_one.return_value = SimpleNamespace(uuid=group)
-        rules.get_all.return_value = [SimpleNamespace(dump_to_simple_view=lambda: rule)]
+        bindings.get_all.return_value = [types.SimpleNamespace(security_group=group)]
+        groups.get_one.return_value = types.SimpleNamespace(uuid=group)
+        rules.get_all.return_value = [types.SimpleNamespace(dump_to_simple_view=lambda: rule)]
         for iteration in (1, 2):
             with driver.reconcile():
                 for _ in range(10):
                     assert driver._security_groups(
-                        SimpleNamespace(uuid=uuid.uuid4())
+                        types.SimpleNamespace(uuid=uuid.uuid4(), subnet=uuid.uuid4())
                     ) == ["sg-1"]
             assert neutron.security_groups.call_count == iteration
             assert neutron.security_group_rules.call_count == iteration
@@ -249,31 +250,31 @@ def test_shared_catalog_group_is_synced_once_and_refreshed_next_pass():
 
 def test_duplicate_port_marker_aborts_inventory():
     provider = object.__new__(openstack.OpenStackDriver)
-    provider.config = SimpleNamespace(connection=uuid.uuid4())
+    provider.config = types.SimpleNamespace(connection=uuid.uuid4())
     provider.api = mock.Mock()
     provider.subnets = mock.Mock(return_value=[])
     marker = provider.marker("port", uuid.uuid4())
     provider.api.network.ports.return_value = [
-        SimpleNamespace(
+        types.SimpleNamespace(
             id=str(uuid.uuid4()), fixed_ips=[], get={"description": marker}.get
         )
         for _ in range(2)
     ]
     with pytest.raises(RuntimeError, match="Duplicate managed port"):
-        cloud._Inventory(provider, SimpleNamespace(id="net"), uuid.uuid4())
+        cloud._Inventory(provider, types.SimpleNamespace(id="net"), uuid.uuid4())
 
 
 def test_remote_core_reuses_network_and_subnets():
     from exordos_core.network.driver import core
 
     driver = object.__new__(core.CoreNetworkDriver)
-    driver.network = SimpleNamespace(
+    driver.network = types.SimpleNamespace(
         uuid=uuid.uuid4(), owner_network=None, project_id=uuid.uuid4()
     )
     driver.cloud = mock.Mock()
     driver.bind = mock.Mock()
     driver._network = mock.Mock(return_value={"uuid": "net"})
-    subnet = SimpleNamespace(
+    subnet = types.SimpleNamespace(
         uuid=uuid.uuid4(), status="ACTIVE", dhcp=True, dns_servers=[]
     )
     external = dict(
@@ -306,3 +307,22 @@ def test_remote_core_reuses_network_and_subnets():
         driver.sync_reservations(subnet)
     driver.cloud.get.assert_not_called()
     driver.cloud.update.assert_not_called()
+
+
+def test_openstack_session_survives_inventory_refresh_but_not_rotation():
+    spec = mock.Mock(KIND="openstack")
+    spec.dump_to_simple_view.return_value = {"auth": {"password": "first"}}
+    pool = types.SimpleNamespace(
+        uuid=uuid.uuid4(), project_id=uuid.uuid4(), driver_spec=spec,
+        driver_state={"project_id": "one"}, load_driver=mock.Mock(side_effect=object),
+    )
+    with openstack.network_inventory():
+        first = cloud.cloud_models.provider(pool)
+    with openstack.network_inventory():
+        assert cloud.cloud_models.provider(pool) is first
+        spec.dump_to_simple_view.return_value["auth"]["password"] = "second"
+        second = cloud.cloud_models.provider(pool)
+        assert second is not first
+        pool.driver_state["project_id"] = "two"
+        assert cloud.cloud_models.provider(pool) is not second
+    assert pool.load_driver.call_count == 3
