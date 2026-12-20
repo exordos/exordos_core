@@ -812,7 +812,9 @@ def test_idle_assignment_savepoint_rolls_back_partial_writes(database, monkeypat
         for _ in range(2):
             identifier = uuid.uuid4()
             node = types.SimpleNamespace(
-                uuid=identifier, node_type="VM", status="NEW", target_power_state="ON"
+                uuid=identifier, node_type="VM", status="NEW", target_power_state="ON",
+                properties=types.SimpleNamespace(get_value=lambda key: None),
+                node_set=None, project_id=uuid.uuid4(),
             )
             node.save = lambda identifier=identifier: session.execute(
                 "INSERT INTO idle_assignment_probe VALUES (%s)", (str(identifier),)
@@ -848,6 +850,10 @@ def test_idle_assignment_savepoint_rolls_back_partial_writes(database, monkeypat
                 raise RuntimeError("machine persistence failed")
 
         machine.save = save_machine
+        # This fixture only installs the storage tables.
+        monkeypatch.setattr(scheduler, "_hypervisor_nodes", lambda: set())
+        monkeypatch.setattr(scheduler, "_network_matches_pool", lambda node, pool: True)
+        monkeypatch.setattr(compute.PlacementPolicyAllocation, "objects", mock.Mock(get_all=lambda **kw: []))
         monkeypatch.setattr(scheduler, "_get_unscheduled_nodes", lambda: nodes)
         monkeypatch.setattr(
             scheduler, "_get_idle_machines", lambda: [base.MachineBundle(machine, [])]
@@ -908,6 +914,8 @@ def test_new_vm_assignment_savepoint_rolls_back_partial_writes(
         node = types.SimpleNamespace(
             uuid=uuid.uuid4(),
             name="vm",
+            properties=types.SimpleNamespace(get_value=lambda key: None),
+            node_set=None,
             cores=1,
             ram=1024,
             project_id=uuid.uuid4(),

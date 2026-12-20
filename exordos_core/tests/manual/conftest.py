@@ -16,11 +16,11 @@
 
 import os
 import typing as tp
-from urllib import parse
 import uuid as sys_uuid
 
 from gcl_iam import tokens
 from gcl_iam.tests.functional import clients as iam_clients
+from gcl_sdk.agents.universal.api import boot_identity
 from gcl_sdk.agents.universal.dm import models as sdk_ua_models
 from gcl_sdk.agents.universal.drivers import pool as ua_pool
 from gcl_sdk.events import clients as sdk_clients
@@ -28,7 +28,6 @@ from gcl_sdk.infra.dm import models as sdk_infra_models
 import netaddr
 import pytest
 from restalchemy.dm import filters as dm_filters
-from restalchemy.storage.sql import engines
 
 from exordos_core.boot_api.api import app as boot_app
 from exordos_core.common import constants as c
@@ -44,8 +43,12 @@ from exordos_core.orch_api.api import app as orch_app
 from exordos_core.secret import constants as sc
 from exordos_core.secret.dm import models as secret_models
 from exordos_core.status_api.api import app as status_app
-from exordos_core.tests.functional import consts
 from exordos_core.tests.functional import utils as test_utils
+from exordos_core.tests.functional.conftest import node_factory as node_factory
+from exordos_core.tests.functional.conftest import (
+    setup_db_for_worker as setup_db_for_worker,
+)
+from exordos_core.tests.functional.conftest import user_api_client as user_api_client
 from exordos_core.user_api.api import app as user_app
 from exordos_core.user_api.iam import constants as iam_c
 from exordos_core.user_api.iam import drivers as user_drivers
@@ -123,12 +126,18 @@ def user_api_service(context_storage):
     rest_service.teardown_class()
 
 
-@pytest.fixture(scope="module")
-def boot_api_service():
+@pytest.fixture()
+def boot_api_service(default_node):
+    app = boot_app.build_wsgi_application()
+
+    def serve(environ, start_response):
+        # The Boot proxy supplies the authenticated node in the WSGI environment.
+        environ[boot_identity.NODE_ENV] = str(default_node["uuid"])
+        return app(environ, start_response)
 
     class ApiRestService(test_utils.RestServiceTestCase):
         __FIRST_MIGRATION__ = FIRST_MIGRATION
-        __APP__ = boot_app.build_wsgi_application()
+        __APP__ = staticmethod(serve)
 
         @classmethod
         def teardown_class(cls):
@@ -376,35 +385,6 @@ def auth_test2_p1_user(
 
 
 @pytest.fixture()
-def user_api_client(user_api, auth_user_admin):
-
-    def build_client(
-        auth: iam_clients.GenesisCoreAuth,
-        permissions: tp.Optional[tp.List[str]] = None,
-        project_id: tp.Optional[str] = None,
-    ):
-        permissions = permissions or []
-        client = iam_clients.GenericAutoRefreshRESTClient(
-            f"{user_api.get_endpoint()}v1/",
-            auth,
-        )
-        admin_client = iam_clients.GenericAutoRefreshRESTClient(
-            f"{user_api.get_endpoint()}v1/",
-            auth_user_admin,
-        )
-
-        admin_client.set_permissions_to_user(
-            user_uuid=auth.uuid,
-            permissions=permissions,
-            project_id=project_id,
-        )
-
-        return client
-
-    return build_client
-
-
-@pytest.fixture()
 def boot_api_noauth_client(boot_api_service):
     return iam_clients.GenesisCoreTestNoAuthRESTClient(
         f"{boot_api_service.get_endpoint()}v1/"
@@ -430,39 +410,6 @@ def user_api_noauth_client(user_api):
     return lambda: iam_clients.GenesisCoreTestNoAuthRESTClient(
         f"{user_api.get_endpoint()}v1/"
     )
-
-
-@pytest.fixture
-def node_factory():
-    def factory(
-        uuid: tp.Optional[sys_uuid.UUID] = None,
-        name: str = "node",
-        cores: int = 1,
-        ram: int = 1024,
-        image: str = "ubuntu_24.04",
-        project_id: sys_uuid.UUID = c.ZERO_UUID,
-        status: tp.Optional[str] = None,
-        **kwargs,
-    ) -> tp.Dict[str, tp.Any]:
-        uuid = uuid or sys_uuid.uuid4()
-        status_value = nc.NodeStatus.NEW.value if status is None else status.value
-        node = node_models.Node(
-            uuid=uuid,
-            name=name,
-            cores=cores,
-            ram=ram,
-            project_id=project_id,
-            status=status_value,
-            disk_spec=sdk_infra_models.RootDiskSpec(image=image),
-            **kwargs,
-        )
-        view = node.dump_to_simple_view()
-        if status is None:
-            view.pop("status")
-        view.pop("node_set")
-        return view
-
-    return factory
 
 
 @pytest.fixture
@@ -944,71 +891,6 @@ def default_pool_builder(
     agent.insert()
 
     return agent.dump_to_simple_view()
-
-
-@pytest.fixture(scope="session", autouse=True)
-def setup_db_for_worker(worker_id):
-    db_uri = consts.get_database_uri()
-    if not worker_id:
-        yield
-        return
-
-    parsed = parse.urlparse(db_uri)
-    worker_db_name_with_slash = f"{parsed.path}_{worker_id}"
-    worker_db_name = worker_db_name_with_slash.strip("/")
-    db_type = parsed.scheme
-    db_created = False
-    engines.engine_factory.configure_factory(db_url=db_uri)
-    engine = engines.engine_factory.get_engine()
-    conn = engine.get_connection()
-
-    # Check if database exists
-    if db_type == "postgresql":
-        conn.autocommit = True
-        c = conn.execute(
-            "SELECT 1 FROM pg_database WHERE datname = %s", (worker_db_name,)
-        )
-        exists = c.fetchall()
-    elif db_type == "mysql":
-        c = conn.cursor()
-        c.execute(
-            "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = %s",
-            (worker_db_name,),
-        )
-        exists = c.fetchall()
-    else:
-        raise ValueError(f"Unsupported database type: {db_type}")
-
-    if not exists:
-        db_created = True
-        if db_type == "postgresql":
-            conn.autocommit = True
-            conn.execute(f"CREATE DATABASE {worker_db_name}")
-        elif db_type == "mysql":
-            conn.cursor().execute(f"CREATE DATABASE {worker_db_name}")
-
-    engine.close_connection(conn)
-    del engine
-    engines.engine_factory.destroy_engine()
-
-    os.environ["DATABASE_URI"] = parsed._replace(
-        path=worker_db_name_with_slash
-    ).geturl()
-    yield
-
-    if db_created:
-        engines.engine_factory.configure_factory(db_url=db_uri)
-        engine = engines.engine_factory.get_engine()
-        conn = engine.get_connection()
-        if db_type == "postgresql":
-            conn.autocommit = True
-            conn.execute(f"DROP DATABASE IF EXISTS {worker_db_name} WITH (FORCE)")
-        elif db_type == "mysql":
-            conn.cursor().execute(f"DROP DATABASE IF EXISTS {worker_db_name}")
-
-        engine.close_connection(conn)
-        del engine
-        engines.engine_factory.destroy_engine()
 
 
 @pytest.fixture(scope="session")

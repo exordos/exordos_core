@@ -1561,8 +1561,17 @@ def default_pool_builder(
     yield agent.dump_to_simple_view()
 
 
+_worker_db = pytest.StashKey[bool]()
+
+
 @pytest.fixture(scope="session", autouse=True)
-def setup_db_for_worker(worker_id):
+def setup_db_for_worker(worker_id, request):
+    # Pytest registers this fixture once per conftest, even in the same worker.
+    # Only the first registration owns the process-wide engine and its teardown.
+    if _worker_db in request.session.stash:
+        yield
+        return
+    request.session.stash[_worker_db] = True
     db_uri = consts.get_database_uri()
     if not worker_id:
         test_utils.RestServiceTestCase.init_engine()
