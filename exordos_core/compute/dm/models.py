@@ -271,9 +271,9 @@ class NodeSet(
     @staticmethod
     def validate_network_input(value):
         if "default_network" in value:
-            from exordos_core.network.node_creation import validate_default_network
+            from exordos_core.network import node_creation
 
-            validate_default_network(value["default_network"], template=True)
+            node_creation.validate_default_network(value["default_network"], template=True)
 
     def _validate_default_network(self):
         if self.default_network is not None:
@@ -295,9 +295,9 @@ class NodeSet(
         return {i.uuid: i.private_key for i in enc_keys}
 
     def delete(self, session=None):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             for node in Node.objects.get_all(
                 filters={"node_set": dm_filters.EQ(self.uuid)}, session=current
             ):
@@ -341,9 +341,9 @@ class Node(
     @staticmethod
     def validate_network_input(value):
         if "default_network" in value:
-            from exordos_core.network.node_creation import validate_default_network
+            from exordos_core.network import node_creation
 
-            validate_default_network(value["default_network"])
+            node_creation.validate_default_network(value["default_network"])
 
     @property
     def default_network(self):
@@ -355,9 +355,9 @@ class Node(
 
     @classmethod
     def project_observations(cls, nodes, session=None):
-        from exordos_core.network.views import project_nodes
+        from exordos_core.network import views
 
-        return project_nodes(nodes, session=session)
+        return views.project_nodes(nodes, session=session)
 
     def volumes(self) -> tp.Collection[Volume]:
         """Return the list of volumes for this node."""
@@ -407,18 +407,18 @@ class Node(
         self._validate_default_network()
         if self.node_type != "VM":
             return self._insert_node(session=session)
-        from exordos_core.network.contracts import atomic_session
-        from exordos_core.network.node_creation import create_default_port
+        from exordos_core.network import contracts
+        from exordos_core.network import node_creation
 
         request = self.properties.get_value("default_network")
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             project_id = self.project_id
             if self.node_set is not None and self.project_id == nc.NODE_SET_PROJECT:
                 project_id = NodeSet.objects.get_one(
                     filters={"uuid": dm_filters.EQ(self.node_set)}, session=s
                 ).project_id
             self._insert_node(session=s)
-            create_default_port(self, request, project_id, s)
+            node_creation.create_default_port(self, request, project_id, s)
 
     def update(self, session=None, force=False):
         self.__dict__.pop("_default_network_view", None)
@@ -456,9 +456,9 @@ class Node(
         return enc_key.private_key
 
     def delete(self, session=None):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             for key in ua_models.NodeEncryptionKey.objects.get_all(
                 filters={"uuid": dm_filters.EQ(self.uuid)}, session=current
             ):
@@ -682,22 +682,19 @@ class Network(
         if not nc.is_overlay(self.driver_spec):
             return super().insert(session=session)
         self.validate_overlay_spec(self.driver_spec)
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             result = super().insert(session=s)
             self.reconcile_driver_state(session=s, validate_underlay=True)
             return result
 
     def reconcile_driver_state(self, session=None, validate_underlay=False):
-        from exordos_core.network.contracts import atomic_session
-        from exordos_core.network.driver.evpn import CONF
+        from exordos_core.network import contracts
+        from exordos_core.network.driver import evpn
         from exordos_core.network.driver.evpn import LOG as evpn_log
-        from exordos_core.network.driver.evpn import VXLAN_OVERHEAD
-        from exordos_core.network.driver.evpn import EvpnVniExhausted
-        from exordos_core.network.driver.evpn import effective_underlay_mtu
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             # Serialize all VNI allocations, including the empty table case.
             s.execute("SELECT pg_advisory_xact_lock(1163415635, 1)")
             stored = Network.objects.get_one(
@@ -713,21 +710,21 @@ class Network(
                     (
                         v
                         for v in range(
-                            CONF.evpn.vni_range_start, CONF.evpn.vni_range_end + 1
+                            evpn.CONF.evpn.vni_range_start, evpn.CONF.evpn.vni_range_end + 1
                         )
                         if v not in used
                     ),
                     None,
                 )
                 if vni is None:
-                    raise EvpnVniExhausted(
-                        start=CONF.evpn.vni_range_start, end=CONF.evpn.vni_range_end
+                    raise evpn.EvpnVniExhausted(
+                        start=evpn.CONF.evpn.vni_range_start, end=evpn.CONF.evpn.vni_range_end
                     )
                 state["vni"] = vni
-                state["rt"] = "%d:%d" % (CONF.evpn.as_number, vni)
-            underlay_mtu = effective_underlay_mtu(session=s)
+                state["rt"] = "%d:%d" % (evpn.CONF.evpn.as_number, vni)
+            underlay_mtu = evpn.effective_underlay_mtu(session=s)
             max_overlay = min(
-                max(nc.OVERLAY_MTU_RANGE[0], underlay_mtu - VXLAN_OVERHEAD),
+                max(nc.OVERLAY_MTU_RANGE[0], underlay_mtu - evpn.VXLAN_OVERHEAD),
                 nc.OVERLAY_MTU_RANGE[1],
             )
             requested_mtu = self.driver_spec.get("mtu")
@@ -741,7 +738,7 @@ class Network(
                                 requested_mtu,
                                 max_overlay,
                                 underlay_mtu,
-                                VXLAN_OVERHEAD,
+                                evpn.VXLAN_OVERHEAD,
                             )
                         )
                     evpn_log.warning(
@@ -789,9 +786,9 @@ class Network(
                 )
             return super().update(session=session, force=force)
         self.validate_overlay_spec(self.driver_spec)
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             s.execute("SELECT pg_advisory_xact_lock(1163415635, 1)")
             stored = Network.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.uuid)}, session=s, locked=True
@@ -816,10 +813,10 @@ class Network(
     )
 
     def delete(self, session=None, **kwargs):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
         from exordos_core.user_api.network.dm import models as catalog
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             subnets = Subnet.objects.get_all(
                 filters={"network": dm_filters.EQ(self.uuid)}, session=s
             )
@@ -874,6 +871,8 @@ class Subnet(
 ):
     __tablename__ = "compute_subnets"
     __jsonfields__ = ["dns_servers", "routers"]
+
+    connection = properties.property(types.AllowNone(types.UUID()), default=None)
 
     network = properties.property(types.UUID())
     cidr = properties.property(
@@ -932,10 +931,12 @@ class Subnet(
     default_floating_pool = properties.property(types.Boolean(), default=False)
 
     def insert(self, session=None):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
         from exordos_core.user_api.network.dm import models as net_models
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
+            if self.connection is not None:
+                raise ex_exceptions.ValidateException(err="Cloud connections require multicloud")
             net_models.validate_reference(
                 self.project_id, Network, self.network, "network", session=current
             )
@@ -949,9 +950,9 @@ class Subnet(
             return super().insert(session=current)
 
     def update(self, session=None, force=False):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             Network.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.network)},
                 session=current,
@@ -960,7 +961,7 @@ class Subnet(
             stored = Subnet.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.uuid)}, session=current, locked=True
             )
-            for field in ("network", "cidr", "ip_range", "project_id"):
+            for field in ("network", "cidr", "ip_range", "project_id", "connection"):
                 before, after = getattr(stored, field), getattr(self, field)
                 if str(getattr(before, "uuid", before)) != str(
                     getattr(after, "uuid", after)
@@ -1073,10 +1074,10 @@ class Subnet(
             )
 
     def delete(self, session=None, **kwargs):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
         from exordos_core.user_api.network.dm import models as net_models
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             # Same as Network: name what is in the way.
             ports = Port.objects.get_all(
                 filters={"subnet": dm_filters.EQ(self.uuid)}, session=s
@@ -1186,15 +1187,15 @@ class Port(
 
     @staticmethod
     def validate_input(value, stored=None):
-        from exordos_core.network.contracts import validate_port_input
+        from exordos_core.network import contracts
 
-        validate_port_input(value, stored)
+        contracts.validate_port_input(value, stored)
 
     @classmethod
     def project_observations(cls, ports, session=None):
-        from exordos_core.network.views import project_ports
+        from exordos_core.network import views
 
-        return project_ports(ports, session=session)
+        return views.project_ports(ports, session=session)
 
     subnet = properties.property(types.UUID())
 
@@ -1242,10 +1243,10 @@ class Port(
     owner_node = properties.property(types.AllowNone(types.UUID()), default=None)
 
     def _validate_references(self) -> None:
-        from exordos_core.network.contracts import validate_mac
+        from exordos_core.network import contracts
 
-        validate_mac(self.mac)
-        validate_mac(self.target_mac)
+        contracts.validate_mac(self.mac)
+        contracts.validate_mac(self.target_mac)
         if self.enforce_security_group and not self.is_overlay():
             raise ex_exceptions.ValidateException(
                 err="enforce_security_group requires an overlay network"
@@ -1381,21 +1382,19 @@ class Port(
             )
 
     def insert(self, session=None):
-        from exordos_core.network.contracts import atomic_session
-        from exordos_core.network.contracts import resolve_subnet
+        from exordos_core.network import contracts
         from exordos_core.user_api.network.dm import models as catalog
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             legacy = None
             if self.subnet is None and self._network_selector is None:
-                from exordos_core.network.defaults import ensure_default_subnet
-                from exordos_core.network.defaults import find_legacy_flat_subnet
+                from exordos_core.network import defaults as network_defaults
 
-                legacy = find_legacy_flat_subnet(self.project_id, s)
-                self.subnet = (legacy or ensure_default_subnet(self.project_id, s)).uuid
+                legacy = network_defaults.find_legacy_flat_subnet(self.project_id, s)
+                self.subnet = (legacy or network_defaults.ensure_default_subnet(self.project_id, s)).uuid
             # Node-created ports already carry validated placement/address.
             if self.subnet is None or (self.owner_node is None and legacy is None):
-                subnet = resolve_subnet(
+                subnet = contracts.resolve_subnet(
                     self.project_id,
                     self.subnet,
                     getattr(self, "_network_selector", None),
@@ -1481,9 +1480,9 @@ class Port(
             return result
 
     def update(self, session=None, force=False):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
 
-        with atomic_session(self._get_engine(), session) as s:
+        with contracts.atomic_session(self._get_engine(), session) as s:
             stored = Port.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.uuid)}, session=s, locked=True
             )
@@ -1552,10 +1551,10 @@ class Port(
             return result
 
     def delete(self, session=None, *, owner_node=None):
-        from exordos_core.network.contracts import atomic_session
+        from exordos_core.network import contracts
         from exordos_core.user_api.network.dm import models as catalog
 
-        with atomic_session(self._get_engine(), session) as current:
+        with contracts.atomic_session(self._get_engine(), session) as current:
             stored = Port.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.uuid)}, session=current, locked=True
             )

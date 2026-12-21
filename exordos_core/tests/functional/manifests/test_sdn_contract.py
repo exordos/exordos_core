@@ -4,12 +4,11 @@
 
 import uuid
 
+from gcl_sdk.agents.universal.clients.backend import db
 from gcl_sdk.agents.universal.clients.backend import exceptions as client_exc
-from gcl_sdk.agents.universal.clients.backend.db import DatabaseBackendClient
-from gcl_sdk.agents.universal.clients.backend.db import ModelSpec
 from gcl_sdk.agents.universal.dm import models as ua
-from gcl_sdk.agents.universal.drivers.direct import DirectAgentDriver
-from gcl_sdk.agents.universal.storage.fs import TargetFieldsFileStorage
+from gcl_sdk.agents.universal.drivers import direct
+from gcl_sdk.agents.universal.storage import fs
 import pytest
 from restalchemy.dm import filters
 
@@ -22,7 +21,7 @@ from exordos_core.user_api.network.dm import models as catalog
 
 def core_agent_spec(model, kind):
     field, project = bootstrap._CORE_AGENT_SECTIONS["filters"][kind].split(":", 1)
-    return ModelSpec(model, kind, filters={field: filters.EQ(project)})
+    return db.ModelSpec(model, kind, filters={field: filters.EQ(project)})
 
 
 @pytest.mark.parametrize("explicit_project", [None, str(constants.EM_PROJECT_ID)])
@@ -51,9 +50,9 @@ def test_project_filter_supplies_and_preserves_the_service_project(
     )
     resource.actualize()
     assert resource.target_resource.value == {**value, "uuid": str(resource.uuid)}
-    backend = DatabaseBackendClient(
+    backend = db.DatabaseBackendClient(
         [core_agent_spec(compute.Network, resource.kind)],
-        TargetFieldsFileStorage(str(tmp_path / "target-fields.json")),
+        fs.TargetFieldsFileStorage(str(tmp_path / "target-fields.json")),
     )
     target = resource.target_resource
     request = ua.Resource.from_value(target.value, target.kind, frozenset(target.value))
@@ -139,7 +138,7 @@ def test_two_manifests_preserve_independent_links_and_auto_index(
     base.save()
     base.validate()
     base.install()
-    storage = TargetFieldsFileStorage(str(tmp_path / "target-fields.json"))
+    storage = fs.TargetFieldsFileStorage(str(tmp_path / "target-fields.json"))
     specs = [
         core_agent_spec(model, kind)
         for model, kind in (
@@ -153,9 +152,9 @@ def test_two_manifests_preserve_independent_links_and_auto_index(
             (catalog.Address, "em_core_network_catalog_addresses"),
         )
     ]
-    backend = DatabaseBackendClient(specs, storage)
+    backend = db.DatabaseBackendClient(specs, storage)
 
-    class Driver(DirectAgentDriver):
+    class Driver(direct.DirectAgentDriver):
         def get_capabilities(self):
             return list(backend._model_spec_map)
 
@@ -289,7 +288,7 @@ def test_two_manifests_preserve_independent_links_and_auto_index(
 
 
 def test_shipped_sdn_example_validates(user_api):
-    from pathlib import Path
+    import pathlib
 
     import yaml
 
@@ -297,7 +296,7 @@ def test_shipped_sdn_example_validates(user_api):
     core.save()
     core.install()
     path = (
-        Path(__file__).resolve().parents[4]
+        pathlib.Path(__file__).resolve().parents[4]
         / "exordos/manifests/examples/sdn-networking.yaml"
     )
     manifest = em.Manifest(**yaml.safe_load(path.read_text()))

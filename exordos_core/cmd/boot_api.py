@@ -14,13 +14,13 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-import logging
 import ipaddress
 import json
-import subprocess
-import shlex
+import logging
 import os
 import pwd
+import shlex
+import subprocess
 import sys
 
 from gcl_looper.services import bjoern_service

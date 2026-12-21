@@ -29,8 +29,7 @@ from restalchemy.dm import filters as dm_filters
 from restalchemy.storage import exceptions as storage_exc
 
 from exordos_core.common import constants as core_constants
-from exordos_core.common.api.controllers import ObservationResponseMixin
-from exordos_core.common.api.controllers import StoredFieldsQueryMixin
+from exordos_core.common.api import controllers as api_controllers
 from exordos_core.common.dm import networking as networking_types
 from exordos_core.compute import constants as nc
 from exordos_core.compute.dm import models as models
@@ -142,8 +141,8 @@ class VolumesController(
 
 
 class NodesController(
-    ObservationResponseMixin,
-    StoredFieldsQueryMixin,
+    api_controllers.ObservationResponseMixin,
+    api_controllers.StoredFieldsQueryMixin,
     iam_controllers.PolicyBasedController,
     controllers.BaseResourceControllerPaginated,
 ):
@@ -171,18 +170,17 @@ class NodesController(
         # Validate disk spec
         self.model.validate_network_input(kwargs)
         self._enforce_and_override_project_id_in_kwargs("create", kwargs)
-        from exordos_core.network.permissions import gate_default_network
+        from exordos_core.network import permissions
 
-        gate_default_network(
+        permissions.gate_default_network(
             self, kwargs, kwargs.get("project_id", core_constants.ZERO_UUID)
         )
         node = self.model(**kwargs)
         node.disk_spec.validate()
 
-        from exordos_core.network.contracts import atomic_session
-        from exordos_core.network.permissions import gate_allocated_private_address
+        from exordos_core.network import contracts
 
-        with atomic_session(self.model._get_engine()) as session:
+        with contracts.atomic_session(self.model._get_engine()) as session:
             node = super().create(**kwargs)
             request = kwargs.get("default_network") or {}
             if request.get("target_ipv4") is not None and node.node_type == "VM":
@@ -193,7 +191,7 @@ class NodesController(
                     },
                     session=session,
                 )
-                gate_allocated_private_address(self, port, session)
+                permissions.gate_allocated_private_address(self, port, session)
             return node
 
     def update(self, uuid, **kwargs):
@@ -291,9 +289,9 @@ class NodeSetsController(
     def create(self, **kwargs):
         self.model.validate_network_input(kwargs)
         self._enforce_and_override_project_id_in_kwargs("create", kwargs)
-        from exordos_core.network.permissions import gate_default_network
+        from exordos_core.network import permissions
 
-        gate_default_network(
+        permissions.gate_default_network(
             self, kwargs, kwargs.get("project_id", core_constants.ZERO_UUID)
         )
         # Validate disk spec
@@ -305,10 +303,10 @@ class NodeSetsController(
     def update(self, uuid, **kwargs):
         stored = self.get(uuid=uuid)
         self.model.validate_network_input(kwargs)
-        from exordos_core.network.permissions import gate_default_network
+        from exordos_core.network import permissions
 
         if "default_network" in kwargs:
-            gate_default_network(self, kwargs, stored.project_id)
+            permissions.gate_default_network(self, kwargs, stored.project_id)
         kwargs["status"] = nc.NodeStatus.IN_PROGRESS.value
 
         return super().update(uuid, **kwargs)

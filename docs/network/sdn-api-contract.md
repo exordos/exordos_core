@@ -37,6 +37,10 @@ option; an explicit list is used even with DHCP disabled. POST omission means
 `null`; PUT omission preserves the stored value, and explicit `null` restores
 automatic defaults. Responses return the stored lists and omit `null` fields.
 
+The network API defaults to `ovs_evpn` when `driver_spec` is omitted.
+Specify a CIDR on each subnet. Local subnets use this installation's fabric
+without a list of hypervisors.
+
 ## Node creation and attachment
 
 Node and NodeSet use `default_network` to request one primary Port:

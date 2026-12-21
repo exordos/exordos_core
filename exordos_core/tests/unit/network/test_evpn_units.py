@@ -16,9 +16,9 @@
 
 """The fabric's systemd units, as the image installs them."""
 
+import configparser
 import pathlib
 import shlex
-import configparser
 
 UNITS = pathlib.Path(__file__).parents[4] / "etc/evpn"
 

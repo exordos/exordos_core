@@ -494,7 +494,7 @@ def test_address_reuses_without_offline_host_withdrawal_ack(topology):
 
 
 def test_parallel_allocations_have_unique_ip_mac_and_index(topology):
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent import futures
 
     from exordos_core.compute.dm import models as compute
 
@@ -518,7 +518,7 @@ def test_parallel_allocations_have_unique_ip_mac_and_index(topology):
         port.insert()
         return port.index, str(port.ipv4), port.mac
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with futures.ThreadPoolExecutor(max_workers=4) as pool:
         allocated = list(pool.map(allocate, range(8)))
     assert sorted(p[0] for p in allocated) == list(range(8))
     assert len({p[1] for p in allocated}) == len({p[2] for p in allocated}) == 8
@@ -582,11 +582,11 @@ def test_private_address_and_mac_reuse_without_offline_host_ack(topology):
     driver = evpn.OvsEvpnNetworkDriver(
         compute.Network.objects.get_one(filters={"uuid": filters.EQ(network["uuid"])})
     )
-    from unittest.mock import patch
+    from unittest import mock
 
     with (
-        patch.object(driver, "_collect_host_nfs"),
-        patch.object(driver, "_collect_host"),
+        mock.patch.object(driver, "_collect_host_nfs"),
+        mock.patch.object(driver, "_collect_host"),
     ):
         driver.delete_port(compute.Port.restore_from_simple_view(**port))
     assert (
@@ -674,31 +674,30 @@ def test_nodeset_rejects_null_or_mixed_legacy_networking(topology, value):
 def test_declarative_reapply_preserves_generated_and_independent_fields(
     topology, tmp_path
 ):
-    from gcl_sdk.agents.universal.clients.backend.db import DatabaseBackendClient
-    from gcl_sdk.agents.universal.clients.backend.db import ModelSpec
+    from gcl_sdk.agents.universal.clients.backend import db
     from gcl_sdk.agents.universal.dm import models as ua
-    from gcl_sdk.agents.universal.storage.fs import TargetFieldsFileStorage
+    from gcl_sdk.agents.universal.storage import fs
     from restalchemy.dm import filters
 
     from exordos_core.compute.dm import models as compute
     from exordos_core.user_api.network.dm import models as catalog
 
     client, network, subnet = topology
-    storage = TargetFieldsFileStorage(str(tmp_path / "targets.json"))
-    backend = DatabaseBackendClient(
+    storage = fs.TargetFieldsFileStorage(str(tmp_path / "targets.json"))
+    backend = db.DatabaseBackendClient(
         [
-            ModelSpec(
+            db.ModelSpec(
                 compute.Node,
                 "node",
                 filters={},
             ),
-            ModelSpec(
+            db.ModelSpec(
                 compute.Port,
                 "port",
                 filters={},
             ),
-            ModelSpec(compute.Network, "network", filters={}),
-            ModelSpec(catalog.NetworkFunction, "nf", filters={}),
+            db.ModelSpec(compute.Network, "network", filters={}),
+            db.ModelSpec(catalog.NetworkFunction, "nf", filters={}),
         ],
         storage,
     )
@@ -858,7 +857,7 @@ def test_networking_failure_rolls_back_node_and_ports(topology, monkeypatch):
 
 
 def test_parallel_overlapping_subnets_do_not_both_succeed(topology):
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent import futures
 
     import netaddr
 
@@ -882,7 +881,7 @@ def test_parallel_overlapping_subnets_do_not_both_succeed(topology):
         except core_exc.ValidateException:
             return False
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with futures.ThreadPoolExecutor(max_workers=2) as pool:
         result = list(pool.map(insert, range(2)))
     assert sorted(result) == [False, True]
 
@@ -1155,12 +1154,12 @@ def test_database_rejects_floating_collision_between_subnets(topology):
 def test_two_nic_targets_keep_secondary_fip_and_advertise_one_default(topology):
     import socket
 
-    from gcl_sdk.agents.universal.drivers import evpn_nf
     from gcl_sdk.agents.universal.drivers import evpn as dp_models
+    from gcl_sdk.agents.universal.drivers import evpn_nf
     from restalchemy.dm import filters
 
     from exordos_core.compute.dm import models as compute
-    from exordos_core.tests.functional.restapi.network.test_default_network import pool
+    from exordos_core.tests.functional.restapi.network import test_default_network
 
     client, network, subnet = topology
     node = create(
@@ -1181,7 +1180,7 @@ def test_two_nic_targets_keep_secondary_fip_and_advertise_one_default(topology):
         )
         for _ in range(2)
     ]
-    public = pool(client)
+    public = test_default_network.pool(client)
     address = create(
         client,
         ("network", "catalog", "addresses"),

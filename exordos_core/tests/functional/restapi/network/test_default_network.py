@@ -3,7 +3,7 @@
 # you may not use this file except in compliance with the License.
 # You may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent import futures
 import json
 import uuid
 
@@ -16,14 +16,7 @@ from exordos_core.common import config
 from exordos_core.compute import constants as nc
 from exordos_core.compute.dm import models as compute
 from exordos_core.compute.node_set.dm import models as node_set_models
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import (
-    collection,
-)
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import create
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import (
-    node_ports,
-)
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import resource
+from exordos_core.tests.functional.restapi.network import test_sdn_contract_api
 from exordos_core.user_api.iam.dm import models as iam
 from exordos_core.user_api.network.dm import models as catalog
 
@@ -35,7 +28,7 @@ def client(user_api_client, auth_user_admin, user_api):
 
 
 def guest(client, project_id, **kwargs):
-    return create(
+    return test_sdn_contract_api.create(
         client,
         ("compute", "nodes"),
         project_id=str(project_id),
@@ -47,13 +40,13 @@ def guest(client, project_id, **kwargs):
 
 
 def pool(client, cidr="198.51.100.0/28", **kwargs):
-    network = create(
+    network = test_sdn_contract_api.create(
         client,
         ("network", "networks"),
         driver_spec={"driver": "ovs_evpn"},
         access="public",
     )
-    return create(
+    return test_sdn_contract_api.create(
         client,
         ("network", "subnets"),
         network=network["uuid"],
@@ -68,7 +61,7 @@ def test_node_exposes_primary_network_without_reverse_ports(client):
     node = guest(client, uuid.uuid4())
     assert "ports" not in node
     ports = client.get(
-        collection(client, "network", "ports"), params={"node": node["uuid"]}
+        test_sdn_contract_api.collection(client, "network", "ports"), params={"node": node["uuid"]}
     ).json()
     assert len(ports) == 1
     assert node["default_network"]["port"] == ports[0]["uuid"]
@@ -83,7 +76,7 @@ def test_node_reports_automatic_fip_in_default_network(client):
     )
     assert str(address.subnet) == public["uuid"]
     assert node["default_network"]["floating_ip"] == str(address.address)
-    response = client.get(resource(client, "compute", "nodes", node["uuid"])).json()
+    response = client.get(test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"])).json()
     assert response["default_network"] == node["default_network"]
     stored = compute.Node.objects.get_one(filters={"uuid": filters.EQ(node["uuid"])})
     compute.Node.project_observations([stored])
@@ -97,15 +90,15 @@ def test_node_reports_automatic_fip_in_default_network(client):
 def test_node_fip_tracks_independent_address_binding_and_deletion(client, published):
     public = pool(client)
     node = guest(client, uuid.uuid4())
-    node_url = resource(client, "compute", "nodes", node["uuid"])
-    address = create(
+    node_url = test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"])
+    address = test_sdn_contract_api.create(
         client,
         ("network", "catalog", "addresses"),
         project_id=node["project_id"],
         kind="floating",
         subnet=public["uuid"],
     )
-    address_url = resource(client, "network", "catalog", "addresses", address["uuid"])
+    address_url = test_sdn_contract_api.resource(client, "network", "catalog", "addresses", address["uuid"])
     for _ in range(2):
         client.put(address_url, json={"port": node["default_network"]["port"]})
         assert client.get(node_url).json()["default_network"] == {
@@ -127,13 +120,13 @@ def test_node_fip_tracks_independent_address_binding_and_deletion(client, publis
 def test_secondary_fip_is_not_the_node_default_fip(client):
     public = pool(client)
     node = guest(client, uuid.uuid4())
-    secondary = create(
+    secondary = test_sdn_contract_api.create(
         client,
         ("network", "ports"),
         project_id=node["project_id"],
         node=node["uuid"],
     )
-    create(
+    test_sdn_contract_api.create(
         client,
         ("network", "catalog", "addresses"),
         project_id=node["project_id"],
@@ -141,7 +134,7 @@ def test_secondary_fip_is_not_the_node_default_fip(client):
         subnet=public["uuid"],
         port=secondary["uuid"],
     )
-    response = client.get(resource(client, "compute", "nodes", node["uuid"])).json()
+    response = client.get(test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"])).json()
     assert response["default_network"] == node["default_network"]
 
 
@@ -158,7 +151,7 @@ def test_hw_node_does_not_report_an_unallocated_fip(client, automatic):
         },
     )
     assert "floating_ip" not in node["default_network"]
-    response = client.get(resource(client, "compute", "nodes", node["uuid"])).json()
+    response = client.get(test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"])).json()
     assert "floating_ip" not in response["default_network"]
 
 
@@ -169,17 +162,17 @@ def test_node_and_port_share_lazy_default_without_iam_project(client):
         is None
     )
     node = guest(client, project_id)
-    assert len(node_ports(client, node)) == 1
-    port = node_ports(client, node)[0]
+    assert len(test_sdn_contract_api.node_ports(client, node)) == 1
+    port = test_sdn_contract_api.node_ports(client, node)[0]
     assert node["default_network"]["ipv4"] == port["ipv4"] == "10.128.0.2"
     assert port["index"] == 0
     network = client.get(
-        resource(client, "network", "networks", port["network"])
+        test_sdn_contract_api.resource(client, "network", "networks", port["network"])
     ).json()
     assert network["is_default"] is True
-    subnet = client.get(resource(client, "network", "subnets", port["subnet"])).json()
+    subnet = client.get(test_sdn_contract_api.resource(client, "network", "subnets", port["subnet"])).json()
     assert subnet["cidr"] == "10.128.0.0/20"
-    second = create(client, ("network", "ports"), project_id=str(project_id))
+    second = test_sdn_contract_api.create(client, ("network", "ports"), project_id=str(project_id))
     assert second["network"] == port["network"]
     assert second["ipv4"] == "10.128.0.3"
     assert (
@@ -191,7 +184,7 @@ def test_node_and_port_share_lazy_default_without_iam_project(client):
 def test_empty_template_creates_no_network_resources(client):
     project_id = uuid.uuid4()
     node = guest(client, project_id, default_network={})
-    assert node_ports(client, node) == [] and node["default_network"] == {}
+    assert test_sdn_contract_api.node_ports(client, node) == [] and node["default_network"] == {}
     assert (
         compute.Network.objects.get_all(filters={"project_id": filters.EQ(project_id)})
         == []
@@ -206,7 +199,7 @@ def test_default_port_only_requires_compute_creation(
     client, user_api_client, auth_test1_user, kind, permission
 ):
     creator = user_api_client(auth_test1_user, permissions=[permission])
-    body = create(
+    body = test_sdn_contract_api.create(
         creator,
         ("compute", kind),
         cores=1,
@@ -220,27 +213,27 @@ def test_default_port_only_requires_compute_creation(
         )
         node = nodeset.gen_nodes(project_id=nc.NODE_SET_PROJECT)[0]
         node.insert()
-        assert len(node_ports(client, node)) == 1
+        assert len(test_sdn_contract_api.node_ports(client, node)) == 1
     else:
-        assert len(node_ports(client, body)) == 1
+        assert len(test_sdn_contract_api.node_ports(client, body)) == 1
     with pytest.raises(exceptions.ForbiddenError):
-        create(creator, ("network", "ports"))
+        test_sdn_contract_api.create(creator, ("network", "ports"))
 
 
 def test_primary_port_network_override_only_requires_node_creation(
     client, user_api_client, auth_test1_user
 ):
-    private = create(
+    private = test_sdn_contract_api.create(
         client, ("network", "networks"), driver_spec={"driver": "ovs_evpn"}
     )
-    create(client, ("network", "subnets"), network=private["uuid"], cidr="10.42.0.0/24")
+    test_sdn_contract_api.create(client, ("network", "subnets"), network=private["uuid"], cidr="10.42.0.0/24")
     creator = user_api_client(auth_test1_user, permissions=["compute.node.create"])
     node = guest(
         creator, uuid.UUID(int=0), default_network={"network": private["uuid"]}
     )
-    assert node_ports(client, node)[0]["network"] == private["uuid"]
+    assert test_sdn_contract_api.node_ports(client, node)[0]["network"] == private["uuid"]
     with pytest.raises(exceptions.ForbiddenError):
-        create(creator, ("network", "ports"), network=private["uuid"])
+        test_sdn_contract_api.create(creator, ("network", "ports"), network=private["uuid"])
 
 
 def test_automatic_fip_still_requires_address_creation(
@@ -260,19 +253,19 @@ def test_automatic_fip_still_requires_address_creation(
     node = guest(
         with_address, uuid.UUID(int=0), default_network={"auto_floating_ip": True}
     )
-    assert len(node_ports(client, node)) == 1
+    assert len(test_sdn_contract_api.node_ports(client, node)) == 1
 
 
 def test_default_is_independent_of_display_name(client):
     project_id = uuid.uuid4()
-    other = create(
+    other = test_sdn_contract_api.create(
         client,
         ("network", "networks"),
         project_id=str(project_id),
         name="default",
         driver_spec={"driver": "ovs_evpn"},
     )
-    port = create(client, ("network", "ports"), project_id=str(project_id))
+    port = test_sdn_contract_api.create(client, ("network", "ports"), project_id=str(project_id))
     assert port["network"] != other["uuid"]
 
 
@@ -312,9 +305,9 @@ def test_legacy_project_reuses_flat_for_node_and_standalone_port(client, templat
         project_id,
         **({"default_network": template} if template is not None else {}),
     )
-    port = create(client, ("network", "ports"), project_id=str(project_id))
+    port = test_sdn_contract_api.create(client, ("network", "ports"), project_id=str(project_id))
     assert (
-        node_ports(client, node)[0]["subnet"] == port["subnet"] == str(previous.subnet)
+        test_sdn_contract_api.node_ports(client, node)[0]["subnet"] == port["subnet"] == str(previous.subnet)
     )
     assert node["default_network"]["ipv4"] == "10.20.0.3"
     assert "legacy_flat_placement" not in port
@@ -332,7 +325,7 @@ def test_legacy_project_reuses_flat_for_node_and_standalone_port(client, templat
     try:
         assert (
             client.put(
-                resource(client, "network", "ports", port["uuid"]),
+                test_sdn_contract_api.resource(client, "network", "ports", port["uuid"]),
                 json={"name": "retained"},
             ).status_code
             == 200
@@ -346,7 +339,7 @@ def test_legacy_default_does_not_bypass_node_ownership(client):
     legacy_flat_port(project_id)
     foreign = guest(client, uuid.uuid4(), default_network={})
     with pytest.raises(exceptions.BadRequestError):
-        create(
+        test_sdn_contract_api.create(
             client,
             ("network", "ports"),
             project_id=str(project_id),
@@ -367,7 +360,7 @@ def test_implicit_foreign_flat_ip_requires_explicit_address_permission(
 
     def allocate(caller):
         if standalone:
-            return create(
+            return test_sdn_contract_api.create(
                 caller,
                 ("network", "ports"),
                 project_id=str(project_id),
@@ -384,7 +377,7 @@ def test_implicit_foreign_flat_ip_requires_explicit_address_permission(
     )
     created = allocate(pinner)
     assert (
-        created["ipv4"] if standalone else node_ports(client, created)[0]["ipv4"]
+        created["ipv4"] if standalone else test_sdn_contract_api.node_ports(client, created)[0]["ipv4"]
     ) == "10.20.0.50"
 
 
@@ -404,7 +397,7 @@ def test_fip_private_ip_uses_owned_sdn_without_foreign_flat_permission(
         project_id,
         default_network={"target_ipv4": "10.128.0.50", "auto_floating_ip": True},
     )
-    assert node_ports(client, node)[0]["ipv4"] == "10.128.0.50"
+    assert test_sdn_contract_api.node_ports(client, node)[0]["ipv4"] == "10.128.0.50"
 
 
 @pytest.mark.parametrize("standalone", [False, True])
@@ -425,14 +418,14 @@ def test_concurrent_first_flat_port_cannot_bypass_address_permission(
         original(*args, **kwargs)
         if not seeded:
             # A legacy reconciler commits the project's first flat port after preflight.
-            with ThreadPoolExecutor(max_workers=1) as worker:
+            with futures.ThreadPoolExecutor(max_workers=1) as worker:
                 seeded.append(worker.submit(legacy_flat_port, project_id).result())
 
     monkeypatch.setattr(permissions, "gate_explicit_address", interleave)
     identifier = uuid.uuid4()
     with pytest.raises(exceptions.ForbiddenError):
         if standalone:
-            create(
+            test_sdn_contract_api.create(
                 creator,
                 ("network", "ports"),
                 uuid=str(identifier),
@@ -464,7 +457,7 @@ def test_legacy_mode_disabled_uses_sdn_even_with_flat_ports(client):
     config.CONF.set_override("legacy_flat_default", False, group="network")
     try:
         node = guest(client, project_id)
-        assert node_ports(client, node)[0]["subnet"] != str(previous.subnet)
+        assert test_sdn_contract_api.node_ports(client, node)[0]["subnet"] != str(previous.subnet)
         assert node["default_network"]["ipv4"] == "10.128.0.2"
     finally:
         config.CONF.clear_override("legacy_flat_default", group="network")
@@ -480,7 +473,7 @@ def test_legacy_ports_in_another_project_do_not_change_default(client):
 def test_legacy_nodeset_new_replica_stays_on_flat(client, template):
     project_id = uuid.uuid4()
     previous = legacy_flat_port(project_id)
-    body = create(
+    body = test_sdn_contract_api.create(
         client,
         ("compute", "sets"),
         project_id=str(project_id),
@@ -495,7 +488,7 @@ def test_legacy_nodeset_new_replica_stays_on_flat(client, template):
     )
     node = nodeset.gen_nodes(project_id=nc.NODE_SET_PROJECT)[0]
     node.insert()
-    assert node_ports(client, node)[0]["subnet"] == str(previous.subnet)
+    assert test_sdn_contract_api.node_ports(client, node)[0]["subnet"] == str(previous.subnet)
 
 
 @pytest.mark.parametrize("automatic_pool", [True, False])
@@ -514,7 +507,7 @@ def test_fip_without_private_selector_bypasses_flat_compatibility(
             **({} if automatic_pool else {"floating_network": public["network"]}),
         },
     )
-    port = node_ports(client, node)[0]
+    port = test_sdn_contract_api.node_ports(client, node)[0]
     network = compute.Network.objects.get_one(
         filters={"uuid": filters.EQ(port["network"])}
     )
@@ -533,7 +526,7 @@ def test_disabled_automatic_fip_preserves_flat_placement(client):
     project_id = uuid.uuid4()
     previous = legacy_flat_port(project_id)
     node = guest(client, project_id, default_network={"auto_floating_ip": False})
-    assert node_ports(client, node)[0]["subnet"] == str(previous.subnet)
+    assert test_sdn_contract_api.node_ports(client, node)[0]["subnet"] == str(previous.subnet)
     assert "floating_ip" not in node["default_network"]
     assert (
         catalog.Address.objects.get_all(filters={"project_id": filters.EQ(project_id)})
@@ -544,13 +537,13 @@ def test_disabled_automatic_fip_preserves_flat_placement(client):
 def test_explicit_placement_overrides_flat_compatibility(client):
     project_id = uuid.uuid4()
     legacy_flat_port(project_id)
-    network = create(
+    network = test_sdn_contract_api.create(
         client,
         ("network", "networks"),
         project_id=str(project_id),
         driver_spec={"driver": "ovs_evpn"},
     )
-    create(
+    test_sdn_contract_api.create(
         client,
         ("network", "subnets"),
         project_id=str(project_id),
@@ -569,7 +562,7 @@ def test_empty_template_suppresses_port_when_flat_compatibility_is_disabled(clie
     config.CONF.set_override("legacy_flat_default", False, group="network")
     try:
         node = guest(client, project_id, default_network={})
-        assert node_ports(client, node) == []
+        assert test_sdn_contract_api.node_ports(client, node) == []
         assert (
             compute.Network.objects.get_all(
                 filters={"project_id": filters.EQ(project_id)}
@@ -584,7 +577,7 @@ def test_empty_template_suppresses_port_when_flat_compatibility_is_disabled(clie
 @pytest.mark.parametrize("value", [None, [], [{"port": {}}]])
 def test_networking_is_no_longer_a_creation_field(client, path, value):
     with pytest.raises(exceptions.BadRequestError):
-        create(
+        test_sdn_contract_api.create(
             client,
             ("compute", path),
             cores=1,
@@ -649,10 +642,10 @@ def test_bootstrap_manual_ports_do_not_get_an_extra_autoport(client, monkeypatch
     }
     defaults.add_core_set(spec)
     node = compute.Node.objects.get_one(filters={"uuid": filters.EQ(node_uuid)})
-    assert len(node_ports(client, node)) == 1
-    assert node_ports(client, node)[0]["index"] == 0
-    assert node_ports(client, node)[0]["ipv4"] == "10.20.0.2"
-    assert node_ports(client, node)[0]["subnet"] == str(subnet.uuid)
+    assert len(test_sdn_contract_api.node_ports(client, node)) == 1
+    assert test_sdn_contract_api.node_ports(client, node)[0]["index"] == 0
+    assert test_sdn_contract_api.node_ports(client, node)[0]["ipv4"] == "10.20.0.2"
+    assert test_sdn_contract_api.node_ports(client, node)[0]["subnet"] == str(subnet.uuid)
 
 
 def test_explicit_missing_network_does_not_create_default(client):
@@ -697,7 +690,7 @@ def test_invalid_template_is_rejected_before_creation(client, value, kind):
         if kind == "nodes":
             guest(client, project_id, default_network=value)
         else:
-            create(
+            test_sdn_contract_api.create(
                 client,
                 ("compute", "sets"),
                 project_id=str(project_id),
@@ -719,8 +712,8 @@ def test_automatic_fip_uses_marked_default_pool(client):
     project_id = uuid.uuid4()
     node = guest(client, project_id, default_network={"auto_floating_ip": True})
     addresses = client.get(
-        collection(client, "network", "catalog", "addresses"),
-        params={"port": node_ports(client, node)[0]["uuid"]},
+        test_sdn_contract_api.collection(client, "network", "catalog", "addresses"),
+        params={"port": test_sdn_contract_api.node_ports(client, node)[0]["uuid"]},
     ).json()
     assert len(addresses) == 1
     assert addresses[0]["subnet"] == preferred["uuid"]
@@ -731,16 +724,16 @@ def test_automatic_fip_uses_only_available_pool(client):
     available = pool(client)
     node = guest(client, uuid.uuid4(), default_network={"auto_floating_ip": True})
     address = catalog.Address.objects.get_one(
-        filters={"port": filters.EQ(node_ports(client, node)[0]["uuid"])}
+        filters={"port": filters.EQ(test_sdn_contract_api.node_ports(client, node)[0]["uuid"])}
     )
     assert str(address.subnet) == available["uuid"]
 
 
 def test_marked_inaccessible_pool_is_not_used(client):
-    private = create(
+    private = test_sdn_contract_api.create(
         client, ("network", "networks"), driver_spec={"driver": "ovs_evpn"}
     )
-    create(
+    test_sdn_contract_api.create(
         client,
         ("network", "subnets"),
         network=private["uuid"],
@@ -752,14 +745,14 @@ def test_marked_inaccessible_pool_is_not_used(client):
     available = pool(client)
     node = guest(client, uuid.uuid4(), default_network={"auto_floating_ip": True})
     address = catalog.Address.objects.get_one(
-        filters={"port": filters.EQ(node_ports(client, node)[0]["uuid"])}
+        filters={"port": filters.EQ(test_sdn_contract_api.node_ports(client, node)[0]["uuid"])}
     )
     assert str(address.subnet) == available["uuid"]
 
 
 def test_exhausted_fip_pool_rolls_back_private_resources(client):
     public = pool(client, ip_range="198.51.100.2-198.51.100.2")
-    create(
+    test_sdn_contract_api.create(
         client,
         ("network", "catalog", "addresses"),
         kind="floating",
@@ -781,19 +774,19 @@ def test_default_floating_pool_requires_operator_permission(
     tenant = user_api_client(auth_test1_user, permissions=["network.subnet.update"])
     with pytest.raises(exceptions.ForbiddenError):
         tenant.put(
-            resource(tenant, "network", "subnets", public["uuid"]),
+            test_sdn_contract_api.resource(tenant, "network", "subnets", public["uuid"]),
             json={"default_floating_pool": True},
         )
     assert (
         client.put(
-            resource(client, "network", "subnets", public["uuid"]),
+            test_sdn_contract_api.resource(client, "network", "subnets", public["uuid"]),
             json={"default_floating_pool": True},
         ).json()["default_floating_pool"]
         is True
     )
     with pytest.raises(exceptions.ForbiddenError):
         tenant.put(
-            resource(tenant, "network", "subnets", public["uuid"]),
+            test_sdn_contract_api.resource(tenant, "network", "subnets", public["uuid"]),
             json={"default_floating_pool": False},
         )
 
@@ -810,14 +803,14 @@ def test_only_one_marked_pool_per_owner_project(client):
 def test_node_template_updates_without_changing_existing_networking(client, template):
     project = uuid.uuid4()
     node = guest(client, project)
-    ports = node_ports(client, node)
+    ports = test_sdn_contract_api.node_ports(client, node)
     updated = client.put(
-        resource(client, "compute", "nodes", node["uuid"]),
+        test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"]),
         json={"default_network": template},
     ).json()
     stored = compute.Node.objects.get_one(filters={"uuid": filters.EQ(node["uuid"])})
     assert stored.properties.get_value("default_network") == template
-    assert node_ports(client, node) == ports
+    assert test_sdn_contract_api.node_ports(client, node) == ports
     assert updated["default_network"]["port"] == node["default_network"]["port"]
     assert updated["default_network"]["ipv4"] == node["default_network"]["ipv4"]
     assert (
@@ -830,16 +823,16 @@ def test_node_template_updates_without_changing_existing_networking(client, temp
 
 
 def test_removing_last_port_does_not_create_another(client):
-    from exordos_core.network.service import NetworkService
+    from exordos_core.network import service
 
     node = guest(client, uuid.uuid4())
     client.delete(
-        resource(client, "network", "ports", node_ports(client, node)[0]["uuid"])
+        test_sdn_contract_api.resource(client, "network", "ports", test_sdn_contract_api.node_ports(client, node)[0]["uuid"])
     )
     stored = compute.Node.objects.get_one(filters={"uuid": filters.EQ(node["uuid"])})
-    NetworkService()._iteration()
+    service.NetworkService()._iteration()
     compute.Node.project_observations([stored])
-    assert node_ports(client, stored) == [] and stored.default_network == {}
+    assert test_sdn_contract_api.node_ports(client, stored) == [] and stored.default_network == {}
 
 
 @pytest.mark.parametrize("multiple", [False, True])
@@ -864,10 +857,10 @@ def test_missing_or_ambiguous_pool_rolls_back(client, multiple):
 @pytest.mark.parametrize("selector", ["network", "subnet"])
 def test_explicit_network_and_fip_pool(client, selector):
     legacy_flat_port(uuid.UUID(int=0))
-    private = create(
+    private = test_sdn_contract_api.create(
         client, ("network", "networks"), driver_spec={"driver": "ovs_evpn"}
     )
-    subnet = create(
+    subnet = test_sdn_contract_api.create(
         client, ("network", "subnets"), network=private["uuid"], cidr="10.42.0.0/24"
     )
     public = pool(client)
@@ -881,7 +874,7 @@ def test_explicit_network_and_fip_pool(client, selector):
             "floating_network": public["network"],
         },
     )
-    assert node_ports(client, node)[0]["subnet"] == subnet["uuid"]
+    assert test_sdn_contract_api.node_ports(client, node)[0]["subnet"] == subnet["uuid"]
     assert node["default_network"]["ipv4"] == "10.42.0.2"
     address = catalog.Address.objects.get_one(
         filters={"port": filters.EQ(node["default_network"]["port"])}
@@ -898,7 +891,7 @@ def test_explicit_floating_network_does_not_fall_back_to_default_pool(
     if ambiguous:
         public = pool(client, cidr="203.0.113.0/28")
         floating_network = public["network"]
-        create(
+        test_sdn_contract_api.create(
             client,
             ("network", "subnets"),
             network=floating_network,
@@ -930,7 +923,7 @@ def test_nodeset_allocates_distinct_ports_and_fips_in_owner_project(
     public = pool(client, default_floating_pool=True)
     project_id = uuid.uuid4()
     previous = legacy_flat_port(project_id)
-    body = create(
+    body = test_sdn_contract_api.create(
         client,
         ("compute", "sets"),
         project_id=str(project_id),
@@ -978,7 +971,7 @@ def test_concurrent_first_ports_share_one_default_network(client):
         port.insert()
         return port
 
-    with ThreadPoolExecutor(max_workers=4) as workers:
+    with futures.ThreadPoolExecutor(max_workers=4) as workers:
         ports = list(workers.map(insert, range(4)))
     networks = compute.Network.objects.get_all(
         filters={"project_id": filters.EQ(project_id), "is_default": filters.EQ(True)}
@@ -991,7 +984,7 @@ def test_concurrent_first_ports_share_one_default_network(client):
 @pytest.mark.parametrize("template", [None, {}])
 def test_nodeset_preserves_omitted_vs_empty_template(client, template):
     project_id = uuid.uuid4()
-    body = create(
+    body = test_sdn_contract_api.create(
         client,
         ("compute", "sets"),
         project_id=str(project_id),
@@ -1006,11 +999,11 @@ def test_nodeset_preserves_omitted_vs_empty_template(client, template):
     )
     node = nodeset.gen_nodes(project_id=nc.NODE_SET_PROJECT)[0]
     node.insert()
-    assert len(node_ports(client, node)) == (1 if template is None else 0)
+    assert len(test_sdn_contract_api.node_ports(client, node)) == (1 if template is None else 0)
 
 
 def test_nodeset_template_update_only_affects_new_replicas(client):
-    body = create(
+    body = test_sdn_contract_api.create(
         client,
         ("compute", "sets"),
         replicas=1,
@@ -1023,9 +1016,9 @@ def test_nodeset_template_update_only_affects_new_replicas(client):
     )
     original = nodeset.gen_nodes(project_id=nc.NODE_SET_PROJECT)[0]
     original.insert()
-    port_id = node_ports(client, original)[0]["uuid"]
+    port_id = test_sdn_contract_api.node_ports(client, original)[0]["uuid"]
     client.put(
-        resource(client, "compute", "sets", body["uuid"]),
+        test_sdn_contract_api.resource(client, "compute", "sets", body["uuid"]),
         json={"default_network": {}, "replicas": 2},
     )
     nodeset = node_set_models.NodeSet.objects.get_one(
@@ -1035,9 +1028,9 @@ def test_nodeset_template_update_only_affects_new_replicas(client):
         project_id=nc.NODE_SET_PROJECT, node_uuids=[original.uuid]
     )[1]
     fresh.insert()
-    assert node_ports(client, fresh) == []
+    assert test_sdn_contract_api.node_ports(client, fresh) == []
     assert (
-        node_ports(
+        test_sdn_contract_api.node_ports(
             client,
             compute.Node.objects.get_one(filters={"uuid": filters.EQ(original.uuid)}),
         )[0]["uuid"]
@@ -1046,10 +1039,9 @@ def test_nodeset_template_update_only_affects_new_replicas(client):
 
 
 def test_manifest_reapply_does_not_recreate_port_or_fip(client, tmp_path):
-    from gcl_sdk.agents.universal.clients.backend.db import DatabaseBackendClient
-    from gcl_sdk.agents.universal.clients.backend.db import ModelSpec
-    from gcl_sdk.agents.universal.drivers.direct import DirectAgentDriver
-    from gcl_sdk.agents.universal.storage.fs import TargetFieldsFileStorage
+    from gcl_sdk.agents.universal.clients.backend import db
+    from gcl_sdk.agents.universal.drivers import direct
+    from gcl_sdk.agents.universal.storage import fs
 
     from exordos_core.elements.dm import models as em
 
@@ -1082,10 +1074,10 @@ def test_manifest_reapply_does_not_recreate_port_or_fip(client, tmp_path):
         for item in em.element_engine.get_resources()
         if isinstance(item, em.Resource) and item.element.name == "automatic"
     )
-    storage = TargetFieldsFileStorage(str(tmp_path / "target-fields.json"))
-    backend = DatabaseBackendClient(
+    storage = fs.TargetFieldsFileStorage(str(tmp_path / "target-fields.json"))
+    backend = db.DatabaseBackendClient(
         [
-            ModelSpec(
+            db.ModelSpec(
                 compute.Node,
                 item.kind,
                 filters={},
@@ -1094,7 +1086,7 @@ def test_manifest_reapply_does_not_recreate_port_or_fip(client, tmp_path):
         storage,
     )
 
-    class Driver(DirectAgentDriver):
+    class Driver(direct.DirectAgentDriver):
         def get_capabilities(self):
             return [item.kind]
 
@@ -1147,26 +1139,25 @@ def test_interfaces_is_rejected_on_create_and_update(client, kind, value):
         **({"replicas": 1} if kind == "sets" else {}),
     )
     with pytest.raises(exceptions.BadRequestError):
-        create(client, ("compute", kind), **body, interfaces=value)
-    saved = create(client, ("compute", kind), **body)
+        test_sdn_contract_api.create(client, ("compute", kind), **body, interfaces=value)
+    saved = test_sdn_contract_api.create(client, ("compute", kind), **body)
     assert "interfaces" not in saved
     with pytest.raises(exceptions.BadRequestError):
         client.put(
-            resource(client, "compute", kind, saved["uuid"]), json={"interfaces": value}
+            test_sdn_contract_api.resource(client, "compute", kind, saved["uuid"]), json={"interfaces": value}
         )
 
 
 def test_nodeset_replica_template_round_trips_without_changing_its_port(
     client, tmp_path
 ):
-    from gcl_sdk.agents.universal.clients.backend.db import DatabaseBackendClient
-    from gcl_sdk.agents.universal.clients.backend.db import ModelSpec
-    from gcl_sdk.agents.universal.drivers.direct import DirectAgentDriver
-    from gcl_sdk.agents.universal.storage.fs import TargetFieldsFileStorage
+    from gcl_sdk.agents.universal.clients.backend import db
+    from gcl_sdk.agents.universal.drivers import direct
+    from gcl_sdk.agents.universal.storage import fs
 
     pool(client, default_floating_pool=True)
     template = {"auto_floating_ip": True}
-    body = create(
+    body = test_sdn_contract_api.create(
         client,
         ("compute", "sets"),
         project_id=str(uuid.uuid4()),
@@ -1180,10 +1171,10 @@ def test_nodeset_replica_template_round_trips_without_changing_its_port(
         filters={"uuid": filters.EQ(body["uuid"])}
     )
     replica = nodeset.gen_nodes(project_id=nc.NODE_SET_PROJECT)[0]
-    storage = TargetFieldsFileStorage(str(tmp_path / "replica-fields.json"))
-    backend = DatabaseBackendClient(
+    storage = fs.TargetFieldsFileStorage(str(tmp_path / "replica-fields.json"))
+    backend = db.DatabaseBackendClient(
         [
-            ModelSpec(
+            db.ModelSpec(
                 compute.Node,
                 "set_agent_node",
                 filters={},
@@ -1192,7 +1183,7 @@ def test_nodeset_replica_template_round_trips_without_changing_its_port(
         storage,
     )
 
-    class Driver(DirectAgentDriver):
+    class Driver(direct.DirectAgentDriver):
         def get_capabilities(self):
             return ["set_agent_node"]
 
@@ -1203,7 +1194,7 @@ def test_nodeset_replica_template_round_trips_without_changing_its_port(
     saved = compute.Node.objects.get_one(filters={"uuid": filters.EQ(replica.uuid)})
     compute.Node.project_observations([saved])
     original = saved.default_network
-    ports = node_ports(client, saved)
+    ports = test_sdn_contract_api.node_ports(client, saved)
     assert saved.properties.get_value("default_network") == template
     assert "default_network" not in saved.to_ua_resource().value
 
@@ -1218,7 +1209,7 @@ def test_nodeset_replica_template_round_trips_without_changing_its_port(
     compute.Node.project_observations([saved])
     assert saved.default_network["ipv4"] == original["ipv4"]
     assert saved.default_network["floating_ip"] == original["floating_ip"]
-    assert node_ports(client, saved) == ports
+    assert test_sdn_contract_api.node_ports(client, saved) == ports
 
 
 @pytest.mark.parametrize(
@@ -1233,11 +1224,11 @@ def test_observed_network_fields_cannot_be_written_as_a_template(client, field, 
     node = guest(client, uuid.uuid4())
     with pytest.raises(exceptions.BadRequestError):
         client.put(
-            resource(client, "compute", "nodes", node["uuid"]),
+            test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"]),
             json={"default_network": {field: value}},
         )
     assert (
-        client.get(resource(client, "compute", "nodes", node["uuid"])).json()[
+        client.get(test_sdn_contract_api.resource(client, "compute", "nodes", node["uuid"])).json()[
             "default_network"
         ]
         == node["default_network"]

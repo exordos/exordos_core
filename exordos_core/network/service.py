@@ -19,10 +19,9 @@ import logging
 import typing as tp
 
 from gcl_looper.services import basic
+from gcl_sdk.agents.universal.dm import models as ua_models
 from restalchemy.common import contexts
 from restalchemy.dm import filters as dm_filters
-
-from gcl_sdk.agents.universal.dm import models as ua_models
 
 from exordos_core.compute.dm import models
 from exordos_core.network import ipam as net_ipam

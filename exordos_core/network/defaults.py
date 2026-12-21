@@ -96,9 +96,9 @@ def ensure_default_subnet(project_id, session):
         subnet.insert(session=session)
         return subnet
     # Use the same ambiguity rule as explicit network placement.
-    from exordos_core.network.contracts import resolve_subnet
+    from exordos_core.network import contracts
 
-    return resolve_subnet(project_id, network=network.uuid, session=session)
+    return contracts.resolve_subnet(project_id, network=network.uuid, session=session)
 
 
 def resolve_default_floating_subnet(project_id, session=None):

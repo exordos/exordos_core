@@ -19,8 +19,8 @@ from gcl_sdk.agents.universal.api import crypto
 from gcl_sdk.agents.universal.drivers import pool as ua_pool
 from gcl_sdk.agents.universal.status_api import controllers as status_controllers
 from oslo_config import cfg
-from restalchemy.api import controllers
 from restalchemy.api import actions
+from restalchemy.api import controllers
 from restalchemy.api import resources
 from restalchemy.dm import filters as dm_filters
 from restalchemy.storage import exceptions as ra_storage_exceptions

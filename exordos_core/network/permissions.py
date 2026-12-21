@@ -5,7 +5,7 @@
 from gcl_iam import rules
 from restalchemy.dm import filters
 
-from exordos_core.network.contracts import resolve_subnet
+from exordos_core.network import contracts
 
 
 def _ref(value):
@@ -34,21 +34,21 @@ def _require_unmanaged_port(port_uuid):
 
 def gate_port_ownership(controller, value, stored):
     from exordos_core.compute.dm import models
-    from exordos_core.user_api.network.dm.models import validate_reference
+    from exordos_core.user_api.network.dm import models as dm_models
 
     if {"node", "owner_node"} & value.keys():
         _require_unmanaged_node(_ref(stored.node) or stored.owner_node)
     owner = value.get("owner_node")
     if owner is None or str(owner) == str(stored.owner_node):
         return
-    validate_reference(stored.project_id, models.Node, owner, "owner_node")
+    dm_models.validate_reference(stored.project_id, models.Node, owner, "owner_node")
     _require_unmanaged_node(owner)
     controller._enforcer.enforce(rules.Rule("compute", "node", "update"), do_raise=True)
 
 
 def gate_address_ownership(controller, value, stored):
     from exordos_core.compute.dm import models
-    from exordos_core.user_api.network.dm.models import validate_reference
+    from exordos_core.user_api.network.dm import models as dm_models
 
     if {"port", "owner_port"} & value.keys():
         current = stored.port or stored.owner_port
@@ -59,7 +59,7 @@ def gate_address_ownership(controller, value, stored):
     owner = value.get("owner_port")
     if owner is None or str(owner) == str(stored.owner_port):
         return
-    validate_reference(stored.project_id, models.Port, owner, "owner_port")
+    dm_models.validate_reference(stored.project_id, models.Port, owner, "owner_port")
     _require_unmanaged_port(owner)
     enforce_network(controller, "port", "update")
 
@@ -77,7 +77,7 @@ def gate_explicit_address(controller, value, project_id):
     if value.get("network") is None and value.get("subnet") is None:
         # Authorize automatic placement against the allocated subnet before commit.
         return
-    subnet = resolve_subnet(
+    subnet = contracts.resolve_subnet(
         project_id,
         subnet=value.get("subnet"),
         network=value.get("network"),

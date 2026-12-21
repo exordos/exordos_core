@@ -4,7 +4,7 @@
 # a copy at http://www.apache.org/licenses/LICENSE-2.0
 
 import json
-from pathlib import Path
+import pathlib
 import runpy
 import uuid
 
@@ -19,7 +19,7 @@ from exordos_core.compute.dm import models as compute
 @pytest.mark.parametrize("source", [None, "custom-bridge"])
 def test_upgrade_from_master_preserves_flat_entities(user_api, node_type, source):
     step = runpy.run_path(
-        str(Path(__file__).parents[5] / "migrations/0019-network-sdn-9e41c7.py")
+        str(pathlib.Path(__file__).parents[5] / "migrations/0019-network-sdn-9e41c7.py")
     )["migration_step"]
     network, subnet, node, machine, nodeset, pinned_set = [
         str(uuid.uuid4()) for _ in range(6)

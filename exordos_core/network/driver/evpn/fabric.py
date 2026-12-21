@@ -250,9 +250,9 @@ class _HostFabricMixin:
             filters={"kind": dm_filters.In(list(self.OWNED_KINDS))}
         ):
             res = actual.get((target.kind, target.uuid))
-            from exordos_core.network.contracts import applied_by_owner
+            from exordos_core.network import contracts
 
-            if res is not None and not applied_by_owner(
+            if res is not None and not contracts.applied_by_owner(
                 target, res, require_hash=False
             ):
                 res = None

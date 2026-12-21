@@ -6,16 +6,13 @@
 """Expand the network template during Node insertion."""
 
 from exordos_core.common import exceptions
-from exordos_core.network.contracts import resolve_subnet
-from exordos_core.network.contracts import validate_inline_fields
-from exordos_core.network.contracts import validate_port_input
-from exordos_core.network.contracts import validate_uuid
+from exordos_core.network import contracts
 
 
 def validate_default_network(value, template=False):
     if not isinstance(value, dict):
         raise exceptions.ValidateException(err="default_network must be an object")
-    validate_inline_fields(
+    contracts.validate_inline_fields(
         value,
         {
             "network",
@@ -32,7 +29,7 @@ def validate_default_network(value, template=False):
         for key, item in value.items()
         if key not in ("auto_floating_ip", "floating_network")
     }
-    validate_port_input(port)
+    contracts.validate_port_input(port)
     if "port_security" in port and not isinstance(port["port_security"], bool):
         raise exceptions.ValidateException(err="port_security must be a boolean")
     if template and "target_ipv4" in port:
@@ -40,7 +37,7 @@ def validate_default_network(value, template=False):
     if "auto_floating_ip" in value and not isinstance(value["auto_floating_ip"], bool):
         raise exceptions.ValidateException(err="auto_floating_ip must be a boolean")
     if "floating_network" in value:
-        validate_uuid(value["floating_network"], "floating_network")
+        contracts.validate_uuid(value["floating_network"], "floating_network")
         if value.get("auto_floating_ip") is not True:
             raise exceptions.ValidateException(
                 err="floating_network requires auto_floating_ip=true"
@@ -49,12 +46,10 @@ def validate_default_network(value, template=False):
 
 def create_default_port(node, value, project_id, session):
     from exordos_core.compute.dm import models as compute
-    from exordos_core.network.defaults import ensure_default_subnet
-    from exordos_core.network.defaults import find_legacy_flat_subnet
-    from exordos_core.network.defaults import resolve_default_floating_subnet
+    from exordos_core.network import defaults
     from exordos_core.user_api.network.dm import models as catalog
 
-    if value == {} and find_legacy_flat_subnet(project_id, session) is None:
+    if value == {} and defaults.find_legacy_flat_subnet(project_id, session) is None:
         return None
     value = value or {}
     placement = {
@@ -67,10 +62,10 @@ def create_default_port(node, value, project_id, session):
         and "network" not in value
         and "subnet" not in value
     ):
-        placement["subnet"] = str(ensure_default_subnet(project_id, session).uuid)
+        placement["subnet"] = str(defaults.ensure_default_subnet(project_id, session).uuid)
     if "network" in placement or "subnet" in placement:
         placement["subnet"] = str(
-            resolve_subnet(
+            contracts.resolve_subnet(
                 project_id,
                 subnet=placement.get("subnet"),
                 network=placement.get("network"),
@@ -94,7 +89,7 @@ def create_default_port(node, value, project_id, session):
             {"network": value["floating_network"]}
             if "floating_network" in value
             else {
-                "subnet": str(resolve_default_floating_subnet(project_id, session).uuid)
+                "subnet": str(defaults.resolve_default_floating_subnet(project_id, session).uuid)
             }
         )
         address = catalog.Address.restore_from_simple_view(

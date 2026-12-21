@@ -4,9 +4,9 @@
 
 import uuid
 
+from gcl_sdk.infra.dm import models as infra_models
 import pytest
 from restalchemy.storage.sql import engines
-from gcl_sdk.infra.dm import models as infra_models
 
 from exordos_core.compute.dm import models as compute
 from exordos_core.user_api.network.dm import models as catalog
@@ -53,7 +53,8 @@ def test_address_status_checks_owned_current_report_without_sql(
     monkeypatch, condition, expected
 ):
     from gcl_sdk.agents.universal.dm import models as ua
-    from exordos_core.network.views import address_status
+
+    from exordos_core.network import views
 
     port, owner_node, owner = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     address = catalog.Address(
@@ -89,7 +90,7 @@ def test_address_status_checks_owned_current_report_without_sql(
         raise AssertionError("status projection attempted an implicit SQL read")
 
     monkeypatch.setattr(engines.engine_factory, "get_engine", forbidden)
-    assert address_status(address, target, actual, agents) == expected
+    assert views.address_status(address, target, actual, agents) == expected
 
 
 def test_restored_related_port_cast_does_not_load_observations(monkeypatch):

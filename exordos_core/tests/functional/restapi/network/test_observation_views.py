@@ -5,27 +5,20 @@
 import json
 import uuid
 
-from gcl_sdk.agents.universal.clients.backend.db import DatabaseBackendClient, ModelSpec
+from gcl_sdk.agents.universal.clients.backend import db
 from gcl_sdk.agents.universal.dm import models as ua
-from gcl_sdk.agents.universal.storage.fs import TargetFieldsFileStorage
+from gcl_sdk.agents.universal.storage import fs
 import pytest
 from restalchemy.common import contexts
 from restalchemy.dm import filters
 from restalchemy.storage.sql import sessions
 
 from exordos_core.compute.dm import models as compute
-from exordos_core.tests.functional.restapi.network.test_default_network import (
-    client as client,
-    guest,
-    pool,
-)
-from exordos_core.tests.functional.restapi.network.test_sdn_contract_api import (
-    collection,
-    create,
-    node_ports,
-    resource,
-)
+from exordos_core.tests.functional.restapi.network import test_default_network
+from exordos_core.tests.functional.restapi.network import test_sdn_contract_api
 from exordos_core.user_api.network.dm import models as catalog
+
+client = test_default_network.client
 
 
 @pytest.fixture
@@ -45,12 +38,12 @@ def selects(monkeypatch):
 @pytest.mark.parametrize("size", [1, 3])
 def test_batch_views_preserve_outputs_and_use_constant_queries(client, selects, size):
     project = uuid.uuid4()
-    public = pool(client)
+    public = test_default_network.pool(client)
     nodes, ports, addresses, groups = [], [], [], []
     for index in range(size):
-        node = guest(client, project)
-        port = node_ports(client, node)[0]
-        address = create(
+        node = test_default_network.guest(client, project)
+        port = test_sdn_contract_api.node_ports(client, node)[0]
+        address = test_sdn_contract_api.create(
             client,
             ("network", "catalog", "addresses"),
             project_id=str(project),
@@ -58,10 +51,10 @@ def test_batch_views_preserve_outputs_and_use_constant_queries(client, selects, 
             kind="floating",
             port=port["uuid"],
         )
-        group = create(
+        group = test_sdn_contract_api.create(
             client, ("network", "catalog", "security_groups"), project_id=str(project)
         )
-        create(
+        test_sdn_contract_api.create(
             client,
             ("network", "port_security_groups"),
             project_id=str(project),
@@ -73,7 +66,7 @@ def test_batch_views_preserve_outputs_and_use_constant_queries(client, selects, 
             (uuid.UUID(int=20 + index * 2), 443),
             (uuid.UUID(int=19 + index * 2), 22),
         ]:
-            create(
+            test_sdn_contract_api.create(
                 client,
                 ("network", "catalog", "security_group_rules"),
                 uuid=str(rule_id),
@@ -156,24 +149,24 @@ def test_db_backend_projects_crud_and_list_without_changing_requests(
     client, tmp_path, selects
 ):
     project = uuid.uuid4()
-    network = create(
+    network = test_sdn_contract_api.create(
         client,
         ("network", "networks"),
         project_id=str(project),
         driver_spec={"driver": "ovs_evpn"},
     )
-    create(
+    test_sdn_contract_api.create(
         client,
         ("network", "subnets"),
         project_id=str(project),
         network=network["uuid"],
         cidr="10.77.0.0/24",
     )
-    storage = TargetFieldsFileStorage(str(tmp_path / "target-fields.json"))
-    (spec,) = ModelSpec.from_collection(
+    storage = fs.TargetFieldsFileStorage(str(tmp_path / "target-fields.json"))
+    (spec,) = db.ModelSpec.from_collection(
         [(compute.Port, "port")], {"project_id": filters.EQ(str(project))}
     )
-    backend = DatabaseBackendClient([spec], storage)
+    backend = db.DatabaseBackendClient([spec], storage)
     for _ in range(3):
         value = {"uuid": str(uuid.uuid4()), "network": network["uuid"]}
         request = ua.Resource.from_value(value, "port", frozenset(value))
@@ -207,10 +200,10 @@ def test_db_backend_projects_crud_and_list_without_changing_requests(
 
 def test_api_projects_after_pagination_and_keeps_field_permissions(client):
     project = uuid.uuid4()
-    group = create(
+    group = test_sdn_contract_api.create(
         client, ("network", "catalog", "security_groups"), project_id=str(project)
     )
-    create(
+    test_sdn_contract_api.create(
         client,
         ("network", "catalog", "security_group_rules"),
         project_id=str(project),
@@ -218,11 +211,11 @@ def test_api_projects_after_pagination_and_keeps_field_permissions(client):
         direction="egress",
         protocol="icmp",
     )
-    path = collection(client, "network", "catalog", "security_groups")
+    path = test_sdn_contract_api.collection(client, "network", "catalog", "security_groups")
     response = client.get(path, params={"project_id": str(project), "page_limit": 1})
     assert response.json()[0]["rules"] == [{"direction": "egress", "protocol": "icmp"}]
     updated = client.put(
-        resource(client, "network", "catalog", "security_groups", group["uuid"]),
+        test_sdn_contract_api.resource(client, "network", "catalog", "security_groups", group["uuid"]),
         json={"description": "changed"},
     )
     assert updated.json()["rules"] == response.json()[0]["rules"]

@@ -45,11 +45,9 @@ class TestPortApi:
         sg = security_group_factory(
             name="port-sg", rules=[{"direction": "ingress", "protocol": "icmp"}]
         )
-        from exordos_core.tests.functional.restapi.network.test_catalog_api import (
-            _create_sg,
-        )
+        from exordos_core.tests.functional.restapi.network import test_catalog_api
 
-        assert _create_sg(client, url, sg).status_code == 201
+        assert test_catalog_api._create_sg(client, url, sg).status_code == 201
         return sg
 
     def test_create_port_without_config(

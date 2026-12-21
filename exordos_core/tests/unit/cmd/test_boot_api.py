@@ -42,7 +42,7 @@ def test_nonce_store_rejects_a_symlink(tmp_path, monkeypatch):
     directory.symlink_to(destination, target_is_directory=True)
     monkeypatch.setattr(boot_api.packers, "BOOT_NONCES_DIR", str(directory))
     with mock.patch.object(boot_api.os, "fchown") as owner:
-        with pytest.raises(OSError):
+        with pytest.raises(NotADirectoryError):
             boot_api._prepare_nonce_store(None)
     owner.assert_not_called()
     assert stat.S_IMODE(destination.stat().st_mode) == 0o755
@@ -108,7 +108,7 @@ def test_boot_firewall_rejects_unknown_interface_before_mutation():
             mock.patch.object(boot_api.subprocess, "check_output", return_value="[]"),
             mock.patch.object(boot_api.subprocess, "run") as run,
         ):
-            with pytest.raises(ValueError):
+            with pytest.raises(ValueError, match="locally assigned Boot address"):
                 boot_api._prepare_boot_firewall()
         run.assert_not_called()
     finally:

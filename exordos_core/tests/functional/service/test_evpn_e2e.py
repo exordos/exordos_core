@@ -34,8 +34,8 @@ from gcl_sdk.agents.universal.drivers import pool as ua_pool
 from gcl_sdk.infra.dm import models as sdk_models
 import netaddr
 from oslo_config import cfg
+from psycopg import errors
 import pytest
-from psycopg.errors import DivisionByZero
 from restalchemy.common import contexts
 from restalchemy.dm import filters as dm_filters
 from restalchemy.storage import exceptions as ra_storage_exc
@@ -47,7 +47,7 @@ from exordos_core.compute.dm import models
 from exordos_core.network import service
 
 # Importing the driver registers its [evpn] config options.
-from exordos_core.network.driver import evpn as cp_evpn  # noqa: F401
+from exordos_core.network.driver import evpn as cp_evpn
 
 # The agent driver ships in gcl_sdk, which this installation pins to a published
 # release. Until one carries the SDN work a clean environment cannot import
@@ -948,6 +948,7 @@ class _EvpnStand:
         from gcl_sdk.agents.universal.drivers import evpn_nf
         from gcl_sdk.agents.universal.drivers import evpn_proxy
         from gcl_sdk.agents.universal.drivers.evpn import base as dp_base
+
         from exordos_core.user_api.network.dm import models as catalog
 
         network, subnet = self._network()
@@ -1193,7 +1194,7 @@ class TestOvsEvpnE2E(_EvpnStand):
                 failed.get_all.side_effect = lambda **kwargs: session.execute(
                     "SELECT 1 / 0"
                 )
-                with pytest.raises(DivisionByZero):
+                with pytest.raises(errors.DivisionByZero):
                     with sql_utils.savepoint():
                         models.Port.project_observations([port], session=session)
             assert session.execute("SELECT 42 AS answer").fetchone()["answer"] == 42
