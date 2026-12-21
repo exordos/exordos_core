@@ -152,7 +152,7 @@ def project_nodes(nodes, session=None):
     }
     for node in nodes:
         request = node.properties.get_value("default_network")
-        view = dict(request or {})
+        view = {} if "port" in (request or {}) else dict(request or {})
         port = ports.get(node.uuid)
         if port is not None:
             network = networks.get(getattr(port.subnet, "uuid", port.subnet))

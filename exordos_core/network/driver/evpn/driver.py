@@ -383,7 +383,12 @@ class OvsEvpnNetworkDriver(
             node=port.node,
             fips=fips,
             # Anti-spoof, enforced by the agent on br-int.
-            port_security=port.port_security,
+            port_security=(
+                port.port_security
+                or self._network.access == "public"
+                or subnet.shared_pool is True
+                or port.project_id != self._network.project_id
+            ),
             agent_uuid=port.node,
         )
 
