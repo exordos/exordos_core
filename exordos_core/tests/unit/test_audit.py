@@ -31,22 +31,23 @@ from exordos_core.user_api.iam.dm import models as iam
 @pytest.mark.parametrize(
     "module",
     [
-        "compute",
-        "storage",
-        "config",
-        "secret",
-        "vs",
-        "quota",
-        "repo",
-        "elements",
-        "user_api.iam",
-        "user_api.dns",
-        "user_api.network",
-        "user_api.security",
+        "compute.dm.models",
+        "storage.dm.models",
+        "config.dm.models",
+        "secret.dm.models",
+        "vs.dm.models",
+        "quota.dm.models",
+        "repo.dm.models",
+        "elements.dm.models",
+        "user_api.iam.dm.models",
+        "user_api.dns.dm.models",
+        "user_api.network.dm.border",
+        "user_api.network.dm.lb",
+        "user_api.security.dm.models",
     ],
 )
 def test_resource_audit_identity(module):
-    module = importlib.import_module(f"exordos_core.{module}.dm.models")
+    module = importlib.import_module(f"exordos_core.{module}")
     for model in vars(module).values():
         if (
             isinstance(model, type)

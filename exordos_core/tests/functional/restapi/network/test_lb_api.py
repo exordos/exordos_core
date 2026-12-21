@@ -23,7 +23,7 @@ from restalchemy.dm import filters as dm_filters
 
 from exordos_core.common import exceptions as ex_exceptions
 from exordos_core.compute.dm import models as compute_models
-from exordos_core.user_api.network.dm import models as nm
+from exordos_core.user_api.network.dm import lb as lb_api
 
 
 class TestLBApi:
@@ -90,7 +90,7 @@ class TestLBApi:
         output = response.json()
 
         assert self._lb_cmp_shallow(lb, output)
-        assert output["status"] == nm.LBStatus.NEW.value
+        assert output["status"] == lb_api.LBStatus.NEW.value
 
     def test_list_lbs(self, user_api_client, auth_user_admin, lb_factory):
         client = user_api_client(auth_user_admin)
@@ -131,7 +131,7 @@ class TestLBApi:
         output = response.json()
 
         assert self._lb_cmp_shallow(lb, output)
-        assert output["status"] == nm.LBStatus.NEW.value
+        assert output["status"] == lb_api.LBStatus.NEW.value
 
         url = client.build_resource_uri(["network", "lb", lb["uuid"]])
         response = client.get(url)
@@ -155,7 +155,7 @@ class TestLBApi:
 
         assert response.status_code == 200
         assert output["name"] == "updated-lb"
-        assert output["status"] == nm.LBStatus.NEW.value
+        assert output["status"] == lb_api.LBStatus.NEW.value
 
     def test_delete_lb(self, user_api_client, auth_user_admin, lb_factory):
         lb = lb_factory()
@@ -186,7 +186,9 @@ class TestLBApi:
         assert response.status_code == 201
 
         lb = lb_factory(
-            type=nm.LBTypeExternalNodeKind(external_node=sys_uuid.UUID(node["uuid"]))
+            type=lb_api.LBTypeExternalNodeKind(
+                external_node=sys_uuid.UUID(node["uuid"])
+            )
         )
         response = client.post(client.build_collection_uri(["network", "lb"]), json=lb)
 
@@ -207,7 +209,9 @@ class TestLBApi:
         assert response.status_code == 201
 
         lb = lb_factory(
-            type=nm.LBTypeExternalNodeKind(external_node=sys_uuid.UUID(node["uuid"]))
+            type=lb_api.LBTypeExternalNodeKind(
+                external_node=sys_uuid.UUID(node["uuid"])
+            )
         )
         with pytest.raises(bazooka_exc.BadRequestError) as exc_info:
             client.post(client.build_collection_uri(["network", "lb"]), json=lb)
@@ -242,7 +246,9 @@ class TestLBApi:
         node = node_factory()
         client.post(client.build_collection_uri(["compute", "nodes"]), json=node)
         lb = lb_factory(
-            type=nm.LBTypeExternalNodeKind(external_node=sys_uuid.UUID(node["uuid"]))
+            type=lb_api.LBTypeExternalNodeKind(
+                external_node=sys_uuid.UUID(node["uuid"])
+            )
         )
         client.post(client.build_collection_uri(["network", "lb"]), json=lb)
 
@@ -307,7 +313,7 @@ class TestLBApi:
         assert response.status_code == 201
 
         cert_crt, cert_key = self_signed_cert("127.0.0.1")
-        cert = nm.CertKind(kind="raw", crt=cert_crt, key=cert_key)
+        cert = lb_api.CertKind(kind="raw", crt=cert_crt, key=cert_key)
 
         url = client.build_collection_uri(["network", "lb", lb["uuid"], "vhosts"])
 
@@ -315,7 +321,7 @@ class TestLBApi:
         with pytest.raises(bazooka_exc.BadRequestError) as exc_info:
             vhost = vhost_factory(
                 lb_model,
-                protocol=nm.Protocol.HTTPS,
+                protocol=lb_api.Protocol.HTTPS,
                 port=443,
                 domains=["secure.example.com"],
                 cert=cert,
@@ -329,7 +335,7 @@ class TestLBApi:
 
         vhost = vhost_factory(
             lb_model,
-            protocol=nm.Protocol.HTTPS,
+            protocol=lb_api.Protocol.HTTPS,
             port=443,
             domains=["secure.example.com"],
             cert=cert,
@@ -363,7 +369,7 @@ class TestLBApi:
             backend_pool_factory(lb_model, endpoints=[])
         assert "endpoints" in str(exc_info.value.err)
 
-        endpoint = nm.BackendHostKind(kind="host", host="192.168.1.10", port=8080)
+        endpoint = lb_api.BackendHostKind(kind="host", host="192.168.1.10", port=8080)
         backend_pool = backend_pool_factory(lb_model, endpoints=[endpoint])
 
         response = client.post(
@@ -401,7 +407,7 @@ class TestLBApi:
         url = client.build_collection_uri(
             ["network", "lb", lb["uuid"], "backend_pools"]
         )
-        endpoint = nm.BackendHostKind(kind="host", host="192.168.1.10", port=8080)
+        endpoint = lb_api.BackendHostKind(kind="host", host="192.168.1.10", port=8080)
         backend_pool = backend_pool_factory(lb_model, endpoints=[endpoint])
 
         response = client.post(
@@ -415,7 +421,7 @@ class TestLBApi:
         url = client.build_collection_uri(["network", "lb", lb["uuid"], "vhosts"])
         vhost, vhost_model = vhost_factory_with_model(
             lb_model,
-            protocol=nm.Protocol.HTTP,
+            protocol=lb_api.Protocol.HTTP,
             port=80,
             domains=["example.com"],
         )
@@ -430,8 +436,8 @@ class TestLBApi:
         url = client.build_collection_uri(
             ["network", "lb", lb["uuid"], "vhosts", vhost["uuid"], "routes"]
         )
-        condition = nm.RoutePrefixConditionKind(
-            value="/api", actions=[nm.RuleRedirectKind(url="https://example.com")]
+        condition = lb_api.RoutePrefixConditionKind(
+            value="/api", actions=[lb_api.RuleRedirectKind(url="https://example.com")]
         )
         route = route_factory(
             vhost_model,
@@ -466,7 +472,7 @@ class TestLBApi:
         url = client.build_collection_uri(
             ["network", "lb", lb["uuid"], "backend_pools"]
         )
-        endpoint = nm.BackendHostKind(kind="host", host="192.168.1.10", port=8080)
+        endpoint = lb_api.BackendHostKind(kind="host", host="192.168.1.10", port=8080)
         backend_pool = backend_pool_factory(lb_model, endpoints=[endpoint])
 
         response = client.post(
@@ -480,7 +486,7 @@ class TestLBApi:
         url = client.build_collection_uri(["network", "lb", lb["uuid"], "vhosts"])
         vhost, vhost_model = vhost_factory_with_model(
             lb_model,
-            protocol=nm.Protocol.HTTP,
+            protocol=lb_api.Protocol.HTTP,
             port=80,
             domains=["example.com"],
         )
@@ -495,9 +501,11 @@ class TestLBApi:
         url = client.build_collection_uri(
             ["network", "lb", lb["uuid"], "vhosts", vhost["uuid"], "routes"]
         )
-        condition = nm.RouteExactConditionKind(
+        condition = lb_api.RouteExactConditionKind(
             value="/login",
-            actions=[nm.RuleRedirectKind(url="https://example.com/login", code=301)],
+            actions=[
+                lb_api.RuleRedirectKind(url="https://example.com/login", code=301)
+            ],
         )
         route = route_factory(
             vhost_model,
@@ -532,7 +540,7 @@ class TestLBApi:
         url = client.build_collection_uri(
             ["network", "lb", lb["uuid"], "backend_pools"]
         )
-        endpoint = nm.BackendHostKind(kind="host", host="192.168.1.10", port=8080)
+        endpoint = lb_api.BackendHostKind(kind="host", host="192.168.1.10", port=8080)
         backend_pool = backend_pool_factory(lb_model, endpoints=[endpoint])
 
         response = client.post(
@@ -546,7 +554,7 @@ class TestLBApi:
         url = client.build_collection_uri(["network", "lb", lb["uuid"], "vhosts"])
         vhost, vhost_model = vhost_factory_with_model(
             lb_model,
-            protocol=nm.Protocol.HTTP,
+            protocol=lb_api.Protocol.HTTP,
             port=80,
             domains=["example.com"],
         )
@@ -561,13 +569,15 @@ class TestLBApi:
         url = client.build_collection_uri(
             ["network", "lb", lb["uuid"], "vhosts", vhost["uuid"], "routes"]
         )
-        modifier = nm.ModifierSetHeaderKind(
+        modifier = lb_api.ModifierSetHeaderKind(
             name="X-Forwarded-For", value="192.168.1.10"
         )
-        condition = nm.RouteRegexConditionKind(
+        condition = lb_api.RouteRegexConditionKind(
             value=r"^[a-z_][a-z0-9_]*$",
             modifiers=[modifier],
-            actions=[nm.RuleStaticDownloadKind(url="https://example.com/web.tar.gz")],
+            actions=[
+                lb_api.RuleStaticDownloadKind(url="https://example.com/web.tar.gz")
+            ],
         )
         route = route_factory(
             vhost_model,
@@ -601,7 +611,7 @@ class TestLBApi:
         url = client.build_collection_uri(["network", "lb", lb["uuid"], "vhosts"])
         vhost, vhost_model = vhost_factory_with_model(
             lb_model,
-            protocol=nm.Protocol.HTTP,
+            protocol=lb_api.Protocol.HTTP,
             port=80,
             domains=["example.com"],
         )
@@ -616,13 +626,17 @@ class TestLBApi:
         url = client.build_collection_uri(
             ["network", "lb", lb["uuid"], "vhosts", vhost["uuid"], "routes"]
         )
-        condition = nm.RouteRegexConditionKind(
+        condition = lb_api.RouteRegexConditionKind(
             value=r"^[a-z_][a-z0-9_]*$",
             modifiers=[
-                nm.ModifierSetHeaderKind(name="X-Forwarded-For", value="192.168.1.10"),
-                nm.ModifierSetRespHeaderKind(name="X-Frame-Options", value="DENY"),
+                lb_api.ModifierSetHeaderKind(
+                    name="X-Forwarded-For", value="192.168.1.10"
+                ),
+                lb_api.ModifierSetRespHeaderKind(name="X-Frame-Options", value="DENY"),
             ],
-            actions=[nm.RuleStaticDownloadKind(url="https://example.com/web.tar.gz")],
+            actions=[
+                lb_api.RuleStaticDownloadKind(url="https://example.com/web.tar.gz")
+            ],
         )
         route = route_factory(
             vhost_model,
@@ -685,7 +699,7 @@ class TestLBApi:
         url = client.build_collection_uri(
             ["network", "lb", lb["uuid"], "backend_pools"]
         )
-        endpoint = nm.BackendHostKind(kind="host", host="192.168.1.10", port=8080)
+        endpoint = lb_api.BackendHostKind(kind="host", host="192.168.1.10", port=8080)
         backend_pool, backend_pool_model = backend_pool_factory_with_model(
             lb_model, endpoints=[endpoint]
         )
@@ -701,7 +715,7 @@ class TestLBApi:
         url = client.build_collection_uri(["network", "lb", lb["uuid"], "vhosts"])
         vhost, vhost_model = vhost_factory_with_model(
             lb_model,
-            protocol=nm.Protocol.HTTP,
+            protocol=lb_api.Protocol.HTTP,
             port=80,
             domains=["example.com"],
         )
@@ -716,13 +730,13 @@ class TestLBApi:
         url = client.build_collection_uri(
             ["network", "lb", lb["uuid"], "vhosts", vhost["uuid"], "routes"]
         )
-        modifier = nm.ModifierSetHeaderKind(
+        modifier = lb_api.ModifierSetHeaderKind(
             name="X-Forwarded-For", value="192.168.1.10"
         )
-        condition = nm.RouteRegexConditionKind(
+        condition = lb_api.RouteRegexConditionKind(
             value=r"^[a-z_][a-z0-9_]*$",
             modifiers=[modifier],
-            actions=[nm.RuleHTTPBackendKind(pool=backend_pool_model)],
+            actions=[lb_api.RuleHTTPBackendKind(pool=backend_pool_model)],
         )
         route = route_factory(
             vhost_model,

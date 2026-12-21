@@ -8,21 +8,21 @@
 
 import pytest
 
-from exordos_core.user_api.network.dm import models
+from exordos_core.user_api.network.dm import lb as lb_api
 
 
 def test_download_headers_round_trip():
-    action = models.RuleStaticDownloadKind(
+    action = lb_api.RuleStaticDownloadKind(
         url="https://example.com/site.tar.gz",
         headers={"Authorization": "Bearer reader"},
     )
     raw = action.dump_to_simple_view()
-    restored = models.RuleStaticDownloadKind.restore_from_simple_view(**raw)
+    restored = lb_api.RuleStaticDownloadKind.restore_from_simple_view(**raw)
     assert restored.headers == {"Authorization": "Bearer reader"}
 
 
 def test_existing_download_has_no_headers():
-    action = models.RuleStaticDownloadKind(url="https://example.com/site.tar.zst")
+    action = lb_api.RuleStaticDownloadKind(url="https://example.com/site.tar.zst")
     assert action.headers == {}
 
 
@@ -40,4 +40,4 @@ def test_existing_download_has_no_headers():
     ],
 )
 def test_download_headers_reject_invalid_values(value):
-    assert not models.DownloadHeaders().validate(value)
+    assert not lb_api.DownloadHeaders().validate(value)

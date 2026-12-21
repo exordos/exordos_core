@@ -20,7 +20,7 @@ import pytest
 
 from exordos_core.common import constants as c
 from exordos_core.quota.dm import models as quota_models
-from exordos_core.user_api.network.dm import models as network_models
+from exordos_core.user_api.network.dm import lb as lb_api
 from exordos_core.user_api.quota.api import controllers as quota_controllers
 
 
@@ -56,7 +56,7 @@ class TestQuotaNoLimit:
         lb1.insert()
         lb2.insert()
 
-        entities_count = network_models.LB.objects.count()
+        entities_count = lb_api.LB.objects.count()
         assert entities_count == 2
 
         lb1.delete()
@@ -234,7 +234,7 @@ class TestQuotaWithLimit:
         _, lb = lb_factory_with_model()
         lb.insert()
 
-        entities_count = network_models.LB.objects.count()
+        entities_count = lb_api.LB.objects.count()
         assert entities_count == 1
 
         lb.delete()
@@ -264,12 +264,12 @@ class TestQuotaWithLimit:
         _, lb = lb_factory_with_model()
         lb.insert()
 
-        entities_count_before = network_models.LB.objects.count()
+        entities_count_before = lb_api.LB.objects.count()
         assert entities_count_before == 1
 
         lb.delete()
 
-        entities_count_after = network_models.LB.objects.count()
+        entities_count_after = lb_api.LB.objects.count()
         assert entities_count_after == 0
 
     def test_create_after_delete_respects_limit(

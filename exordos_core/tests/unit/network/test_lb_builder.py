@@ -23,7 +23,7 @@ import pytest
 from exordos_core.network.lb.builders import iaas as lb_iaas
 from exordos_core.network.lb.builders import paas as lb_paas
 from exordos_core.network.lb.dm import models as lb_models
-from exordos_core.user_api.network.dm import models as network_models
+from exordos_core.user_api.network.dm import lb as lb_api
 
 
 def _external_node_lb(node):
@@ -120,8 +120,8 @@ def test_download_url_accepts_artifact_urns_and_archive_urls():
         "https://example.com/web.tar.zst",
         "https://example.com/web.tar.gz",
     ]:
-        assert network_models.ArchivedTarUrl().validate(value)
-        assert network_models.RuleStaticDownloadKind(url=value).url == value
+        assert lb_api.ArchivedTarUrl().validate(value)
+        assert lb_api.RuleStaticDownloadKind(url=value).url == value
     for value in [
         "urn:artifacts:invalid",
         f"urn:images:{sys_uuid.uuid4()}",
@@ -129,7 +129,7 @@ def test_download_url_accepts_artifact_urns_and_archive_urls():
         "web.tar.gz",
         None,
     ]:
-        assert not network_models.ArchivedTarUrl().validate(value)
+        assert not lb_api.ArchivedTarUrl().validate(value)
 
 
 @pytest.mark.parametrize("suffix", ["tar.gz", "tar.zst"])
@@ -140,7 +140,7 @@ def test_uppercase_artifact_uuid_resolves_to_archive(objects, suffix):
     artifact = mock.Mock(uri=f"https://example.com/web.{suffix}")
     objects.get_all.return_value = [artifact]
 
-    assert network_models.ArchivedTarUrl().validate(
+    assert lb_api.ArchivedTarUrl().validate(
         f"urn:artifacts:{str(artifact_uuid).upper()}"
     )
     assert (

@@ -20,7 +20,8 @@ from restalchemy.dm import properties
 from restalchemy.dm import types
 
 from exordos_core.network.lb.dm import models as lb_models
-from exordos_core.user_api.network.dm import models
+from exordos_core.user_api.network.dm import border as border_api
+from exordos_core.user_api.network.dm import lb as lb_api
 
 
 class BorderAgent(
@@ -41,8 +42,8 @@ class BorderAgent(
     """
 
     status = properties.property(
-        types.Enum([status.value for status in models.LBStatus]),
-        default=models.LBStatus.NEW.value,
+        types.Enum([status.value for status in lb_api.LBStatus]),
+        default=lb_api.LBStatus.NEW.value,
     )
     snat_rules = properties.property(types.List(), default=lambda: [])
     forwards = properties.property(types.List(), default=lambda: [])
@@ -72,7 +73,7 @@ class BorderNode(
         return "border_node"
 
 
-class IaasBorder(models.Border, ua_models.InstanceWithDerivativesMixin):
+class IaasBorder(border_api.Border, ua_models.InstanceWithDerivativesMixin):
     """IaaS view of a `core` (dedicated VM) border.
 
     Mirrors IaasLB: for type.kind == "core" the iaas builder materializes a
@@ -99,7 +100,7 @@ class IaasBorder(models.Border, ua_models.InstanceWithDerivativesMixin):
         )
 
 
-class PaasBorder(models.Border, ua_models.InstanceWithDerivativesMixin):
+class PaasBorder(border_api.Border, ua_models.InstanceWithDerivativesMixin):
     __derivative_model_map__ = {
         "border_agent": BorderAgent,
         "border_node": BorderNode,

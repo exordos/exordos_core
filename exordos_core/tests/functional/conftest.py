@@ -62,7 +62,7 @@ from exordos_core.user_api.api import app as user_app
 from exordos_core.user_api.iam import constants as iam_c
 from exordos_core.user_api.iam import drivers as user_drivers
 from exordos_core.user_api.iam.dm import models as iam_models
-from exordos_core.user_api.network.dm import models as network_models
+from exordos_core.user_api.network.dm import lb as lb_api
 
 FIRST_MIGRATION = "0000-root-d34de1.py"
 TEST_UUID_PREFIX = element_utils.UUID_PREFIX[::-1]
@@ -91,10 +91,10 @@ def _make_uuid() -> sys_uuid.UUID:
 def cleanup_test_entities():
     models = [
         # Network (leaf first)
-        network_models.Route,
-        network_models.BackendPool,
-        network_models.Vhost,
-        network_models.LB,
+        lb_api.Route,
+        lb_api.BackendPool,
+        lb_api.Vhost,
+        lb_api.LB,
         # Secret
         secret_models.SSHKey,
         secret_models.RSAKey,
@@ -1010,7 +1010,7 @@ def lb_factory():
         **kwargs,
     ) -> tp.Dict[str, tp.Any]:
         uuid = uuid or _make_uuid()
-        lb = network_models.LB(
+        lb = lb_api.LB(
             uuid=uuid,
             name=name,
             project_id=project_id,
@@ -1034,9 +1034,9 @@ def lb_factory_with_model():
         name: str = "load-balancer-default",
         project_id: sys_uuid.UUID = c.ZERO_UUID,
         **kwargs,
-    ) -> tp.Tuple[tp.Dict[str, tp.Any], network_models.LB]:
+    ) -> tp.Tuple[tp.Dict[str, tp.Any], lb_api.LB]:
         uuid = uuid or _make_uuid()
-        lb = network_models.LB(
+        lb = lb_api.LB(
             uuid=uuid,
             name=name,
             project_id=project_id,
@@ -1061,16 +1061,16 @@ def vhost_factory():
         name: str = "vhost-default",
         project_id: sys_uuid.UUID = c.ZERO_UUID,
         enabled: bool = True,
-        protocol: str = network_models.Protocol.HTTP,
+        protocol: str = lb_api.Protocol.HTTP,
         port: int = 80,
         domains: list[str] | None = None,
-        cert: network_models.CertKind | None = None,
+        cert: lb_api.CertKind | None = None,
         external_sources: list[str] | None = None,
         proxy_protocol_from: list[str] | None = None,
         **kwargs,
     ) -> tp.Dict[str, tp.Any]:
         uuid = uuid or _make_uuid()
-        vhost = network_models.Vhost(
+        vhost = lb_api.Vhost(
             parent=lb,
             uuid=uuid,
             name=name,
@@ -1103,16 +1103,16 @@ def vhost_factory_with_model():
         name: str = "vhost-default",
         project_id: sys_uuid.UUID = c.ZERO_UUID,
         enabled: bool = True,
-        protocol: str = network_models.Protocol.HTTP,
+        protocol: str = lb_api.Protocol.HTTP,
         port: int = 80,
         domains: list[str] | None = None,
-        cert: network_models.CertKind | None = None,
+        cert: lb_api.CertKind | None = None,
         external_sources: list[str] | None = None,
         proxy_protocol_from: list[str] | None = None,
         **kwargs,
-    ) -> tp.Tuple[tp.Dict[str, tp.Any], network_models.Vhost]:
+    ) -> tp.Tuple[tp.Dict[str, tp.Any], lb_api.Vhost]:
         uuid = uuid or _make_uuid()
-        vhost = network_models.Vhost(
+        vhost = lb_api.Vhost(
             parent=lb,
             uuid=uuid,
             name=name,
@@ -1141,15 +1141,15 @@ def vhost_factory_with_model():
 def backend_pool_factory():
     def factory(
         lb,
-        endpoints: list[network_models.BackendHostKind],
+        endpoints: list[lb_api.BackendHostKind],
         uuid: tp.Optional[sys_uuid.UUID] = None,
         name: str = "backend-pool-default",
         project_id: sys_uuid.UUID = c.ZERO_UUID,
-        balance: str = network_models.BalanceTypes.RR.value,
+        balance: str = lb_api.BalanceTypes.RR.value,
         **kwargs,
     ) -> tp.Dict[str, tp.Any]:
         uuid = uuid or _make_uuid()
-        backend_pool = network_models.BackendPool(
+        backend_pool = lb_api.BackendPool(
             parent=lb,
             uuid=uuid,
             name=name,
@@ -1173,15 +1173,15 @@ def backend_pool_factory():
 def backend_pool_factory_with_model():
     def factory(
         lb,
-        endpoints: list[network_models.BackendHostKind],
+        endpoints: list[lb_api.BackendHostKind],
         uuid: tp.Optional[sys_uuid.UUID] = None,
         name: str = "backend-pool-default",
         project_id: sys_uuid.UUID = c.ZERO_UUID,
-        balance: str = network_models.BalanceTypes.RR.value,
+        balance: str = lb_api.BalanceTypes.RR.value,
         **kwargs,
-    ) -> tp.Tuple[tp.Dict[str, tp.Any], network_models.BackendPool]:
+    ) -> tp.Tuple[tp.Dict[str, tp.Any], lb_api.BackendPool]:
         uuid = uuid or _make_uuid()
-        backend_pool = network_models.BackendPool(
+        backend_pool = lb_api.BackendPool(
             parent=lb,
             uuid=uuid,
             name=name,
@@ -1205,7 +1205,7 @@ def backend_pool_factory_with_model():
 def route_factory():
     def factory(
         vhost,
-        condition: network_models.AbstractHTTPRouteCondKind,
+        condition: lb_api.AbstractHTTPRouteCondKind,
         uuid: tp.Optional[sys_uuid.UUID] = None,
         name: str = "route-default",
         project_id: sys_uuid.UUID = c.ZERO_UUID,
@@ -1213,7 +1213,7 @@ def route_factory():
         **kwargs,
     ) -> tp.Dict[str, tp.Any]:
         uuid = uuid or _make_uuid()
-        route = network_models.Route(
+        route = lb_api.Route(
             parent=vhost,
             uuid=uuid,
             name=name,

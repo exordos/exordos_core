@@ -21,7 +21,8 @@ from restalchemy.api import controllers as ra_controllers
 from restalchemy.api import field_permissions as field_p
 from restalchemy.api import resources
 
-from exordos_core.user_api.network.dm import models
+from exordos_core.user_api.network.dm import border as border_api
+from exordos_core.user_api.network.dm import lb as lb_api
 
 CONF = cfg.CONF
 
@@ -38,7 +39,7 @@ class LBController(
     __policy_name__ = "lb"
 
     __resource__ = resources.ResourceByRAModel(
-        models.LB,
+        lb_api.LB,
         process_filters=True,
         convert_underscore=False,
         fields_permissions=field_p.FieldsPermissions(
@@ -60,7 +61,7 @@ class VhostController(
     __policy_name__ = "lb_vhost"
 
     __resource__ = resources.ResourceByRAModel(
-        models.Vhost,
+        lb_api.Vhost,
         process_filters=True,
         convert_underscore=False,
         fields_permissions=field_p.FieldsPermissions(
@@ -82,7 +83,7 @@ class VhostRouteController(
     __policy_name__ = "lb_vhost_route"
 
     __resource__ = resources.ResourceByRAModel(
-        models.Route,
+        lb_api.Route,
         process_filters=True,
         convert_underscore=False,
         fields_permissions=field_p.FieldsPermissions(
@@ -104,7 +105,7 @@ class BackendPoolController(
     __policy_name__ = "lb_backendpool"
 
     __resource__ = resources.ResourceByRAModel(
-        models.BackendPool,
+        lb_api.BackendPool,
         process_filters=True,
         convert_underscore=False,
         fields_permissions=field_p.FieldsPermissions(
@@ -125,7 +126,7 @@ class BorderController(
     __policy_name__ = "border"
 
     __resource__ = resources.ResourceByRAModel(
-        models.Border,
+        border_api.Border,
         process_filters=True,
         convert_underscore=False,
         fields_permissions=field_p.FieldsPermissions(

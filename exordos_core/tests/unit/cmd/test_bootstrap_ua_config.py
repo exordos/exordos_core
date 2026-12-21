@@ -109,6 +109,10 @@ uuid5_name = core_agent
 em_core_iam_permissions = exordos_core.user_api.iam.dm.models:Permission
 em_core_iam_permissionbinding = exordos_core.user_api.iam.dm.models:PermissionBinding
 em_core_iam_permission_bindings = exordos_core.user_api.iam.dm.models:PermissionBinding
+em_core_network_lb = exordos_core.user_api.network.dm.models:LB
+em_core_network_lb_vhosts = exordos_core.user_api.network.dm.models:Vhost
+em_core_network_lb_vhosts_routes = exordos_core.user_api.network.dm.models:Route
+em_core_network_lb_backend_pools = exordos_core.user_api.network.dm.models:BackendPool
 em_core_vs_profiles = exordos_core.vs.dm.models:Profile
 
 [filters]
@@ -239,6 +243,20 @@ def test_upgrades_core_agent_config(tmp_path):
     etc_path, data_path, run = _run_core_agent(tmp_path)
 
     content = etc_path.read_text(encoding="utf-8")
+    assert "em_core_network_lb = exordos_core.user_api.network.dm.lb:LB" in content
+    assert (
+        "em_core_network_lb_vhosts = exordos_core.user_api.network.dm.lb:Vhost"
+        in content
+    )
+    assert (
+        "em_core_network_lb_vhosts_routes = exordos_core.user_api.network.dm.lb:Route"
+        in content
+    )
+    assert (
+        "em_core_network_lb_backend_pools = exordos_core.user_api.network.dm.lb:BackendPool"
+        in content
+    )
+    assert "exordos_core.user_api.network.dm.models:" not in content
     assert "em_core_iam_idp = exordos_core.user_api.iam.dm.models:Idp" in content
     assert (
         "em_core_iam_idp = project_id:12345678-c625-4fee-81d5-f691897b8142" in content

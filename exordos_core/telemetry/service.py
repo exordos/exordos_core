@@ -31,7 +31,7 @@ from exordos_core.elements.dm import models as em_models
 from exordos_core.secret.dm import models as secret_models
 from exordos_core.user_api.dns.dm import models as dns_models
 from exordos_core.user_api.iam.dm import models as iam_models
-from exordos_core.user_api.network.dm import models as net_models
+from exordos_core.user_api.network.dm import lb as lb_api
 from exordos_core.user_api.security.dm import models as security_models
 from exordos_core.vs.dm import models as vs_models
 
@@ -170,10 +170,10 @@ class TelemetryService(basic.BasicService):
                 ("networks_count", compute_models.Network),
                 ("subnets_count", compute_models.Subnet),
                 ("ports_count", compute_models.Port),
-                ("lb_count", net_models.LB),
-                ("lb_vhosts_count", net_models.Vhost),
-                ("lb_routes_count", net_models.Route),
-                ("lb_backend_pools_count", net_models.BackendPool),
+                ("lb_count", lb_api.LB),
+                ("lb_vhosts_count", lb_api.Vhost),
+                ("lb_routes_count", lb_api.Route),
+                ("lb_backend_pools_count", lb_api.BackendPool),
             ],
         )
 

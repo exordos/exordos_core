@@ -24,7 +24,7 @@ from restalchemy.dm import models as ra_models
 from restalchemy.dm import properties
 from restalchemy.dm import types
 
-from exordos_core.user_api.network.dm import models
+from exordos_core.user_api.network.dm import lb as lb_api
 
 
 class TargetNodeSet(sdk_models.NodeSet):
@@ -34,7 +34,7 @@ class TargetNodeSet(sdk_models.NodeSet):
         return "target_node_set"
 
 
-class IaasLB(models.LB, ua_models.InstanceWithDerivativesMixin):
+class IaasLB(lb_api.LB, ua_models.InstanceWithDerivativesMixin):
     __derivative_model_map__ = {
         "target_node_set": TargetNodeSet,
     }
@@ -64,8 +64,8 @@ class PaasLBAgent(
     ua_models.TargetResourceKindAwareMixin,
 ):
     status = properties.property(
-        types.Enum([status.value for status in models.LBStatus]),
-        default=models.LBStatus.NEW.value,
+        types.Enum([status.value for status in lb_api.LBStatus]),
+        default=lb_api.LBStatus.NEW.value,
     )
     vhosts = properties.property(types.List())
     backend_pools = properties.property(types.Dict())
@@ -125,7 +125,7 @@ class PaasLB(IaasLB):
     def get_vhosts(self):
         res = []
 
-        vhosts = models.Vhost.objects.get_all(
+        vhosts = lb_api.Vhost.objects.get_all(
             filters={
                 "parent": dm_filters.EQ(self.uuid),
                 "enabled": dm_filters.EQ(True),
@@ -135,7 +135,7 @@ class PaasLB(IaasLB):
             return []
 
         routes_by_vhost = collections.defaultdict(list)
-        for route in models.Route.objects.get_all(
+        for route in lb_api.Route.objects.get_all(
             filters={
                 "parent": dm_filters.In([v.uuid for v in vhosts]),
                 "enabled": dm_filters.EQ(True),
@@ -173,5 +173,5 @@ class PaasLB(IaasLB):
                 "endpoints": [e.dump_to_simple_view() for e in b.endpoints],
                 "balance": b.balance,
             }
-            for b in models.BackendPool.objects.get_all(filters={"parent": self.uuid})
+            for b in lb_api.BackendPool.objects.get_all(filters={"parent": self.uuid})
         }

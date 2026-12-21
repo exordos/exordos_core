@@ -22,11 +22,9 @@ import types
 from bazooka import exceptions as bazooka_exc
 import pytest
 
-from exordos_core.user_api.network.dm import models as nm
+from exordos_core.user_api.network.dm import lb as lb_api
 
-AUTH_PATH = (
-    "/v1/repo/repositories/31cebe30-f3a5-4813-a1aa-3b59e31d8d15/actions/authorize_upload"
-)
+AUTH_PATH = "/v1/repo/repositories/31cebe30-f3a5-4813-a1aa-3b59e31d8d15/actions/authorize_upload"
 
 
 @pytest.fixture
@@ -41,12 +39,12 @@ def lb(
     client = user_api_client(auth_user_admin)
     # `core` unless a test asks for another type with indirect parametrization.
     lb, lb_model = lb_factory_with_model(
-        type=getattr(request, "param", None) or nm.LBTypeCoreKind()
+        type=getattr(request, "param", None) or lb_api.LBTypeCoreKind()
     )
     client.post(client.build_collection_uri(["network", "lb"]), json=lb)
 
     pool, pool_model = backend_pool_factory_with_model(
-        lb_model, endpoints=[nm.BackendHostKind(host="192.168.100.2", port=11010)]
+        lb_model, endpoints=[lb_api.BackendHostKind(host="192.168.100.2", port=11010)]
     )
     client.post(
         client.build_collection_uri(["network", "lb", lb["uuid"], "backend_pools"]),
@@ -54,7 +52,7 @@ def lb(
     )
 
     vhost, vhost_model = vhost_factory_with_model(
-        lb_model, protocol=nm.Protocol.HTTP, port=8080, domains=["repo.example.com"]
+        lb_model, protocol=lb_api.Protocol.HTTP, port=8080, domains=["repo.example.com"]
     )
     client.post(
         client.build_collection_uri(["network", "lb", lb["uuid"], "vhosts"]),
@@ -74,13 +72,13 @@ def lb(
 def _route(
     lb, route_factory, dav_methods=("PUT", "DELETE"), auth=1, extra=(), value="/repo/"
 ):
-    condition = nm.RoutePrefixConditionKind(
+    condition = lb_api.RoutePrefixConditionKind(
         value=value,
         actions=[
-            nm.RuleStaticKind(path="/var/www/repo", dav_methods=list(dav_methods))
+            lb_api.RuleStaticKind(path="/var/www/repo", dav_methods=list(dav_methods))
         ],
         modifiers=[
-            nm.ModifierAuthRequestKind(pool=lb.pool_model, path=AUTH_PATH)
+            lb_api.ModifierAuthRequestKind(pool=lb.pool_model, path=AUTH_PATH)
             for _ in range(auth)
         ]
         + list(extra),
@@ -146,18 +144,22 @@ class TestRepoRoute:
 
     def test_writable_dir_cant_be_rewritten(self, lb, route_factory):
         # nginx rewrites before the auth check, which sees the original URI.
-        rewrite = nm.ModifierRewriteUrlKind(regex="^/repo/(.*)$", replacement="/x/$1")
+        rewrite = lb_api.ModifierRewriteUrlKind(
+            regex="^/repo/(.*)$", replacement="/x/$1"
+        )
         url, route = _route(lb, route_factory, extra=[rewrite])
 
         assert "`rewrite_url`" in _error(lb.client.post, url, json=route)
 
     def test_plain_dir_keeps_its_rewrite(self, lb, route_factory):
-        rewrite = nm.ModifierRewriteUrlKind(regex="^/repo/(.*)$", replacement="/x/$1")
+        rewrite = lb_api.ModifierRewriteUrlKind(
+            regex="^/repo/(.*)$", replacement="/x/$1"
+        )
         url, route = _route(lb, route_factory, dav_methods=(), extra=[rewrite])
 
         assert lb.client.post(url, json=route).status_code == 201
 
-    @pytest.mark.parametrize("lb", [nm.LBTypeCoreAgentKind()], indirect=True)
+    @pytest.mark.parametrize("lb", [lb_api.LBTypeCoreAgentKind()], indirect=True)
     def test_core_agent_lb_cant_have_a_writable_dir(self, lb, route_factory):
         # Its nginx is shared by the LBs of every project.
         url, route = _route(lb, route_factory)
@@ -187,7 +189,9 @@ class TestRepoRoute:
 
         assert "one-segment prefix" in _error(lb.client.post, url, json=route)
 
-    @pytest.mark.parametrize("lb", [nm.LBTypeCoreKind(nodes_number=2)], indirect=True)
+    @pytest.mark.parametrize(
+        "lb", [lb_api.LBTypeCoreKind(nodes_number=2)], indirect=True
+    )
     def test_multi_node_lb_cant_have_a_writable_dir(self, lb, route_factory):
         # Every node keeps its own /var/www: a write would reach only one.
         url, route = _route(lb, route_factory)
@@ -210,11 +214,11 @@ class TestRepoRoute:
         lb_factory_with_model,
         backend_pool_factory_with_model,
     ):
-        other, other_model = lb_factory_with_model(type=nm.LBTypeCoreKind())
+        other, other_model = lb_factory_with_model(type=lb_api.LBTypeCoreKind())
         lb.client.post(lb.client.build_collection_uri(["network", "lb"]), json=other)
         pool, pool_model = backend_pool_factory_with_model(
             other_model,
-            endpoints=[nm.BackendHostKind(host="192.168.100.3", port=11010)],
+            endpoints=[lb_api.BackendHostKind(host="192.168.100.3", port=11010)],
         )
         lb.client.post(
             lb.client.build_collection_uri(
