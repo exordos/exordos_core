@@ -55,7 +55,7 @@ def topology(monkeypatch):
     group = types.SimpleNamespace(uuid=uuid.uuid4())
     roots = [types.SimpleNamespace(uuid=uuid.uuid4()) for _ in range(2)]
     segments = [
-        types.SimpleNamespace(uuid=uuid.uuid4(), logical_network=root.uuid) for root in roots
+        types.SimpleNamespace(uuid=uuid.uuid4(), network=root.uuid, connection=uuid.uuid4()) for root in roots
     ]
     ports = [
         types.SimpleNamespace(uuid=uuid.uuid4(), subnet=segment.uuid, ipv4=f"10.{i}.0.10")
@@ -101,13 +101,13 @@ def topology(monkeypatch):
     monkeypatch.setattr(
         routed,
         "parts",
-        lambda root: [segment for segment in segments if segment.logical_network == root.uuid],
+        lambda root: [segment for segment in segments if segment.network == root.uuid],
     )
     drivers = []
     for root in roots:
         driver = cloud.CloudNetworkDriver.__new__(cloud.CloudNetworkDriver)
         driver.network = types.SimpleNamespace(
-            uuid=uuid.uuid4(), owner_network=root.uuid, driver_state={}
+            uuid=uuid.uuid4(), root_uuid=root.uuid, driver_state={}
         )
         driver.cloud = provider
         drivers.append(driver)
@@ -139,7 +139,7 @@ def test_remote_group_reference_uses_same_network_scope(topology, monkeypatch):
     monkeypatch.setattr(routed, "owner", lambda **kwargs: None)
     # Legacy cloud rules retain provider remote_group_id instead of CIDR expansion.
     for driver in drivers:
-        driver.network.owner_network = None
+        driver.network.root_uuid = None
     groups = [driver._security_groups(port)[0] for driver, port in zip(drivers, ports, strict=True)]
     assert groups[0] != groups[1]
     for group in groups:
@@ -148,7 +148,7 @@ def test_remote_group_reference_uses_same_network_scope(topology, monkeypatch):
 
 def test_cloud_segments_of_one_logical_network_share_provider_group(topology):
     drivers, ports, neutron = topology
-    drivers[1].network.owner_network = drivers[0].network.owner_network
+    drivers[1].network.root_uuid = drivers[0].network.root_uuid
     assert drivers[0]._security_groups(ports[0]) == drivers[1]._security_groups(
         ports[0]
     )
@@ -169,29 +169,20 @@ def test_openstack_rejects_security_groups_without_port_security(monkeypatch, bi
     driver.cloud.api.network.update_port.assert_not_called()
 
 
-@pytest.mark.parametrize("kind,expected", [("core", False), ("openstack", True)])
-def test_native_pair_requires_a_provider_that_creates_shared_routers(monkeypatch, kind, expected):
-    from exordos_core.cloud import models as cloud_models
-
-    root = types.SimpleNamespace(uuid=uuid.uuid4(), connectivity={})
-    ref = str(uuid.uuid4())
-    members = [types.SimpleNamespace(uuid=uuid.uuid4(), network=uuid.uuid4(),
-               gateway={"gateway_image": "image", "external_network": "net"}) for _ in range(2)]
-    networks = {m.network: types.SimpleNamespace(owner_network=root.uuid,
-        driver_spec={"driver": "cloud", "connection": ref}) for m in members}
-    monkeypatch.setattr(routed, "backing_networks", lambda *args: networks)
-    provider = mock.Mock(return_value=types.SimpleNamespace(driver_spec=types.SimpleNamespace(KIND=kind)))
-    monkeypatch.setattr(cloud_models, "connection", provider)
+@pytest.mark.parametrize("connection", [None, uuid.uuid4()])
+def test_same_fabric_uses_native_connectivity(connection):
+    root = models.Network(uuid=uuid.uuid4(), project_id=uuid.uuid4(), driver_spec={"driver": "ovs_evpn"})
+    members = [types.SimpleNamespace(uuid=uuid.uuid4(), connection=connection, gateway={})
+               for _ in range(2)]
     endpoints, native = routed.topology(routed.sites(root, members))
-    assert bool(native) is expected
-    assert bool(endpoints) is not expected
-    provider.assert_called_once()
+    assert native == {frozenset(str(item.uuid) for item in members)}
+    assert endpoints == []
 
 
 def test_standalone_cleanup_retries_after_network_disappeared(topology):
     drivers, ports, neutron = topology
     for driver in drivers:
-        driver.network.owner_network = None
+        driver.network.root_uuid = None
     own, other = [
         driver._security_groups(port)[0]
         for driver, port in zip(drivers, ports, strict=True)

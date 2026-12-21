@@ -1355,7 +1355,7 @@ def test_cloud_port_can_attach_before_provider_assigns_mac(client):
     assert attached.get("mac") is None
 
 
-def test_remote_core_requires_logical_network(client):
+def test_remote_core_uses_subnet_connection(client):
     config = connection(
         client,
         driver_spec={
@@ -1368,9 +1368,9 @@ def test_remote_core_requires_logical_network(client):
     )
     with pytest.raises(exceptions.BadRequestError) as error:
         network(client, config)
-    assert "logical network" in error.value.cause.response.text
-    net = test_sdn_contract_api.create(client, ("network", "networks"), cidr="10.80.0.0/23")
+    assert "Subnet.connection" in error.value.cause.response.text
+    net = test_sdn_contract_api.create(client, ("network", "networks"))
     subnet = test_sdn_contract_api.create(
-        client, ("network", "subnets"), network=net["uuid"], hypervisors=[config["uuid"]]
+        client, ("network", "subnets"), network=net["uuid"], connection=config["uuid"], cidr="10.80.0.0/25"
     )
-    assert subnet["cidr"] == net["cidr"]
+    assert subnet["cidr"] == "10.80.0.0/25"

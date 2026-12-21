@@ -19,7 +19,7 @@ topology = test_cloud_security_groups.topology
 
 def test_native_logical_segment_does_not_request_neutron_router():
     network = types.SimpleNamespace(
-        owner_network=uuid.uuid4(), driver_spec={"driver": "ovs_evpn"}
+        root_uuid=uuid.uuid4(), driver_spec={"driver": "ovs_evpn"}
     )
     with mock.patch.object(routed, "owner") as owner:
         assert routed.router_id(network) is None
@@ -159,14 +159,13 @@ def test_remote_network_retirement_follows_owning_segment(
 ):
     from exordos_core.network.driver import core
 
-    driver = object.__new__(core.CoreNetworkDriver)
-    driver.network = types.SimpleNamespace(uuid=uuid.uuid4(), owner_network=uuid.uuid4())
-    monkeypatch.setattr(
-        routed,
-        "owner",
-        lambda **kwargs: types.SimpleNamespace(status=status) if status else None,
-    )
-    assert driver._retiring() is retiring
+    connection = uuid.uuid4()
+    network = core.models.Network(project_id=uuid.uuid4())
+    segment = types.SimpleNamespace(connection=connection, gateway={}, status=status)
+    provider = routed.provider_network(network, segment)
+    monkeypatch.setattr(core.models.Network, "objects", mock.Mock(get_one=lambda **kw: network))
+    monkeypatch.setattr(routed, "parts", lambda root: [segment] if status else [])
+    assert (routed.current_provider(provider) is None) is retiring
 
 
 def test_remote_reconciliation_does_not_recreate_retiring_network(monkeypatch):
@@ -176,7 +175,7 @@ def test_remote_reconciliation_does_not_recreate_retiring_network(monkeypatch):
     driver.cloud = mock.Mock()
     driver.network = types.SimpleNamespace(uuid=uuid.uuid4())
     driver.bind = mock.Mock()
-    driver._retiring = lambda: True
+    monkeypatch.setattr(routed, "current_provider", lambda network: None)
     driver._network = mock.Mock()
     monkeypatch.setattr(
         core.locking, "provider_lock", lambda connection: contextlib.nullcontext()
@@ -204,7 +203,7 @@ def test_remote_subnet_reconciles_user_and_link_routes(monkeypatch):
     from exordos_core.network.driver import core
 
     driver = object.__new__(core.CoreNetworkDriver)
-    driver.network = types.SimpleNamespace(owner_network=None)
+    driver.network = types.SimpleNamespace(root_uuid=None)
     driver.cloud = mock.Mock()
     driver.cloud.config.hypervisors = []
     driver._network = lambda: {"uuid": str(uuid.uuid4())}

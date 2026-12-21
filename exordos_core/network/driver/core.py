@@ -59,31 +59,21 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
         self.cloud = config.load_driver()
 
     def _network(self):
-        root = self.network
-        if root.owner_network:
-            root = models.Network.objects.get_one(
-                filters={"uuid": filters.EQ(root.owner_network)}
-            )
         return self.cloud.ensure(
-            "network", self.network.uuid, name=self.network.name, cidr=str(root.cidr)
+            "network", self.network.uuid, name=self.network.name, driver_spec={"driver": "ovs_evpn"}
         )
-
-    def _retiring(self):
-        if self.network.owner_network is None:
-            return False
-        from exordos_core.network import routed
-
-        segment = routed.owner(network=self.network.uuid)
-        return segment is None or segment.status == "DELETING"
 
     @contextlib.contextmanager
     def reconcile(self):
         with locking.provider_lock(self.cloud.config.connection):
-            current = models.Network.objects.get_one(
-                filters={"uuid": filters.EQ(self.network.uuid)}
-            )
+            from exordos_core.network import routed
+
+            current = routed.current_provider(self.network)
+            if current is None:
+                yield False
+                return
             self.bind(current)
-            network = None if self._retiring() else self._network()
+            network = self._network()
             self._inventory = _Inventory(network)
             try:
                 yield
@@ -125,7 +115,7 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
         ]
 
     def create_subnet(self, subnet):
-        if subnet.status == "DELETING" or self._retiring():
+        if subnet.status == "DELETING":
             return subnet
         self.cloud.ensure(
             "subnet",
@@ -133,7 +123,6 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
             name=subnet.name or "provider-subnet",
             network=self._network()["uuid"],
             cidr=str(subnet.cidr),
-            hypervisors=[str(ref) for ref in self.cloud.config.hypervisors],
             dhcp=subnet.dhcp,
             dns_servers=subnet.dns_servers or [],
             routers=_routers(subnet),
@@ -141,7 +130,7 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
         return subnet
 
     def update_subnet(self, subnet):
-        if subnet.status == "DELETING" or self._retiring():
+        if subnet.status == "DELETING":
             return subnet
         desired = {
             "dhcp": subnet.dhcp,
@@ -259,7 +248,7 @@ class CoreNetworkDriver(base.AbstractNetworkDriver):
                     filters={"security_group": filters.EQ(group.uuid)}
                 )
             ]
-            if self.network.owner_network is not None:
+            if getattr(self.network, "root_uuid", None) is not None:
                 from exordos_core.network import routed
 
                 source = routed.expand_security_rules(port, source)

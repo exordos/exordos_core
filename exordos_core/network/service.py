@@ -83,9 +83,12 @@ class NetworkService(basic.BasicService):
     ) -> tp.Dict[net_models.Subnet, tp.List[net_models.Port]]:
         # TODO(akremenetsky): Take all subnets so far.
         # This snippet will be reworked.
-        subnets = net_models.Subnet.objects.get_all(
-            filters={"network": dm_filters.EQ(network.uuid)} if network else None
-        )
+        query = None
+        if network:
+            query = {"network": dm_filters.EQ(getattr(network, "root_uuid", network.uuid))}
+            if getattr(network, "root_uuid", None):
+                query["connection"] = dm_filters.EQ(network.driver_spec["connection"])
+        subnets = net_models.Subnet.objects.get_all(filters=query)
         ports = net_models.Port.objects.get_all(
             filters={
                 "subnet": dm_filters.In([str(subnet.uuid) for subnet in subnets]),
@@ -120,8 +123,11 @@ class NetworkService(basic.BasicService):
         for network in models.Network.objects.get_all():
             network_map[network] = {}
 
-        for subnet in subnet_map.keys():
-            network_map[subnet.network][subnet] = subnet_map[subnet]
+        from exordos_core.network import routed
+
+        for subnet, ports in subnet_map.items():
+            provider = routed.provider_network(subnet.network, subnet)
+            network_map[provider][subnet] = ports
 
         return network_map
 
@@ -145,6 +151,8 @@ class NetworkService(basic.BasicService):
         # Create subnets
         for uuid in target_subnets.keys() - actual_subnets.keys():
             subnet = target_subnets[uuid]
+            if subnet.status == "DELETING":
+                continue
             try:
                 driver.create_subnet(subnet.cast_to_base())
             except Exception as error:
@@ -161,6 +169,9 @@ class NetworkService(basic.BasicService):
         # Actualize subnets
         for uuid in actual_subnets.keys() & target_subnets.keys():
             target_subnet = target_subnets[uuid]
+            if target_subnet.status == "DELETING":
+                settled = False
+                continue
             actual_subnet = actual_subnets[uuid]
             target_ports = subnet_map[target_subnet]
 
@@ -345,7 +356,7 @@ class NetworkService(basic.BasicService):
         with contexts.Context().session_manager():
             subnet_map = self._get_subnet_map()
             self._collect_orphan_nf_targets(subnet_map)
-            new_hw_ports = self._get_new_hw_ports(subnet_map.keys())
+            new_hw_ports = self._get_new_hw_ports([s for s in subnet_map if not s.connection])
             network_map = self._build_network_map(subnet_map)
 
             # There are new HW ports. Allocate IPs to them.
@@ -382,9 +393,8 @@ class NetworkService(basic.BasicService):
         idle = set()
         observed = {}
         driver_ready = {}
+        connected = {getattr(item, "root_uuid", None) for item in network_map}
         for network, net_subnet_map in network_map.items():
-            if network.driver_spec.get("driver") == "routed":
-                continue
             stamp = stamps.get(network.uuid)
             if stamp is not None and not self._polls.due(network.uuid, stamp):
                 if not self._polls.backing_off(network.uuid):
@@ -399,6 +409,8 @@ class NetworkService(basic.BasicService):
                 )
                 with scope:
                     driver = network.load_driver()
+                    if network.driver_spec.get("driver") == "ovs_evpn":
+                        driver._has_connections = network.uuid in connected
                     driver_type = type(driver)
                     if driver_type not in driver_ready:
                         driver_ready[driver_type] = False

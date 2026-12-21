@@ -128,11 +128,6 @@ def network_stamps(network_map):
         return {}
     connections = connection_stamps({str(n.driver_spec["connection"]) for n in clouds})
     inputs = {n.uuid: [] for n in clouds}
-    roots = {
-        n.uuid: n.connectivity
-        for n in network_map
-        if n.driver_spec.get("driver") == "routed"
-    }
     subnets = {}
     ports = {}
     peers = {}
@@ -154,8 +149,7 @@ def network_stamps(network_map):
                     subnet.dns_servers,
                     subnet.routers,
                     subnet.status,
-                    subnet.logical_network,
-                    subnet.hypervisors,
+                    subnet.connection,
                     subnet.gateway,
                 )
             )
@@ -230,8 +224,7 @@ def network_stamps(network_map):
                     n.name,
                     n.driver_spec,
                     n.driver_state,
-                    n.owner_network,
-                    roots.get(n.owner_network),
+                    n.connectivity,
                 )
             ),
             frozenset(fingerprint(row) for row in inputs[n.uuid]),

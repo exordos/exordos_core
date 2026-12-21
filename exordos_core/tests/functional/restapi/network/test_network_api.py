@@ -69,6 +69,22 @@ class TestNetworkApi:
         with pytest.raises(bazooka_exc.BadRequestError):
             client.put(url, json={"driver_spec": spec})
 
+    def test_network_defaults_to_local_overlay(self, user_api_client, auth_user_admin):
+        client = user_api_client(auth_user_admin)
+        url = client.build_collection_uri(["network", "networks"])
+        network = client.post(
+            url, json={"name": "local", "project_id": str(sys_uuid.UUID(int=0))}
+        ).json()
+        assert network["driver_spec"] == {"driver": "ovs_evpn"}
+        assert "cidr" not in network
+        subnets = client.build_collection_uri(["network", "subnets"])
+        subnet = client.post(subnets, json={
+            "network": network["uuid"], "cidr": "10.77.0.0/25",
+            "project_id": network["project_id"], "connection": None,
+        }).json()
+        assert subnet.get("connection") is None
+        assert "hypervisors" not in subnet
+
     def test_create_ovs_evpn_network(
         self, user_api_client, auth_user_admin, network_factory
     ):

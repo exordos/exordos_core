@@ -83,13 +83,13 @@ def test_retiring_network_is_not_recreated_during_reconciliation_or_retry():
     from exordos_core.network.driver import cloud
 
     driver = object.__new__(cloud.CloudNetworkDriver)
-    driver.network = types.SimpleNamespace(uuid=uuid.uuid4(), owner_network=uuid.uuid4())
+    driver.network = types.SimpleNamespace(uuid=uuid.uuid4(), root_uuid=uuid.uuid4())
     driver.cloud = mock.Mock()
     driver.cloud.network.return_value = None
     with (
         mock.patch.object(cloud.locking, "provider_lock", return_value=contextlib.nullcontext()),
         mock.patch.object(cloud.models.Network, "objects") as networks,
-        mock.patch.object(routed, "owner", return_value=mock.Mock(status="DELETING")),
+        mock.patch.object(routed, "parts", return_value=[]),
     ):
         networks.get_one.return_value = driver.network
         with driver.reconcile() as proceed:

@@ -41,18 +41,20 @@ def provider_lock(connection, blocking=True):
         engine.close_connection(handle)
 
 
-def lock_network_provider(network, session):
+def lock_network_provider(network, session, connection=None):
     """Serialize a catalog change with provider IPAM until commit."""
     from exordos_core.compute.dm import models
 
-    if not isinstance(network, models.Network):
-        network = models.Network.objects.get_one(
-            filters={"uuid": filters.EQ(network)}, session=session
-        )
-    if network.driver_spec.get("driver") == "cloud":
+    if connection is None:
+        if not isinstance(network, models.Network):
+            network = models.Network.objects.get_one(
+                filters={"uuid": filters.EQ(network)}, session=session
+            )
+        connection = network.driver_spec.get("connection")
+    if connection:
         session.execute(
             "SELECT pg_advisory_xact_lock(1129074518, hashtext(%s))",
-            (str(network.driver_spec["connection"]),),
+            (str(connection),),
         )
 
 
@@ -65,14 +67,14 @@ def network_delete_guard(method):
         from exordos_core.network import contracts
 
         with contracts.atomic_session(self._get_engine(), session) as current:
-            logical = getattr(self, "logical_network", None)
+            logical = getattr(self, "network", None)
             if logical is not None:
                 current.execute(
                     "SELECT pg_advisory_xact_lock(1381258580, hashtext(%s))",
                     (str(logical),),
                 )
             network = self if isinstance(self, models.Network) else self.network
-            lock_network_provider(network, current)
+            lock_network_provider(network, current, getattr(self, "connection", None))
             return method(self, session=current, **kwargs)
 
     return guarded

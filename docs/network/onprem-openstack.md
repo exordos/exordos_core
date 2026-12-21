@@ -109,29 +109,15 @@ The service address must be separate from a link gateway's host services, which
 reject new connections from the tunnel. Provider access and local agents'
 access to Core must survive loss of the cloud link.
 
-## Create the logical network
+## Extend the existing network
 
-`POST /v1/network/networks/`; save `NETWORK_ID`:
-
-```json
-{
-  "project_id": "<CORE_PROJECT_ID>",
-  "name": "application",
-  "cidr": "10.80.0.0/16"
-}
-```
-
-The CIDR is a pool for new `/23` subnets. Choose non-overlapping address ranges
-across all connected subnets, including the existing on-premises range.
+Use the existing subnet's `network` as `NETWORK_ID`. Choose a cloud CIDR
+that does not overlap any existing subnet.
 
 `PUT /v1/network/subnets/<ONPREM_SUBNET_ID>`:
 
 ```json
 {
-  "network": "<NETWORK_ID>",
-  "hypervisors": [
-    "<ONPREM_HYPERVISOR_ID>"
-  ],
   "gateway": {
     "role": "client",
     "external_subnet": "<ONPREM_TRANSPORT_SUBNET_ID>",
@@ -140,25 +126,20 @@ across all connected subnets, including the existing on-premises range.
 }
 ```
 
-The existing subnet and workloads keep their addresses. List all compatible
-on-premises hypervisors that may host its VMs. Values in `gateway` can instead
-be configured in their `network_defaults`.
-
 `POST /v1/network/subnets/`; save `CLOUD_SUBNET_ID`:
 
 ```json
 {
   "network": "<NETWORK_ID>",
-  "hypervisors": [
-    "<CLOUD_HYPERVISOR_ID>"
-  ],
+  "connection": "<CLOUD_HYPERVISOR_ID>",
+  "cidr": "10.80.0.0/24",
   "dns_servers": [
     "1.1.1.1"
   ]
 }
 ```
 
-Core allocates a `/23`, creates owned Neutron networking and manages the link.
+Core creates owned Neutron networking and manages the link.
 The on-premises gateway initiates it; no inbound NAT forwarding is required.
 No separate CloudNetworkLink request is necessary. Poll the subnet API until
 members are ACTIVE, then test application traffic in both directions.
@@ -238,7 +219,6 @@ Keep the generated UUIDs for subsequent show and delete commands.
 
 ```sh
 PROJECT_ID='<CORE_PROJECT_UUID>'
-ONPREM_HYPERVISOR_ID='<EXISTING_ONPREM_HYPERVISOR_UUID>'
 ONPREM_SUBNET_ID='<EXISTING_PRIVATE_SUBNET_UUID>'
 ONPREM_TRANSPORT_SUBNET_ID='<EXISTING_FLAT_TRANSPORT_SUBNET_UUID>'
 
@@ -253,7 +233,7 @@ WORKLOAD_IMAGE_URL='https://repo.exordos.com/<compatible-workload-image>'
 
 new_uuid() { python3 -c 'import uuid; print(uuid.uuid4())'; }
 CLOUD_HYPERVISOR_ID=$(new_uuid)
-NETWORK_ID=$(new_uuid)
+NETWORK_ID='<EXISTING_PRIVATE_NETWORK_UUID>'
 CLOUD_SUBNET_ID=$(new_uuid)
 NODESET_ID=$(new_uuid)
 WORK_DIR=$(mktemp -d)
@@ -283,15 +263,7 @@ exordos compute hypervisors add \
   --network-defaults-file "$WORK_DIR/cloud-network-defaults.json"
 ```
 
-Create the network, attach the existing subnet and allocate a cloud `/23`.
-The on-premises CIDR is preserved. Repeat `--hypervisor` when the same local
-subnet spans several compatible hosts in one fabric.
-
 ```sh
-exordos network networks add \
-  --uuid "$NETWORK_ID" --name application --project-id "$PROJECT_ID" \
-  --cidr 10.80.0.0/16 --connectivity auto
-
 cat > "$WORK_DIR/onprem-gateway.json" <<EOF
 {
   "role": "client",
@@ -301,13 +273,12 @@ cat > "$WORK_DIR/onprem-gateway.json" <<EOF
 EOF
 
 exordos network subnets update "$ONPREM_SUBNET_ID" \
-  --network "$NETWORK_ID" --hypervisor "$ONPREM_HYPERVISOR_ID" \
   --gateway-file "$WORK_DIR/onprem-gateway.json"
 
 exordos network subnets add \
   --uuid "$CLOUD_SUBNET_ID" --name application-openstack-a \
   --project-id "$PROJECT_ID" --network "$NETWORK_ID" \
-  --hypervisor "$CLOUD_HYPERVISOR_ID" --dns-server 1.1.1.1
+  --connection "$CLOUD_HYPERVISOR_ID" --cidr 10.80.0.0/24 --dns-server 1.1.1.1
 ```
 
 Core creates the link and both gateways. The cloud server accepts the connection

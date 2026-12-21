@@ -107,8 +107,8 @@ def test_neutron_reservations_precede_port_allocation_and_retry(client, reserved
 
 def test_remote_core_reservations_block_real_ipam_and_release(client, reserved):
     subnet, address = reserved
-    net = contract.create(client, ("network", "networks"), cidr=str(subnet.cidr))
-    external = placement.subnet(client, net, placement.local(client))
+    net = contract.create(client, ("network", "networks"))
+    external = placement.subnet(client, net, cidr=str(subnet.cidr))
     foreign = contract.create(
         client,
         ADDRESSES,
@@ -182,7 +182,7 @@ def test_catalog_insert_serializes_with_provider_allocations(reserved):
 
 def test_remote_routes_repair_drift_and_converge(client, reserved):
     subnet, _ = reserved
-    net = contract.create(client, ("network", "networks"), cidr=str(subnet.cidr))
+    net = contract.create(client, ("network", "networks"))
     hypervisor = placement.local(client)
     driver = object.__new__(remote.CoreNetworkDriver)
     driver.network = types.SimpleNamespace(owner_network=None)

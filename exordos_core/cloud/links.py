@@ -125,6 +125,7 @@ class CloudNetworkLink(
             network = compute.Network.objects.get_one(
                 filters={"uuid": filters.EQ(subnet.network)}, session=session
             )
+            network = routed.provider_network(network, subnet)
             try:
                 prefix = ipaddress.IPv4Network(str(subnet.cidr))
             except ValueError as error:

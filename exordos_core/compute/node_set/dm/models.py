@@ -66,11 +66,7 @@ class NodeSet(compute_models.NodeSet):
             )
             if (
                 network is not None
-                and network.driver_spec.get("driver") == "routed"
-                and any(
-                    local.driver_spec.get("driver") == "cloud"
-                    for local in routed.backing_networks(routed.parts(network)).values()
-                )
+                and routed.has_connections(network)
             ):
                 return (
                     sdk_models.SetDisksSpec(
@@ -90,7 +86,7 @@ class NodeSet(compute_models.NodeSet):
         network = compute_models.Network.objects.get_one(
             filters={"uuid": filters.EQ(subnet.network)}
         )
-        if network.driver_spec.get("driver") != "cloud":
+        if not subnet.connection and network.driver_spec.get("driver") != "cloud":
             return self.disk_spec
         return sdk_models.SetDisksSpec(
             disks=[{"ephemeral": False, **disk} for disk in self.disk_spec.disks]

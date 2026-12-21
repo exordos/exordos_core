@@ -35,11 +35,10 @@ Create these resources through the authenticated user API:
    `driver_spec.kind: "openstack"`, Keystone `auth_url`, `auth_type`, write-only
    `auth`, optional `region` and catalog `interface` (default `public`).
    Optional `network_defaults` supplies gateway image, external network and role.
-2. `POST /v1/network/networks/`: Core `project_id`, `name`, top-level IPv4
-   `cidr` allocation pool and optional `connectivity` policy.
-3. `POST /v1/network/subnets/`: `network` UUID and a `hypervisors` list containing
-   the cloud hypervisor UUID. Core allocates a `/23`. Optional `gateway` overrides
-   hypervisor defaults. Attach existing Core subnets with a subnet `PUT`.
+2. `POST /v1/network/networks/` with Core `project_id`, `name` and optional
+   `connectivity`, or use an existing EVPN network.
+3. `POST /v1/network/subnets/` with `network`, an explicit `cidr` and the cloud
+   hypervisor UUID in `connection`. Optional `gateway` overrides cloud defaults.
 4. Create Nodes or NodeSets referencing the logical network.
 
 The hypervisor represents one provider project and region and consumes its

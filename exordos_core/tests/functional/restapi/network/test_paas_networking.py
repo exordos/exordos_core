@@ -234,13 +234,13 @@ def test_migration_pins_existing_nodesets_without_moving_ports(client):
     body = nodeset(client, uuid.uuid4())
     node = replica(body)
     original = test_sdn_contract_api.node_ports(client, node)[0]
-    path = pathlib.Path(__file__).parents[5] / "migrations/0020-paas-networking-485e71.py"
+    path = pathlib.Path(__file__).parents[5] / "migrations/0019-network-sdn-9e41c7.py"
     spec = importlib.util.spec_from_file_location("paas_migration", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     with engines.engine_factory.get_engine().session_manager() as session:
-        module.migration_step.downgrade(session)
-        module.migration_step.upgrade(session)
+        module.migration_step.drop_placement(session)
+        module.migration_step.add_placement(session)
     parent = compute.NodeSet.objects.get_one(filters={"uuid": filters.EQ(body["uuid"])})
     assert str(parent.network_subnet) == original["subnet"]
     assert test_sdn_contract_api.node_ports(client, node)[0]["uuid"] == original["uuid"]

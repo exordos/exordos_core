@@ -1,111 +1,40 @@
-# Логические сети и подсети
+# Сети и подсети
 
-Network объединяет приватные подсети разных гипервизоров и облаков. CIDR сети —
-пул адресов. Subnet выбирает гипервизоры по UUID; учётные данные облака и настройки
-шлюза по умолчанию находятся в гипервизорах. NodeSet выбирает Network.
+Одна инсталляция Core обслуживает одну локальную фабрику EVPN. Создайте сеть
+через `POST /v1/network/networks/` с телом `{"name":"application","project_id":"<PROJECT_ID>"}`. По умолчанию
+Core выбирает драйвер `ovs_evpn`. Адреса задаются в подсетях.
 
-## Создание сети и подсети
+## Локальная подсеть
 
-`POST /v1/network/networks/`:
-
-```json
-{
-  "project_id": "<CORE_PROJECT_ID>",
-  "name": "application",
-  "cidr": "10.80.0.0/16",
-  "connectivity": {
-    "driver": "auto",
-    "protocol": "tcp",
-    "port": 443,
-    "mtu": 1380
-  }
-}
-```
-
-Пул IPv4 должен быть размером не меньше `/23`. Связность по умолчанию: `auto`,
-TCP/443, MTU 1380. CIDR сети, проект и политика связности неизменяемы.
-
-`POST /v1/network/subnets/`:
+`POST /v1/network/subnets/`
 
 ```json
-{
-  "network": "<NETWORK_ID>",
-  "hypervisors": [
-    "<HYPERVISOR_ID>"
-  ],
-  "dns_servers": [
-    "1.1.1.1"
-  ]
-}
+{"network":"<NETWORK_ID>","cidr":"10.80.0.0/24"}
 ```
 
-Core выделяет свободный `/23` и default route через первый доступный адрес.
-Явный CIDR должен быть свободным `/23` внутри пула. DNS задаётся на подсети.
-Диапазон сохраняется при изменениях метаданных и освобождается после очистки.
+Без `connection` или при `connection: null` подходят все совместимые локальные
+гипервизоры. Подключение нового хоста не требует изменения подсети.
+Сеть `flat_bridge` остаётся локальной.
 
-Облачная подсеть указывает ровно один гипервизор `kind: "openstack"` в проекте
-Core этой сети. Местная SDN-подсеть может указывать несколько совместимых
-гипервизоров `libvirt` или `exordos_local_hyper` с включённым OVS в одной фабрике.
-ВМ могут размещаться на любом выбранном хосте. Гипервизор OpenStack описывает
-проект и регион провайдера, а не отдельный хост Nova.
+## Подключение облака
 
-## Подключение существующей подсети
-
-`PUT /v1/network/subnets/<SUBNET_ID>`:
+Для [OpenStack](onprem-openstack.ru.md) или [удалённого Core](core-multicloud.ru.md)
+добавьте подсеть в ту же сеть. Укажите UUID подключения и свободный диапазон IPv4.
+Поля `network`, `connection` и `cidr` после создания неизменяемы.
 
 ```json
-{
-  "network": "<NETWORK_ID>",
-  "hypervisors": [
-    "<ONPREM_HOST_A>",
-    "<ONPREM_HOST_B>"
-  ],
-  "gateway": {
-    "role": "client",
-    "external_subnet": "<TRANSPORT_SUBNET_ID>",
-    "gateway_image": "https://images.example/gateway.raw.zst"
-  }
-}
+{"network":"<NETWORK_ID>","cidr":"10.81.0.0/25","connection":"<CLOUD_ID>"}
 ```
 
-CIDR, адреса и нагрузки сохраняются. Импортируемый CIDR может находиться вне пула,
-но не должен пересекаться с другими участниками. Драйвер исходной сети должен
-соответствовать выбранным гипервизорам. Удаление импортированного участника
-из общей сети сохраняет исходные подсеть и сеть.
+Подсети одного подключения используют общую сеть провайдера. В OpenStack
+маршруты обслуживает Neutron, в удалённом Core работает его локальная фабрика.
+Для связи разных подключений Core управляет шлюзами OpenVPN. До добавления
+второй площадки задайте `gateway` на локальных подсетях и `network_defaults`
+на облачном подключении. Параметры подсети имеют приоритет. Создание облачной
+подсети и изменение шлюза требуют соответствующего права `compute.hypervisor`.
 
-## Связность
-
-`auto` соединяет новые подсети одного облачного гипервизора общим маршрутизатором
-Neutron; их внешняя сеть должна совпадать. Другие пары, включая импортированные
-подсети, используют принадлежащий сети CloudNetworkLink с управляемыми шлюзами
-OpenVPN. `connectivity.driver: "openvpn"` выбирает OpenVPN для всех пар.
-Каждый шлюз получает отдельную туннельную сеть /24 из `100.127.0.0/16`.
-В пределах одной связи выделение исключает подсети участников и сохраняет
-резерв удаляемого шлюза до завершения очистки. Независимые связи могут
-использовать одинаковые туннельные адреса.
-
-Настройте `Hypervisor.network_defaults` до добавления подсетей либо переопределите
-значения через `Subnet.gateway`. Для облака доступны `external_network`,
-`gateway_image`, `role`, `gateway_cores` и `gateway_ram`. Для местных
-гипервизоров — `external_subnet`, `gateway_image`, `gateway_disk`, те же
-параметры роли и ресурсов, либо готовый `agent` с необязательным доступным
-`endpoint`. Требования к шлюзам описаны в
-[OpenStack multicloud](openstack-multicloud.md).
-
-Итоговые настройки должны совпадать у хостов одной местной подсети; явное
-переопределение на подсети разрешает различия. Значения фиксируются при подключении.
-Размещение, CIDR и параметры сети провайдера неизменяемы. Настройки шлюза можно
-менять до привязки endpoint при сохранении параметров сети провайдера.
-
-Роли: `auto`, `server`, `client`. On-premises за NAT может инициировать
-соединения к floating IP шлюза OpenStack. Каждой паре нужна принимающая сторона:
-два явных клиента или два явных сервера отклоняются. Связи образуют прямой full
-mesh без транзита и L2 extension. Автоматическим link владеет Core; состав
-участников меняется через подсети.
-
-Управление сетью и её подсетями дополнительно требует соответствующего права
-`compute.hypervisor`, поскольку создаёт инфраструктуру. Выделение ресурсов
-нагрузке следует обычным правилам проекта и публичных сетей.
+По умолчанию `connectivity` задаёт TCP/443 и MTU 1380. Укажите параметры при
+создании сети. Политика связности неизменяема.
 
 ## Размещение нагрузки
 
@@ -148,7 +77,7 @@ NodeSet выбирает логическую сеть:
 ## Наблюдение и удаление
 
 `GET /v1/network/subnets/?network=<NETWORK_ID>` возвращает участников с логической
-`network`, `hypervisors`, выделенным `cidr`, `status` и `error`.
+`network`, `connection`, `cidr`, `status` и `error`.
 
 `DELETE /v1/network/subnets/<SUBNET_ID>` удаляет участника. Очистка асинхронна;
 при сбое запись остаётся DELETING для повторной попытки. Нагрузки, пользовательские
@@ -159,12 +88,9 @@ NodeSet выбирает логическую сеть:
 ## CLI
 
 ```sh
-exordos network networks add --name application --project-id "$PROJECT_ID" \
-  --cidr 10.80.0.0/16 --connectivity auto
+exordos network subnets update "$ONPREM_SUBNET_ID" --gateway-file gateway.json
 exordos network subnets add --name application-cloud --project-id "$PROJECT_ID" \
-  --network "$NETWORK_ID" --hypervisor "$CLOUD_ID"
-exordos network subnets update "$ONPREM_SUBNET_ID" --network "$NETWORK_ID" \
-  --hypervisor "$HOST_A" --hypervisor "$HOST_B" --gateway-file gateway.json
+  --network "$NETWORK_ID" --connection "$CLOUD_ID" --cidr 10.81.0.0/25
 exordos compute sets add --project-id "$PROJECT_ID" --image "$IMAGE" \
   --network "$NETWORK_ID" --durable --replicas 2 \
   --placement-kind anti-affinity --placement-scope site

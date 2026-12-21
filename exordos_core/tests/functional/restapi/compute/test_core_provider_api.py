@@ -336,7 +336,7 @@ def test_claiming_foreign_project_port_is_rejected_without_mutation(reserved):
 def test_node_can_claim_secondary_port_from_another_logical_network(reserved):
     client, root, primary = reserved
     host = test_subnet_placement.local(client)
-    other = create(client, ("network", "networks"), cidr="10.82.0.0/16")
+    other = create(client, ("network", "networks"))
     other_subnet = test_subnet_placement.subnet(client, other, host)
     secondary = create(client, ("network", "ports"), subnet=other_subnet["uuid"])
     node = create(

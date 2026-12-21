@@ -1087,7 +1087,7 @@ def network_factory():
             ),
             **kwargs,
         )
-        return network.dump_to_simple_view(skip=["driver_state", "is_default", "owner_network"])
+        return network.dump_to_simple_view(skip=["driver_state", "is_default"])
 
     return factory
 
@@ -1111,7 +1111,7 @@ def subnet_factory():
             cidr=netaddr.IPNetwork(cidr),
             **kwargs,
         )
-        return subnet.dump_to_simple_view(skip=["logical_network", "status", "error"])
+        return subnet.dump_to_simple_view(skip=["status", "error"])
 
     return factory
 

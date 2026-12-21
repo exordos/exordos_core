@@ -45,17 +45,20 @@ def cloud(client, **kwargs):
 
 
 def network(client, **kwargs):
-    return test_sdn_contract_api.create(client, ("network", "networks"), cidr="10.80.0.0/16", **kwargs)
+    return test_sdn_contract_api.create(client, ("network", "networks"), **kwargs)
 
 
-def subnet(client, net, *hypervisors, **kwargs):
+def subnet(client, net, pool=None, **kwargs):
+    if pool and pool["driver_spec"]["kind"] in {"openstack", "core"}:
+        kwargs["connection"] = pool["uuid"]
+    existing = models.Subnet.objects.get_all(filters={"network": filters.EQ(net["uuid"])})
+    used = {str(item.cidr) for item in existing}
+    kwargs.setdefault("cidr", next(
+        f"10.80.{n}.0/24" for n in range(256) if f"10.80.{n}.0/24" not in used
+    ))
     try:
         return test_sdn_contract_api.create(
-            client,
-            ("network", "subnets"),
-            network=net["uuid"],
-            hypervisors=[item["uuid"] for item in hypervisors],
-            **kwargs,
+            client, ("network", "subnets"), network=net["uuid"], **kwargs
         )
     except exceptions.BadRequestError as error:
         pytest.fail(error.cause.response.text)
@@ -79,14 +82,14 @@ def test_hypervisor_is_the_cloud_and_never_returns_credentials(client):
     assert target["driver_spec"]["kind"] == "cloud"
 
 
-def test_subnets_own_placement_and_allocate_stable_23_ranges(client):
+def test_subnets_keep_explicit_ranges_and_connection(client):
     hypervisor = cloud(client)
     net = network(client)
     first = subnet(client, net, hypervisor)
     second = subnet(client, net, hypervisor)
-    assert [first["cidr"], second["cidr"]] == ["10.80.0.0/23", "10.80.2.0/23"]
+    assert [first["cidr"], second["cidr"]] == ["10.80.0.0/24", "10.80.1.0/24"]
     assert first["network"] == net["uuid"]
-    assert first["hypervisors"] == [hypervisor["uuid"]]
+    assert first["connection"] == hypervisor["uuid"]
     assert {
         item["uuid"]
         for item in client.get(
@@ -164,26 +167,19 @@ def test_local_subnet_spans_multiple_hypervisors_without_pinning_to_one_host(cli
     from exordos_core.network import routed
 
     net = network(client)
-    pools = [local(client, site="dc1"), local(client, site="dc1")]
-    member = subnet(client, net, *pools)
-    activate([member])
+    first = local(client, site="dc1")
+    member = subnet(client, net, gateway={"agent": str(uuid.uuid4())})
+    remote = cloud(client, network_defaults={
+        "external_network": str(uuid.uuid4()), "gateway_image": "ubuntu"
+    })
+    subnet(client, net, remote)
     pending = node(client, net)
     model = models.Node.objects.get_one(filters={"uuid": filters.EQ(pending["uuid"])})
-    for pool in pools:
+    for pool in (first, local(client, site="dc2")):
         stored = models.MachinePool.objects.get_one(
             filters={"uuid": filters.EQ(pool["uuid"])}
         )
         assert routed.candidate(model, stored).uuid == uuid.UUID(member["uuid"])
-    unrelated = local(client, site="dc1")
-    assert (
-        routed.candidate(
-            model,
-            models.MachinePool.objects.get_one(
-                filters={"uuid": filters.EQ(unrelated["uuid"])}
-            ),
-        )
-        is False
-    )
 
 
 def test_cloud_subnet_cannot_span_hypervisors_or_provider_scopes(client):
@@ -197,12 +193,12 @@ def test_cloud_subnet_cannot_span_hypervisors_or_provider_scopes(client):
             hypervisors=[pool["uuid"] for pool in pools],
         )
     foreign = cloud(client, project_id=str(uuid.uuid4()))
-    with pytest.raises(exceptions.BadRequestError):
+    with pytest.raises(exceptions.NotFoundError):
         test_sdn_contract_api.create(
             client,
             ("network", "subnets"),
             network=net["uuid"],
-            hypervisors=[foreign["uuid"]],
+            connection=foreign["uuid"], cidr="10.2.0.0/24",
         )
 
 
@@ -256,15 +252,9 @@ def test_native_subnets_share_router_without_a_public_gateway_image(client):
     pool = cloud(client)
     net = network(client)
     members = [subnet(client, net, pool), subnet(client, net, pool)]
-    locals_ = [
-        models.Network.objects.get_one(
-            filters={
-                "uuid": filters.EQ(routed.owner(subnet=member["uuid"]).network)
-            }
-        )
-        for member in members
-    ]
-    assert routed.router_id(locals_[0]) == routed.router_id(locals_[1])
+    locals_ = [routed.provider_network(root(net), routed.owner(subnet=m["uuid"])) for m in members]
+    assert locals_[0].uuid == locals_[1].uuid
+    assert routed.router_id(locals_[0]) == routed.router_id(locals_[1]) is not None
     routed.reconcile(root(net))
     assert links.CloudNetworkLink.objects.get_all() == []
 
@@ -306,7 +296,7 @@ def test_mesh_rejects_two_outbound_only_hypervisors_before_allocating_second_sub
             client,
             ("network", "subnets"),
             network=net["uuid"],
-            hypervisors=[second["uuid"]],
+            connection=second["uuid"], cidr="10.81.0.0/24",
         )
     assert (
         len(
@@ -404,13 +394,13 @@ def test_mutations_preserve_network_and_subnet_placement(client):
     with pytest.raises(exceptions.ConflictError):
         client.put(
             test_sdn_contract_api.resource(client, "network", "networks", net["uuid"]),
-            json={"cidr": "10.90.0.0/16"},
+            json={"connectivity": {"driver": "openvpn"}},
         )
     other = cloud(client)
     with pytest.raises(exceptions.ConflictError):
         client.put(
             test_sdn_contract_api.resource(client, "network", "subnets", members[0]["uuid"]),
-            json={"hypervisors": [other["uuid"]]},
+            json={"connection": other["uuid"]},
         )
     with pytest.raises(exceptions.ConflictError):
         client.delete(test_sdn_contract_api.resource(client, "compute", "hypervisors", pools[0]["uuid"]))
@@ -421,64 +411,33 @@ def test_mutations_preserve_network_and_subnet_placement(client):
         )
 
 
-def test_import_preserves_cidr_and_existing_workloads_and_detaches_without_deleting(
-    client,
-):
-    from exordos_core.compute.node_set.dm import models as node_set_dm_models
-    from exordos_core.network import routed
-
-    pool = local(client)
-    backend = test_sdn_contract_api.create(
-        client, ("network", "networks"), driver_spec={"driver": "ovs_evpn"}
-    )
-    original = test_sdn_contract_api.create(
-        client, ("network", "subnets"), network=backend["uuid"], cidr="10.99.0.0/24"
-    )
-    group = node_set_dm_models.NodeSet.restore_from_simple_view(
-        project_id=str(uuid.UUID(int=0)),
-        cores=1,
-        ram=512,
-        disk_spec={"kind": "root_disk", "image": "cirros"},
-        default_network={"subnet": original["uuid"]},
-    )
-    group.insert()
+def test_add_cloud_to_existing_local_network_preserves_ports_and_vni(client):
     net = network(client)
-    imported = client.put(
-        test_sdn_contract_api.resource(client, "network", "subnets", original["uuid"]),
-        json={"network": net["uuid"], "hypervisors": [pool["uuid"]]},
-    ).json()
-    assert imported["cidr"] == original["cidr"]
-    assert imported["network"] == net["uuid"]
-    with pytest.raises(exceptions.ConflictError):
-        client.delete(test_sdn_contract_api.resource(client, "network", "networks", net["uuid"]))
-    replica = group.gen_nodes(group.project_id)[0]
-    replica.insert()
-    replica.delete()
-    group.delete()
-    client.delete(test_sdn_contract_api.resource(client, "network", "networks", net["uuid"]))
-    routed.reconcile(root(net))
-    preserved = client.get(
-        test_sdn_contract_api.resource(client, "network", "subnets", original["uuid"])
-    ).json()
-    assert preserved["network"] == backend["uuid"]
-    assert preserved["cidr"] == original["cidr"]
+    local_subnet = subnet(client, net, cidr="10.99.0.0/25")
+    guest = node(client, net)
+    ports = test_sdn_contract_api.node_ports(client, guest)
+    path = test_sdn_contract_api.resource(client, "network", "subnets", local_subnet["uuid"])
+    client.put(path, json={"gateway": {"agent": str(uuid.uuid4())}})
+    pool = cloud(client, network_defaults={
+        "external_network": str(uuid.uuid4()), "gateway_image": "ubuntu"
+    })
+    before = {n.uuid for n in models.Network.objects.get_all()}
+    subnet(client, net, pool, cidr="10.100.0.0/26")
+    assert before == {n.uuid for n in models.Network.objects.get_all()}
+    assert root(net).driver_state["vni"] == net["driver_state"]["vni"]
+    assert client.get(path).json()["network"] == net["uuid"]
+    assert test_sdn_contract_api.node_ports(client, guest) == ports
 
 
-def test_import_cannot_overlap_allocated_ranges(client):
-    pool = local(client)
+def test_overlapping_provider_cidr_is_rejected(client):
     net = network(client)
-    subnet(client, net, pool)
-    backend = test_sdn_contract_api.create(
-        client, ("network", "networks"), driver_spec={"driver": "ovs_evpn"}
-    )
-    original = test_sdn_contract_api.create(
-        client, ("network", "subnets"), network=backend["uuid"], cidr="10.80.0.0/24"
-    )
-    with pytest.raises(exceptions.BadRequestError):
-        client.put(
-            test_sdn_contract_api.resource(client, "network", "subnets", original["uuid"]),
-            json={"network": net["uuid"], "hypervisors": [pool["uuid"]]},
+    subnet(client, net, cidr="10.80.0.0/24")
+    with pytest.raises(exceptions.BadRequestError) as error:
+        test_sdn_contract_api.create(
+            client, ("network", "subnets"), network=net["uuid"],
+            connection=cloud(client)["uuid"], cidr="10.80.0.0/25"
         )
+    assert "overlap" in error.value.cause.response.text
 
 
 @pytest.mark.parametrize("fail_at", [1, 2])
@@ -534,7 +493,7 @@ def test_group_membership_rules_resolve_only_addresses_in_the_same_logical_netwo
     for index, member in enumerate(members):
         row = test_sdn_contract_api.create(client, ("network", "ports"), subnet=member["uuid"])
         port = models.Port.objects.get_one(filters={"uuid": filters.EQ(row["uuid"])})
-        port.ipv4 = netaddr.IPAddress(f"10.80.{index * 2}.10")
+        port.ipv4 = netaddr.IPAddress(f"10.80.{index}.10")
         port.update()
         catalog.PortSecurityGroup(
             project_id=uuid.UUID(int=0),
@@ -550,7 +509,7 @@ def test_group_membership_rules_resolve_only_addresses_in_the_same_logical_netwo
     }
     assert {
         rule["remote_ip"] for rule in routed.expand_security_rules(ports[0], [rule])
-    } == {"10.80.0.10/32", "10.80.2.10/32"}
+    } == {"10.80.0.10/32", "10.80.1.10/32"}
     catalog.PortSecurityGroup.objects.get_one(
         filters={"port": filters.EQ(ports[1].uuid)}
     ).delete()
@@ -606,33 +565,23 @@ def test_read_only_user_cannot_create_network_infrastructure(
             json={
                 "project_id": str(uuid.UUID(int=0)),
                 "network": net["uuid"],
-                "hypervisors": [pool["uuid"]],
+                "connection": pool["uuid"], "cidr": "10.0.0.0/24",
             },
         )
 
 
-@pytest.mark.parametrize("selector", ["subnet", "network"])
-def test_new_workloads_reference_the_logical_network_not_backing_resources(
-    client, selector
-):
-    from exordos_core.network import routed
-
+def test_explicit_connected_subnet_creates_port_in_requested_network(client):
     net, _, members = mesh(client, count=1)
-    part = routed.owner(subnet=members[0]["uuid"])
-    ref = str(part.uuid if selector == "subnet" else part.network)
-    with pytest.raises(exceptions.BadRequestError):
-        test_sdn_contract_api.create(
-            client,
-            ("compute", "nodes"),
-            cores=1,
-            ram=512,
-            disk_spec={"kind": "root_disk", "image": "cirros"},
-            default_network={selector: ref},
-        )
+    guest = test_sdn_contract_api.create(
+        client, ("compute", "nodes"), cores=1, ram=512,
+        disk_spec={"kind": "root_disk", "image": "cirros"},
+        default_network={"subnet": members[0]["uuid"]},
+    )
+    assert test_sdn_contract_api.node_ports(client, guest)[0]["subnet"] == members[0]["uuid"]
 
 
 def test_hardware_and_existing_nodes_cannot_change_logical_placement(client):
-    net = network(client)
+    net, _, _ = mesh(client, count=1)
     with pytest.raises(exceptions.BadRequestError):
         node(client, net, node_type="HW")
     pending = node(client, net)
@@ -650,7 +599,7 @@ def test_populated_nodeset_cannot_change_network(client):
 
     from exordos_core.compute.node_set.dm import models as node_set_dm_models
 
-    net = network(client)
+    net, _, _ = mesh(client, count=1)
     group = node_set_dm_models.NodeSet.restore_from_simple_view(
         project_id=str(uuid.UUID(int=0)),
         cores=1,
@@ -749,24 +698,12 @@ def test_cidr_is_reusable_only_after_subnet_cleanup_completes(client, monkeypatc
 
 
 @pytest.mark.parametrize("cloud_backend", [False, True])
-def test_imported_subnet_controls_paas_disk_defaults(client, cloud_backend):
+def test_subnet_connection_controls_paas_disk_defaults(client, cloud_backend):
     from exordos_core.compute.node_set.dm import models as node_set_dm_models
 
     pool = cloud(client) if cloud_backend else local(client)
-    driver = (
-        {"driver": "cloud", "connection": pool["uuid"]}
-        if cloud_backend
-        else {"driver": "ovs_evpn"}
-    )
-    backend = test_sdn_contract_api.create(client, ("network", "networks"), driver_spec=driver)
-    original = test_sdn_contract_api.create(
-        client, ("network", "subnets"), network=backend["uuid"], cidr="10.99.0.0/24"
-    )
     net = network(client)
-    client.put(
-        test_sdn_contract_api.resource(client, "network", "subnets", original["uuid"]),
-        json={"network": net["uuid"], "hypervisors": [pool["uuid"]]},
-    )
+    subnet(client, net, pool)
     group = node_set_dm_models.NodeSet.restore_from_simple_view(
         project_id=str(uuid.UUID(int=0)),
         cores=1,
@@ -817,35 +754,17 @@ def test_idle_reconciliation_does_not_rewrite_observed_state(client):
     assert stamp == (root(net).updated_at, routed.owner(subnet=stored.uuid).updated_at)
 
 
-def test_public_logical_network_allows_allocation_in_imported_private_subnet(client):
+def test_public_network_allows_allocation_in_connected_subnet(client):
     from exordos_core.user_api.network.dm import models as catalog
 
-    pool = local(client)
-    backend = test_sdn_contract_api.create(
-        client, ("network", "networks"), driver_spec={"driver": "ovs_evpn"}
-    )
-    original = test_sdn_contract_api.create(
-        client, ("network", "subnets"), network=backend["uuid"], cidr="10.99.0.0/24"
-    )
     net = network(client, access="public")
-    client.put(
-        test_sdn_contract_api.resource(client, "network", "subnets", original["uuid"]),
-        json={"network": net["uuid"], "hypervisors": [pool["uuid"]]},
-    )
-    stored = models.Subnet.objects.get_one(
-        filters={"uuid": filters.EQ(original["uuid"])}
-    )
+    member = subnet(client, net, cloud(client))
+    stored = models.Subnet.objects.get_one(filters={"uuid": filters.EQ(member["uuid"])})
     assert catalog.may_allocate_in(uuid.uuid4(), stored)
-    assert (
-        models.Network.objects.get_one(
-            filters={"uuid": filters.EQ(backend["uuid"])}
-        ).access
-        == "private"
-    )
 
 
 def test_hardware_nodeset_cannot_request_logical_network(client):
-    net = network(client)
+    net, _, _ = mesh(client, count=1)
     with pytest.raises(exceptions.BadRequestError):
         test_sdn_contract_api.create(
             client,
@@ -858,24 +777,13 @@ def test_hardware_nodeset_cannot_request_logical_network(client):
         )
 
 
-def test_import_cannot_change_the_existing_address_range(client):
-    pool = local(client)
-    backend = test_sdn_contract_api.create(
-        client, ("network", "networks"), driver_spec={"driver": "ovs_evpn"}
-    )
-    original = test_sdn_contract_api.create(
-        client, ("network", "subnets"), network=backend["uuid"], cidr="10.99.0.0/24"
-    )
-    net = network(client)
+def test_cannot_reparent_subnet_or_change_its_connection(client):
+    original = subnet(client, network(client))
+    path = test_sdn_contract_api.resource(client, "network", "subnets", original["uuid"])
     with pytest.raises(exceptions.ConflictError):
-        client.put(
-            test_sdn_contract_api.resource(client, "network", "subnets", original["uuid"]),
-            json={
-                "network": net["uuid"],
-                "hypervisors": [pool["uuid"]],
-                "ip_range": "10.99.0.10-10.99.0.100",
-            },
-        )
+        client.put(path, json={"network": network(client)["uuid"]})
+    with pytest.raises(exceptions.ConflictError):
+        client.put(path, json={"connection": cloud(client)["uuid"]})
 
 
 def test_owned_local_gateway_bootstraps_in_a_logical_subnet(client):
@@ -902,7 +810,7 @@ def test_owned_local_gateway_bootstraps_in_a_logical_subnet(client):
             "gateway_image": "https://images.example/gateway.raw.zst",
         },
     )
-    forbidden = local(client)
+    additional = local(client)
     remote = cloud(
         client,
         network_defaults={
@@ -912,7 +820,7 @@ def test_owned_local_gateway_bootstraps_in_a_logical_subnet(client):
         },
     )
     net = network(client)
-    member = subnet(client, net, allowed)
+    member = subnet(client, net, gateway=allowed["network_defaults"])
     subnet(client, net, remote)
     routed.reconcile(root(net))
     link = links.CloudNetworkLink.objects.get_one(
@@ -927,7 +835,7 @@ def test_owned_local_gateway_bootstraps_in_a_logical_subnet(client):
         len(models.Port.objects.get_all(filters={"node": filters.EQ(gateway.uuid)}))
         == 2
     )
-    for pool, expected in ((allowed, True), (forbidden, False)):
+    for pool, expected in ((allowed, True), (additional, True)):
         stored = models.MachinePool.objects.get_one(
             filters={"uuid": filters.EQ(pool["uuid"])}
         )
@@ -937,22 +845,12 @@ def test_owned_local_gateway_bootstraps_in_a_logical_subnet(client):
     assert all(part.status == "DELETING" for part in routed.parts(root(net)))
 
 
-def test_node_accepts_reserved_port_in_imported_subnet(client):
-    pool = local(client)
-    backend = test_sdn_contract_api.create(
-        client, ("network", "networks"), driver_spec={"driver": "ovs_evpn"}
-    )
-    original = test_sdn_contract_api.create(
-        client, ("network", "subnets"), network=backend["uuid"], cidr="10.99.0.0/24"
-    )
-    net = network(client)
-    client.put(
-        test_sdn_contract_api.resource(client, "network", "subnets", original["uuid"]),
-        json={"network": net["uuid"], "hypervisors": [pool["uuid"]]},
-    )
+def test_node_accepts_reserved_port_in_connected_subnet(client):
+    net, _, members = mesh(client, count=1)
+    original = members[0]
     port = test_sdn_contract_api.create(client, ("network", "ports"), subnet=original["uuid"])
     with pytest.raises(exceptions.ConflictError):
-        node(client, network(client), ports=[port["uuid"]])
+        node(client, mesh(client, count=1)[0], ports=[port["uuid"]])
     guest = node(client, net, ports=[port["uuid"]])
     attached = client.get(test_sdn_contract_api.resource(client, "network", "ports", port["uuid"])).json()
     assert attached["node"] == guest["uuid"]
@@ -1070,3 +968,43 @@ def test_one_topology_per_network_iteration(client, monkeypatch):
                 assert len(routed.link_destinations(link, member["uuid"])) == 2
             routed.reconcile(logical)
         assert plan.call_count == count
+
+
+def test_provider_inventory_is_scoped_to_network_and_connection(client):
+
+    from exordos_core.network import routed
+    from exordos_core.network import service
+
+    net, pools, members = mesh(client, native=True)
+    third = cloud(client, network_defaults=pools[0]["network_defaults"])
+    extra = subnet(client, net, third)
+    worker = service.NetworkService()
+    mapping = worker._build_network_map(worker._get_subnet_map())
+    inventories = {
+        provider.driver_spec["connection"]: {str(item.uuid) for item in subnets}
+        for provider, subnets in mapping.items()
+        if getattr(provider, "root_uuid", None) == uuid.UUID(net["uuid"])
+    }
+    assert inventories == {
+        pools[0]["uuid"]: {m["uuid"] for m in members},
+        third["uuid"]: {extra["uuid"]},
+    }
+    for provider, items in mapping.items():
+        if getattr(provider, "root_uuid", None):
+            assert {s.uuid for s in worker._get_subnet_map(provider)} == {s.uuid for s in items}
+            assert routed.current_provider(provider).uuid == provider.uuid
+
+
+def test_cleanup_preserves_provider_network_until_last_subnet(client, monkeypatch):
+    from unittest import mock
+
+    from exordos_core.network import routed
+
+    net, _, members = mesh(client, native=True)
+    driver = mock.Mock()
+    monkeypatch.setattr(models.Network, "load_driver", lambda self: driver)
+    for index, member in enumerate(members):
+        client.delete(test_sdn_contract_api.resource(client, "network", "subnets", member["uuid"]))
+        routed.reconcile(root(net))
+        assert driver.delete_subnet.call_count == index + 1
+        assert driver.delete_network.call_count == index

@@ -1133,7 +1133,7 @@ class TestOvsEvpnE2E(_EvpnStand):
         step = runpy.run_path(
             str(
                 pathlib.Path(__file__).parents[4]
-                / "migrations/0021-evpn-egress-policy-c3a4f1.py"
+                / "migrations/0019-network-sdn-9e41c7.py"
             )
         )["migration_step"]
         with engines.engine_factory.get_engine().session_manager() as session:
@@ -1141,7 +1141,7 @@ class TestOvsEvpnE2E(_EvpnStand):
                 "UPDATE ua_target_resources SET updated_at = '2000-01-01' WHERE res_uuid = %s",
                 (target.res_uuid,),
             )
-            step.upgrade(session)
+            step.refresh_hosts(session)
         migrated = next(row for row in _resources("evpn_host") if row.uuid == hyp.uuid)
         assert migrated.updated_at.year > 2000
 

@@ -487,8 +487,10 @@ class SchedulerService(basic.BasicService):
             network = models.Network.objects.get_one(
                 filters={"uuid": dm_filters.EQ(subnet.network)}
             )
-            if subnet.logical_network and pool.uuid not in subnet.hypervisors:
-                return False
+            if subnet.connection:
+                if not cloud or subnet.connection != pool.uuid or subnet.status != "ACTIVE":
+                    return False
+                continue
             spec = network.driver_spec
             if spec.get("driver") == "cloud":
                 if not cloud or str(spec.get("connection")) != str(pool.uuid):

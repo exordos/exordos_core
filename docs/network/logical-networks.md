@@ -1,109 +1,39 @@
-# Logical networks and subnets
+# Networks and subnets
 
-Network groups private subnets across hypervisors and clouds. Its CIDR is an
-allocation pool. Subnet selects hypervisors by UUID; cloud credentials and
-optional gateway defaults belong to those hypervisors. NodeSets select Network.
+One Core installation provides one local EVPN fabric. Create a network with
+`POST /v1/network/networks/` and `{"name":"application","project_id":"<PROJECT_ID>"}`. The default driver is
+`ovs_evpn`. Address ranges belong to subnets.
 
-## Create a network and subnet
+## Local subnet
 
-`POST /v1/network/networks/`:
-
-```json
-{
-  "project_id": "<CORE_PROJECT_ID>",
-  "name": "application",
-  "cidr": "10.80.0.0/16",
-  "connectivity": {
-    "driver": "auto",
-    "protocol": "tcp",
-    "port": 443,
-    "mtu": 1380
-  }
-}
-```
-
-The IPv4 pool must be at least a `/23`. Default connectivity is `auto`, TCP/443,
-MTU 1380. Network CIDR, project and connectivity are immutable.
-
-`POST /v1/network/subnets/`:
+`POST /v1/network/subnets/`
 
 ```json
-{
-  "network": "<NETWORK_ID>",
-  "hypervisors": [
-    "<HYPERVISOR_ID>"
-  ],
-  "dns_servers": [
-    "1.1.1.1"
-  ]
-}
+{"network":"<NETWORK_ID>","cidr":"10.80.0.0/24"}
 ```
 
-Core allocates a free `/23` and a default route through its first usable address.
-An explicit CIDR must be a free `/23` inside the pool. DNS belongs to each subnet.
-Allocation survives metadata changes and is released only after subnet cleanup.
+Omit `connection` or set it to null to use all compatible local hypervisors.
+Adding a host requires no subnet update. Flat bridges remain local.
 
-A cloud subnet names exactly one `kind: "openstack"` hypervisor in the network's
-Core project. A local SDN subnet can name several compatible `libvirt` or
-`exordos_local_hyper` hypervisors with OVS enabled in one SDN fabric. This allows
-scheduling on any selected host. An OpenStack hypervisor describes a provider
-project and region rather than an individual Nova host.
+## Cloud subnet
 
-## Import an existing subnet
-
-`PUT /v1/network/subnets/<SUBNET_ID>`:
+For [OpenStack](onprem-openstack.md) or [remote Core](core-multicloud.md), add
+a subnet to the same network with a connection UUID and a non-overlapping IPv4
+range. The subnet's `network`, `cidr` and `connection` are immutable.
 
 ```json
-{
-  "network": "<NETWORK_ID>",
-  "hypervisors": [
-    "<ONPREM_HOST_A>",
-    "<ONPREM_HOST_B>"
-  ],
-  "gateway": {
-    "role": "client",
-    "external_subnet": "<TRANSPORT_SUBNET_ID>",
-    "gateway_image": "https://images.example/gateway.raw.zst"
-  }
-}
+{"network":"<NETWORK_ID>","cidr":"10.81.0.0/25","connection":"<CLOUD_ID>"}
 ```
 
-CIDR, addresses and workloads are preserved. An imported CIDR can be outside the
-allocation pool but must not overlap another member. The backing driver must
-match the chosen hypervisors. Removing an imported subnet from the logical
-network preserves its original subnet and network.
+Subnets on one connection share one provider network. OpenStack uses a Neutron
+router. Remote Core uses its local fabric. Core manages OpenVPN gateways between
+different connections. Before adding a second site, configure `gateway` on local
+subnets and `network_defaults` on the cloud connection. Subnet overrides take
+priority. Cloud subnet creation and gateway changes require the corresponding
+`compute.hypervisor` permission.
 
-## Connectivity
-
-`auto` connects new subnets of the same cloud hypervisor through one Neutron
-router; their external network must match. Other pairs, including imports, use
-an owned CloudNetworkLink with managed OpenVPN gateways.
-`connectivity.driver: "openvpn"` uses OpenVPN for every pair.
-Each gateway receives a /24 tunnel subnet from `100.127.0.0/16`. Allocation
-excludes member subnets and reserves retiring gateways' ranges until cleanup
-finishes. Independent links can reuse tunnel addresses.
-
-Configure `Hypervisor.network_defaults` before adding subnets, or override it
-through `Subnet.gateway`. Cloud options are `external_network`, `gateway_image`,
-`role`, `gateway_cores` and `gateway_ram`. Local options are `external_subnet`,
-`gateway_image`, `gateway_disk`, the same role and resource options, or an existing
-`agent` with an optional reachable `endpoint`.
-See [OpenStack multicloud](openstack-multicloud.md) for gateway requirements.
-
-Effective defaults must agree across hosts of one local subnet; an explicit
-subnet override resolves differences. Defaults are captured at attachment.
-Placement, CIDR and provider backing are immutable. Gateway settings can change
-before an endpoint is bound, provided the provider backing stays the same.
-
-Roles are `auto`, `server` and `client`. On-premises behind NAT can initiate
-connections to an OpenStack gateway's floating IP. Every pair needs an accepting
-side: two explicit clients or two explicit servers are rejected. Connections
-form a direct mesh without transit or L2 extension. Core owns the automatic
-link; manage its membership through subnets.
-
-Network and managed-subnet administration additionally requires the
-corresponding `compute.hypervisor` permission because it manages infrastructure.
-Workload allocation follows the usual project and public-network access rules.
+Network `connectivity` defaults to TCP/443 and MTU 1380. Set this immutable
+policy at network creation.
 
 ## Workload placement
 
@@ -146,7 +76,7 @@ separately.
 ## Observe and remove
 
 `GET /v1/network/subnets/?network=<NETWORK_ID>` returns members with their logical
-`network`, `hypervisors`, allocated `cidr`, `status` and `error`.
+`network`, `connection`, `cidr`, `status` and `error`.
 
 Delete a member through `DELETE /v1/network/subnets/<SUBNET_ID>`. Cleanup is
 asynchronous; failures retain DELETING records for retry. Workloads, user address
@@ -157,12 +87,9 @@ backing resources through the logical network and subnet.
 ## CLI
 
 ```sh
-exordos network networks add --name application --project-id "$PROJECT_ID" \
-  --cidr 10.80.0.0/16 --connectivity auto
+exordos network subnets update "$ONPREM_SUBNET_ID" --gateway-file gateway.json
 exordos network subnets add --name application-cloud --project-id "$PROJECT_ID" \
-  --network "$NETWORK_ID" --hypervisor "$CLOUD_ID"
-exordos network subnets update "$ONPREM_SUBNET_ID" --network "$NETWORK_ID" \
-  --hypervisor "$HOST_A" --hypervisor "$HOST_B" --gateway-file gateway.json
+  --network "$NETWORK_ID" --connection "$CLOUD_ID" --cidr 10.81.0.0/25
 exordos compute sets add --project-id "$PROJECT_ID" --image "$IMAGE" \
   --network "$NETWORK_ID" --durable --replicas 2 \
   --placement-kind anti-affinity --placement-scope site

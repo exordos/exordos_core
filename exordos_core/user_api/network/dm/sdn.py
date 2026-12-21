@@ -95,10 +95,6 @@ def may_allocate_in(project_id, subnet, network=None) -> bool:
 
     if str(subnet.project_id) == str(project_id) or subnet.shared_pool:
         return True
-    if getattr(subnet, "logical_network", None) is not None:
-        network = compute_models.Network.objects.get_one_or_none(
-            filters={"uuid": dm_filters.EQ(subnet.logical_network)}
-        )
     if network is None:
         network = compute_models.Network.objects.get_one_or_none(
             filters={"uuid": dm_filters.EQ(subnet.network)}
@@ -952,7 +948,7 @@ class Address(
             subnet = self._resolve_subnet(session=current)
             # A cloud gateway already holds this lock on a separate connection.
             if self.kind == "reservation" and not provider_locked:
-                locking.lock_network_provider(subnet.network, current)
+                locking.lock_network_provider(subnet.network, current, subnet.connection)
             self._validate_port(current)
             compute_models.Subnet.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.subnet)},

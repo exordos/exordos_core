@@ -17,7 +17,6 @@
 
 import sys
 import typing as tp
-import uuid as sys_uuid
 
 from restalchemy.dm import filters as dm_filters
 
@@ -226,7 +225,7 @@ class _SecurityCompilationMixin:
                 ("rules", str(sg_uuid)),
                 lambda sg_uuid=sg_uuid: self._security_group_rules(sg_uuid),
             )
-            if isinstance(getattr(subnet, "logical_network", None), sys_uuid.UUID):
+            if getattr(self, "_has_connections", False):
                 from exordos_core.network import routed
 
                 source_rules = routed.expand_security_rules(port, source_rules)

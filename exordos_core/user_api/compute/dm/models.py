@@ -56,13 +56,17 @@ class Node(common_models.CustomPropertiesMixin, models.Node):
             if self.ports:
                 if len(set(self.ports)) != len(self.ports):
                     raise common_exceptions.ValidateException(err="Ports must be distinct")
-                network = routed.requested_network(
-                    self.default_network, self.project_id, current
-                )
-                if network is None:
+                request = self.default_network or {}
+                if set(request) != {"network"} or self.node_type != "VM":
                     raise common_exceptions.ValidateException(
-                        err="Existing ports require a logical network"
+                        err="Existing ports require the primary network UUID"
                     )
+                network = models.Network.objects.get_one(
+                    filters={"uuid": filters.EQ(request["network"])}, session=current
+                )
+                routed.lock(network, current)
+                if network.driver_state.get("deleting"):
+                    raise exceptions.ConflictRecords(model="Network", msg="network is retiring")
                 for index, identity in enumerate(self.ports):
                     port = models.Port.objects.get_one(
                         filters={
@@ -75,9 +79,9 @@ class Node(common_models.CustomPropertiesMixin, models.Node):
                     subnet = models.Subnet.objects.get_one(
                         filters={"uuid": filters.EQ(port.subnet)}, session=current
                     )
-                    if port.node is not None or (
+                    if port.node is not None or subnet.status == "DELETING" or (
                         index == 0
-                        and str(subnet.logical_network or subnet.network)
+                        and str(subnet.network)
                         != str(network.uuid)
                     ):
                         raise exceptions.ConflictRecords(

@@ -273,7 +273,8 @@ def test_routed_segment_respects_provider_backoff(monkeypatch):
     part = mock.Mock(
         status="IN_PROGRESS",
         uuid=uuid.uuid4(),
-        network=local.uuid,
+        network=root.uuid,
+        connection=uuid.uuid4(),
         error="",
     )
     monkeypatch.setattr(service.contexts, "Context", mock.MagicMock())
@@ -282,6 +283,7 @@ def test_routed_segment_respects_provider_backoff(monkeypatch):
     worker._get_new_hw_ports = mock.Mock(return_value=[])
     worker._build_network_map = mock.Mock(return_value={local: {}})
     monkeypatch.setattr(polling, "network_stamps", lambda _: {local.uuid: "same"})
+    local.uuid = routed.provider_id(root.uuid, part.connection)
     monkeypatch.setattr(routed, "parts", lambda _: [part])
     monkeypatch.setattr(
         routed, "reconcile_all", lambda networks, **kw: routed._reconcile(root, **kw)

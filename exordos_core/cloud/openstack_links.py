@@ -34,7 +34,9 @@ class OpenStackGateway:
         subnet = compute.Subnet.objects.get_one(
             filters={"uuid": filters.EQ(endpoint.subnet)}
         )
-        external = cloud.network(subnet.network)
+        from exordos_core.network import routed
+
+        external = cloud.network(routed.provider_id(subnet.network, subnet.connection))
         remote = (
             cloud._find(cloud.subnets(external), "subnet", subnet.uuid)
             if external

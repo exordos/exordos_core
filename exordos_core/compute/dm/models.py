@@ -240,9 +240,8 @@ class MachinePool(
         from exordos_core.cloud import links
 
         if (
-            any(
-                str(self.uuid) in [str(ref) for ref in subnet.hypervisors]
-                for subnet in Subnet.objects.get_all(session=session)
+            Subnet.objects.get_all(
+                filters={"connection": dm_filters.EQ(self.uuid)}, session=session, limit=1
             )
             or links.CloudLinkEndpoint.objects.get_all(
                 filters={"connection": dm_filters.EQ(self.uuid)}, session=session
@@ -500,8 +499,6 @@ class NodeSet(
         from exordos_core.network import node_creation
         from exordos_core.network import routed
 
-        routed.require_logical_request(self.default_network, session)
-
         if (
             routed.requested_network(
                 self.default_network,
@@ -666,11 +663,6 @@ class Node(
         from exordos_core.network import routed
 
         if self.node_type != "VM":
-            routed.require_logical_request(
-                self.properties.get_value("default_network"), session
-            )
-            from exordos_core.network import routed
-
             if (
                 routed.requested_network(
                     self.properties.get_value("default_network"),
@@ -700,9 +692,10 @@ class Node(
                     raise ex_exceptions.ValidateException(
                         err="NodeSet belongs to another project"
                     )
-            if parent is None or parent.default_network != request:
-                routed.require_logical_request(request, s)
             self._insert_node(session=s)
+            if getattr(self, "ports", None):
+                # The API attaches the requested ports in this transaction.
+                return
             node_creation.create_default_port(
                 self,
                 request,
@@ -722,8 +715,6 @@ class Node(
         after = self.properties.get_value("default_network")
         if before != after:
             from exordos_core.network import routed
-
-            routed.require_logical_request(after, session)
 
             for request in (before, after):
                 if (
@@ -991,12 +982,10 @@ class Network(
     __tablename__ = "compute_networks"
     __driver_map__ = {}
 
-    cidr = properties.property(types.AllowNone(types_net.Network()), default=None)
     connectivity = properties.property(types.Dict(), default=dict)
     driver_spec = properties.property(types.Dict(), default=lambda: {})
     driver_state = properties.property(types.Dict(), default=dict)
     is_default = properties.property(types.Boolean(), default=False)
-    owner_network = properties.property(types.AllowNone(types.UUID()), default=None)
 
     def validate_cloud_spec(self, session=None):
         if self.driver_spec.get("driver") == "cloud":
@@ -1011,16 +1000,12 @@ class Network(
 
     @cloud_models.connection_guard(lambda self: self.driver_spec.get("connection"))
     def insert(self, session=None):
-        if self.cidr is not None or self.driver_spec.get("driver") == "routed":
-            from exordos_core.network import routed
+        from exordos_core.network import routed
 
-            return routed.save_network(self, session=session)
+        routed.validate_connectivity(self.connectivity)
         provider = self.validate_cloud_spec(session)
-        if provider and provider.driver_spec.KIND == "core" and not self.owner_network:
-            raise ex_exceptions.ValidateException(
-                err="Remote Core requires a logical network with a CIDR. "
-                "Select the Core hypervisor on its subnet."
-            )
+        if provider and provider.driver_spec.KIND == "core":
+            raise ex_exceptions.ValidateException(err="Use Subnet.connection for a remote Core")
         if not nc.is_overlay(self.driver_spec):
             return super().insert(session=session)
         self.validate_overlay_spec(self.driver_spec)
@@ -1116,10 +1101,6 @@ class Network(
 
     @cloud_models.connection_guard(lambda self: self.driver_spec.get("connection"))
     def update(self, session=None, force=False):
-        if self.cidr is not None or self.driver_spec.get("driver") == "routed":
-            from exordos_core.network import routed
-
-            return routed.save_network(self, session=session, update=True)
         self.validate_cloud_spec(session)
         if not nc.is_overlay(self.driver_spec):
             stored = Network.objects.get_one(
@@ -1127,7 +1108,7 @@ class Network(
             )
             if (
                 nc.is_overlay(stored.driver_spec)
-                or stored.driver_spec.get("driver") == "routed"
+                or stored.connectivity != self.connectivity
                 or stored.project_id != self.project_id
                 or (
                     "cloud" in (
@@ -1151,6 +1132,7 @@ class Network(
             )
             if (
                 stored.driver_spec.get("driver") != self.driver_spec.get("driver")
+                or stored.connectivity != self.connectivity
                 or stored.project_id != self.project_id
             ):
                 raise ra_storage_exc.ConflictRecords(
@@ -1174,22 +1156,22 @@ class Network(
         from exordos_core.user_api.network.dm import models as catalog
 
         with contracts.atomic_session(self._get_engine(), session) as s:
-            if self.driver_spec.get("driver") == "routed":
-                from exordos_core.network import routed
-
-                return routed.delete_network(self, session=s)
             subnets = Subnet.objects.get_all(
                 filters={"network": dm_filters.EQ(self.uuid)}, session=s
             )
-            if subnets:
-                raise ra_storage_exc.ConflictRecords(
-                    model="Network", msg="still has subnets; delete them first"
-                )
             if catalog.ProxyService.objects.get_all(
                 filters={"network": dm_filters.EQ(self.uuid)}, session=s
             ):
                 raise ra_storage_exc.ConflictRecords(
                     model="Network", msg="still has proxy services"
+                )
+            if any(subnet.connection for subnet in subnets):
+                from exordos_core.network import routed
+
+                return routed.delete_network(self, session=s)
+            if subnets:
+                raise ra_storage_exc.ConflictRecords(
+                    model="Network", msg="still has subnets; delete them first"
                 )
             for nf in catalog.NetworkFunction.objects.get_all(
                 filters={"owner_network": dm_filters.EQ(self.uuid)}, session=s
@@ -1233,10 +1215,9 @@ class Subnet(
     ua_models.ResourceMixin,
 ):
     __tablename__ = "compute_subnets"
-    __jsonfields__ = ["dns_servers", "routers", "hypervisors", "gateway"]
+    __jsonfields__ = ["dns_servers", "routers", "gateway"]
 
-    logical_network = properties.property(types.AllowNone(types.UUID()), default=None)
-    hypervisors = properties.property(types.TypedList(types.UUID()), default=list)
+    connection = properties.property(types.AllowNone(types.UUID()), default=None)
     gateway = properties.property(types.Dict(), default=dict)
     status = properties.property(
         types.Enum(["ACTIVE", "IN_PROGRESS", "ERROR", "DELETING"]),
@@ -1246,7 +1227,7 @@ class Subnet(
     network = properties.property(types.UUID())
     cidr = properties.property(
         types_net.Network(),
-        required=False,
+        required=True,
         read_only=True,
     )
     ip_range = properties.property(
@@ -1307,14 +1288,11 @@ class Subnet(
             selected = Network.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.network)}, session=current
             )
-            if selected.cidr is not None:
-                from exordos_core.network import routed
+            from exordos_core.network import routed
 
+            routed.lock(selected, current)
+            if self.connection or self.gateway or routed.has_connections(selected, current):
                 return routed.save_subnet(self, selected, current)
-            if self.hypervisors or self.gateway:
-                raise ex_exceptions.ValidateException(
-                    err="placement requires a logical network"
-                )
             if self.cidr is None:
                 raise ex_exceptions.ValidateException(
                     err="CIDR is required for a local subnet"
@@ -1341,13 +1319,14 @@ class Subnet(
             stored = Subnet.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.uuid)}, session=current
             )
-            if selected.cidr is not None and stored.logical_network is None:
-                from exordos_core.network import routed
+            from exordos_core.network import routed
 
-                return routed.save_subnet(self, selected, current, imported=stored)
-            if stored.logical_network is not None:
-                from exordos_core.network import routed
-
+            if self.connection != stored.connection:
+                raise ra_storage_exc.ConflictRecords(model="Subnet", msg="connection is immutable")
+            if (
+                self.gateway or stored.gateway or stored.connection
+                or routed.has_connections(selected, current)
+            ):
                 return routed.update_subnet(self, stored, current, force=force)
             selected = Network.objects.get_one(
                 filters={"uuid": dm_filters.EQ(self.network)},
@@ -1503,12 +1482,15 @@ class Subnet(
         from exordos_core.user_api.network.dm import models as net_models
 
         with contracts.atomic_session(self._get_engine(), session) as s:
-            if self.logical_network is not None and not _retire_routed:
+            from exordos_core.cloud import links
+
+            if not _retire_routed and (
+                self.connection or self.status == "DELETING"
+                or links.endpoints_for_subnet(self.uuid, s)
+            ):
                 from exordos_core.network import routed
 
                 return routed.delete_subnet(self, s)
-            from exordos_core.cloud import links
-
             if links.endpoints_for_subnet(self.uuid, session=s):
                 raise ra_storage_exc.ConflictRecords(
                     model="Subnet", msg="still has cloud network links"
@@ -1545,7 +1527,7 @@ class Subnet(
                 network = Network.objects.get_one(
                     filters={"uuid": dm_filters.EQ(self.network)}
                 )
-                if not _retire_routed or network.driver_spec.get("driver") != "cloud":
+                if not _retire_routed or not self.connection:
                     network.load_driver().delete_subnet(self)
             except Exception:
                 LOG.exception("Could not retire subnet %s on the data plane", self.uuid)
@@ -1710,7 +1692,7 @@ class Port(
                     )
                 }
             )
-            cloud = network.driver_spec.get("driver") == "cloud"
+            cloud = subnet.connection is not None or network.driver_spec.get("driver") == "cloud"
         if self.enforce_security_group and not (self.is_overlay() or cloud):
             raise ex_exceptions.ValidateException(
                 err="enforce_security_group requires an overlay or cloud network"
@@ -1741,8 +1723,8 @@ class Port(
             filters={"uuid": dm_filters.EQ(subnet.network)}, session=session
         )
         if (
-            network.driver_spec.get("driver") == "cloud"
-            and cloud_models.connection(network.driver_spec["connection"], session=session)
+            (subnet.connection or network.driver_spec.get("driver") == "cloud")
+            and cloud_models.connection(subnet.connection or network.driver_spec["connection"], session=session)
             .driver_spec.KIND == "openstack"
         ):
             raise ex_exceptions.ValidateException(
@@ -1795,7 +1777,7 @@ class Port(
             network = Network.objects.get_one_or_none(
                 filters={"uuid": dm_filters.EQ(network)}
             )
-        return nc.is_overlay(getattr(network, "driver_spec", None))
+        return not getattr(subnet, "connection", None) and nc.is_overlay(getattr(network, "driver_spec", None))
 
     def _validate_subnet_access(self, subnet) -> None:
         # No port into another project's private subnet unless its network
@@ -1922,7 +1904,7 @@ class Port(
             Subnet.objects.get_one(
                 filters={"uuid": dm_filters.EQ(subnet.uuid)}, session=s, locked=True
             )
-            cloud = network.driver_spec.get("driver") == "cloud"
+            cloud = subnet.connection is not None or network.driver_spec.get("driver") == "cloud"
             if self.ipv4 is None and (not cloud or self.target_ipv4 is not None):
                 allocator = catalog.Address(
                     project_id=self.project_id,

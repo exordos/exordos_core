@@ -110,29 +110,15 @@ exordos compute hypervisors update "$CLOUD_HYPERVISOR_ID" --driver-spec volume_t
 блокируются. Доступ к провайдеру и доступ местных агентов к Core должны
 сохраняться при потере облачного link.
 
-## Создание логической сети
+## Подключение к существующей сети
 
-`POST /v1/network/networks/`; сохраните `NETWORK_ID`:
-
-```json
-{
-  "project_id": "<CORE_PROJECT_ID>",
-  "name": "application",
-  "cidr": "10.80.0.0/16"
-}
-```
-
-CIDR — пул для новых подсетей `/23`. Диапазоны всех участников должны
-не пересекаться, включая существующую on-premises подсеть.
+Возьмите `NETWORK_ID` из поля `network` существующей локальной подсети.
+Выберите для облака диапазон, который не пересекается с локальными подсетями.
 
 `PUT /v1/network/subnets/<ONPREM_SUBNET_ID>`:
 
 ```json
 {
-  "network": "<NETWORK_ID>",
-  "hypervisors": [
-    "<ONPREM_HYPERVISOR_ID>"
-  ],
   "gateway": {
     "role": "client",
     "external_subnet": "<ONPREM_TRANSPORT_SUBNET_ID>",
@@ -141,25 +127,20 @@ CIDR — пул для новых подсетей `/23`. Диапазоны в�
 }
 ```
 
-Существующие подсеть и нагрузки сохраняют адреса. Перечислите все совместимые
-on-premises гипервизоры, на которых могут работать её ВМ. Параметры `gateway`
-можно вместо этого задать в их `network_defaults`.
-
 `POST /v1/network/subnets/`; сохраните `CLOUD_SUBNET_ID`:
 
 ```json
 {
   "network": "<NETWORK_ID>",
-  "hypervisors": [
-    "<CLOUD_HYPERVISOR_ID>"
-  ],
+  "connection": "<CLOUD_HYPERVISOR_ID>",
+  "cidr": "10.80.0.0/24",
   "dns_servers": [
     "1.1.1.1"
   ]
 }
 ```
 
-Core выделяет `/23`, создаёт принадлежащие ему ресурсы Neutron и управляет link.
+Core создаёт принадлежащие ему ресурсы Neutron и управляет link.
 Местный шлюз инициирует соединение; проброс входящих портов через NAT не нужен.
 Отдельный запрос CloudNetworkLink не требуется. Дождитесь ACTIVE у участников
 через API подсетей, затем проверьте трафик приложения в обе стороны.
@@ -240,7 +221,6 @@ Flavor Nova должны соответствовать ресурсам шлю�
 
 ```sh
 PROJECT_ID='<CORE_PROJECT_UUID>'
-ONPREM_HYPERVISOR_ID='<EXISTING_ONPREM_HYPERVISOR_UUID>'
 ONPREM_SUBNET_ID='<EXISTING_PRIVATE_SUBNET_UUID>'
 ONPREM_TRANSPORT_SUBNET_ID='<EXISTING_FLAT_TRANSPORT_SUBNET_UUID>'
 
@@ -255,7 +235,7 @@ WORKLOAD_IMAGE_URL='https://repo.exordos.com/<compatible-workload-image>'
 
 new_uuid() { python3 -c 'import uuid; print(uuid.uuid4())'; }
 CLOUD_HYPERVISOR_ID=$(new_uuid)
-NETWORK_ID=$(new_uuid)
+NETWORK_ID='<EXISTING_PRIVATE_NETWORK_UUID>'
 CLOUD_SUBNET_ID=$(new_uuid)
 NODESET_ID=$(new_uuid)
 WORK_DIR=$(mktemp -d)
@@ -285,15 +265,7 @@ exordos compute hypervisors add \
   --network-defaults-file "$WORK_DIR/cloud-network-defaults.json"
 ```
 
-Создаём сеть, подключаем существующую подсеть и выделяем облачный `/23`.
-On-premises CIDR сохраняется. Повторите `--hypervisor`, если местная подсеть
-доступна на нескольких совместимых хостах одной фабрики.
-
 ```sh
-exordos network networks add \
-  --uuid "$NETWORK_ID" --name application --project-id "$PROJECT_ID" \
-  --cidr 10.80.0.0/16 --connectivity auto
-
 cat > "$WORK_DIR/onprem-gateway.json" <<EOF
 {
   "role": "client",
@@ -303,13 +275,12 @@ cat > "$WORK_DIR/onprem-gateway.json" <<EOF
 EOF
 
 exordos network subnets update "$ONPREM_SUBNET_ID" \
-  --network "$NETWORK_ID" --hypervisor "$ONPREM_HYPERVISOR_ID" \
   --gateway-file "$WORK_DIR/onprem-gateway.json"
 
 exordos network subnets add \
   --uuid "$CLOUD_SUBNET_ID" --name application-openstack-a \
   --project-id "$PROJECT_ID" --network "$NETWORK_ID" \
-  --hypervisor "$CLOUD_HYPERVISOR_ID" --dns-server 1.1.1.1
+  --connection "$CLOUD_HYPERVISOR_ID" --cidr 10.80.0.0/24 --dns-server 1.1.1.1
 ```
 
 Core создаёт link и оба шлюза. Облачный сервер принимает соединение

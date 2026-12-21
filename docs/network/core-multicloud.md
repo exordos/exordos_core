@@ -73,12 +73,12 @@ nested under `driver_spec`. The connection exposes a regular cloud pool to the
 upper scheduler. Its remote API URL, project and exported hypervisors form an
 immutable scope; register a separate connection to change that scope.
 
-Create a [logical network](logical-networks.md) and a subnet whose `hypervisors`
+Create a [logical network](logical-networks.md) and a subnet whose `connection`
 contains the new upper hypervisor UUID. Nodes and NodeSets placed there create
 VMs through the remote Core. Provider UUIDs and ownership markers make retries
 idempotent and keep unrelated remote resources outside cleanup.
 
-For an isolated deployment, use one logical network and one /23 subnet on the
+For an isolated deployment, use one logical network and one subnet on the
 remote Core hypervisor. Creating a standalone network directly with a Core
 connection returns HTTP 400.
 

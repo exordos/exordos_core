@@ -116,7 +116,7 @@ CREATE VIEW compute_pool_ports AS
 SELECT p.uuid, p.project_id, p.created_at,
        GREATEST(p.updated_at, m.updated_at) AS updated_at,
        m.uuid AS machine, m.pool, m.boot, p.mac, p.index,
-       COALESCE(n.driver_spec->>'driver' = 'ovs_evpn', false) AS overlay,
+       s.connection IS NULL AND COALESCE(n.driver_spec->>'driver' = 'ovs_evpn', false) AS overlay,
        CASE WHEN p.index = 0 AND m.boot = 'network'
                  AND m.name NOT LIKE 'core-set-node%'
                  AND n.driver_spec->>'driver' = 'flat_bridge'
@@ -147,11 +147,13 @@ class MigrationStep(migrations.AbstractMigrationStep):
             "ADD COLUMN is_default BOOLEAN NOT NULL DEFAULT FALSE",
             "CREATE INDEX compute_networks_public_idx ON compute_networks(access) WHERE access = 'public'",
             "CREATE UNIQUE INDEX compute_networks_default_project_idx ON compute_networks(project_id) WHERE is_default",
-            "ALTER TABLE compute_subnets ADD COLUMN placeable BOOLEAN NOT NULL DEFAULT TRUE, "
+            "ALTER TABLE compute_subnets ADD COLUMN connection UUID REFERENCES machine_pools(uuid), "
+            "ADD COLUMN placeable BOOLEAN NOT NULL DEFAULT TRUE, "
             "ADD COLUMN shared_pool BOOLEAN NOT NULL DEFAULT FALSE, "
             "ADD COLUMN floating_pool BOOLEAN NOT NULL DEFAULT FALSE, "
             "ADD COLUMN default_floating_pool BOOLEAN NOT NULL DEFAULT FALSE, "
             "ADD CONSTRAINT default_floating_pool_valid CHECK (NOT default_floating_pool OR (floating_pool AND NOT placeable))",
+            "CREATE INDEX compute_subnets_connection ON compute_subnets(connection) WHERE connection IS NOT NULL",
             "CREATE UNIQUE INDEX compute_subnets_default_floating_project_idx ON compute_subnets(project_id) WHERE default_floating_pool",
             "ALTER TABLE compute_ports ADD COLUMN port_security BOOLEAN NOT NULL DEFAULT TRUE, "
             "ADD COLUMN enforce_security_group BOOLEAN NOT NULL DEFAULT FALSE, "
@@ -278,6 +280,92 @@ class MigrationStep(migrations.AbstractMigrationStep):
                     ),
                 )
 
+        self.add_placement(session)
+        self.refresh_hosts(session)
+
+    @staticmethod
+    def refresh_hosts(session):
+        session.execute(
+            "UPDATE ua_target_resources SET updated_at = NOW() WHERE kind = 'evpn_host'"
+        )
+
+    @staticmethod
+    def add_placement(session):
+        session.execute(
+            "ALTER TABLE compute_sets ADD COLUMN network_subnet UUID REFERENCES compute_subnets(uuid)"
+        )
+        session.execute("""UPDATE compute_sets AS s SET network_subnet = existing.subnet, updated_at = NOW()
+            FROM (SELECT n.node_set, min(p.subnet::text)::uuid AS subnet
+                  FROM nodes n JOIN compute_ports p ON p.node = n.uuid AND p.index = 0
+                  WHERE n.node_set IS NOT NULL GROUP BY n.node_set
+                  HAVING count(DISTINCT p.subnet) = 1) AS existing
+            WHERE s.uuid = existing.node_set""")
+        session.execute(
+            "INSERT INTO iam_permissions (uuid, name, description) VALUES (%s, %s, %s)",
+            (
+                _u("network.port.use_foreign_subnet"),
+                "network.port.use_foreign_subnet",
+                "Connect service-owned ports to private subnets of other projects",
+            ),
+        )
+
+        session.execute(
+            "ALTER TABLE machine_pools ADD COLUMN project_id UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000'"
+        )
+        session.execute(
+            "ALTER TABLE machine_pools ADD COLUMN driver_state JSONB NOT NULL DEFAULT '{}'"
+        )
+        session.execute(
+            "ALTER TABLE machine_pools ADD COLUMN network_defaults JSONB NOT NULL DEFAULT '{}'"
+        )
+        session.execute("""CREATE TABLE cloud_network_links (
+            uuid UUID PRIMARY KEY, project_id UUID NOT NULL,
+            name VARCHAR(255) NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL,
+            owner_network UUID REFERENCES compute_networks(uuid),
+            endpoints JSONB NOT NULL, transport JSONB NOT NULL,
+            mtu INTEGER NOT NULL DEFAULT 1380,
+            secrets JSONB NOT NULL DEFAULT '{}', state JSONB NOT NULL DEFAULT '{}',
+            recovery JSONB NOT NULL DEFAULT '{}',
+            status VARCHAR(32) NOT NULL DEFAULT 'NEW'
+        )""")
+        session.execute("""CREATE TABLE cloud_link_endpoints (
+            uuid UUID PRIMARY KEY,
+            link UUID NOT NULL REFERENCES cloud_network_links(uuid),
+            subnet UUID NOT NULL UNIQUE REFERENCES compute_subnets(uuid),
+            connection UUID REFERENCES machine_pools(uuid),
+            definition JSONB NOT NULL
+        )""")
+        session.execute(
+            "CREATE INDEX cloud_link_endpoint_link ON cloud_link_endpoints(link)"
+        )
+        session.execute(
+            "UPDATE ua_target_resources SET updated_at = NOW() WHERE kind = 'pool_machine'"
+        )
+
+        session.execute(
+            "ALTER TABLE machine_pools ADD COLUMN site VARCHAR(255) DEFAULT NULL"
+        )
+        session.execute(
+            "ALTER TABLE compute_networks ADD COLUMN connectivity JSONB NOT NULL DEFAULT '{}'"
+        )
+        session.execute(
+            "ALTER TABLE compute_subnets ADD COLUMN gateway JSONB NOT NULL DEFAULT '{}'"
+        )
+        session.execute(
+            "ALTER TABLE compute_subnets ADD COLUMN status VARCHAR(32) NOT NULL DEFAULT 'ACTIVE'"
+        )
+        session.execute(
+            "ALTER TABLE compute_subnets ADD COLUMN error TEXT NOT NULL DEFAULT ''"
+        )
+        session.execute(
+            "ALTER TABLE compute_sets ADD COLUMN placement JSONB DEFAULT NULL"
+        )
+        session.execute(
+            "ALTER TABLE compute_placement_policies ADD COLUMN scope VARCHAR(16) NOT NULL DEFAULT 'pool'"
+        )
+
+
     @staticmethod
     def repair_flat_sources(session):
         session.execute(
@@ -304,6 +392,8 @@ class MigrationStep(migrations.AbstractMigrationStep):
         )
 
     def downgrade(self, session):
+        self.drop_placement(session)
+        self.refresh_hosts(session)
         for resource in session.execute(
             "SELECT t.res_uuid, t.value, jsonb_build_object("
             "'ipv4', p.ipv4, 'mask', p.mask, 'mac', p.mac, "
@@ -350,13 +440,36 @@ class MigrationStep(migrations.AbstractMigrationStep):
             "DROP COLUMN index, DROP COLUMN owner_node, DROP COLUMN target_mac, DROP COLUMN dhcp, DROP COLUMN dns",
             "UPDATE compute_sets SET default_network = '{}'::jsonb WHERE default_network IS NULL",
             "ALTER TABLE compute_sets ALTER COLUMN default_network SET NOT NULL",
-            "ALTER TABLE compute_subnets DROP COLUMN placeable, DROP COLUMN shared_pool, "
+            "ALTER TABLE compute_subnets DROP COLUMN connection, DROP COLUMN placeable, DROP COLUMN shared_pool, "
             "DROP COLUMN floating_pool, DROP COLUMN default_floating_pool",
             "ALTER TABLE compute_networks DROP COLUMN access, DROP COLUMN driver_state, DROP COLUMN is_default",
             "ALTER TABLE machine_pools DROP COLUMN hypervisor_node",
             _NODES_WITHOUT_PORTS_VIEW,
         ):
             session.execute(expression)
+
+
+    @staticmethod
+    def drop_placement(session):
+        for column in ("gateway", "status", "error"):
+            session.execute(f"ALTER TABLE compute_subnets DROP COLUMN {column}")
+        session.execute("ALTER TABLE compute_networks DROP COLUMN connectivity")
+        session.execute("ALTER TABLE compute_placement_policies DROP COLUMN scope")
+        session.execute("ALTER TABLE compute_sets DROP COLUMN placement")
+        session.execute("ALTER TABLE machine_pools DROP COLUMN site")
+        session.execute("DROP TABLE cloud_link_endpoints")
+        session.execute("DROP TABLE cloud_network_links")
+        session.execute("ALTER TABLE machine_pools DROP COLUMN network_defaults")
+        session.execute("ALTER TABLE machine_pools DROP COLUMN driver_state")
+        session.execute("ALTER TABLE machine_pools DROP COLUMN project_id")
+        session.execute("ALTER TABLE compute_sets DROP COLUMN network_subnet")
+        session.execute(
+            "DELETE FROM iam_binding_permissions WHERE permission = %s",
+            (_u("network.port.use_foreign_subnet"),),
+        )
+        session.execute(
+            "DELETE FROM iam_permissions WHERE uuid = %s", (_u("network.port.use_foreign_subnet"),)
+        )
 
 
 migration_step = MigrationStep()

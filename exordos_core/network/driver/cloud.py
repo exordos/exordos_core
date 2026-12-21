@@ -104,7 +104,7 @@ class CloudNetworkDriver(base.AbstractNetworkDriver):
                 self.network.uuid, self.network.name
             )
             state = {**self.network.driver_state, "network_id": self.external.id}
-            if self.network.driver_state != state:
+            if not getattr(self.network, "root_uuid", None) and self.network.driver_state != state:
                 self.network.driver_state = state
                 orm.SQLStorableMixin.update(self.network)
         return self.external
@@ -112,16 +112,12 @@ class CloudNetworkDriver(base.AbstractNetworkDriver):
     @contextlib.contextmanager
     def reconcile(self):
         with locking.provider_lock(self.cloud.config.connection):
-            current = models.Network.objects.get_one(
-                filters={"uuid": filters.EQ(self.network.uuid)}
-            )
-            if current.owner_network:
-                from exordos_core.network import routed
+            from exordos_core.network import routed
 
-                segment = routed.owner(network=current.uuid)
-                if segment is None or segment.status == "DELETING":
-                    yield False
-                    return
+            current = routed.current_provider(self.network)
+            if current is None:
+                yield False
+                return
             self.bind(current)
             self._inventory = _Inventory(self.cloud, self._network(), current.uuid)
             try:
@@ -314,12 +310,12 @@ class CloudNetworkDriver(base.AbstractNetworkDriver):
         ]
 
     def _security_group_id(self, group):
-        scope = getattr(self.network, "owner_network", None) or self.network.uuid
+        scope = getattr(self.network, "root_uuid", None) or self.network.uuid
         return uuid.uuid5(scope, "security-group:" + str(group))
 
     def _security_groups(self, port):
         # Catalog groups are shared across segments of a logical network.
-        network = None if self.network.owner_network else self.network.uuid
+        network = None if getattr(self.network, "root_uuid", None) else self.network.uuid
         bindings = catalog.PortSecurityGroup.objects.get_all(
             filters={"port": filters.EQ(port.uuid)}
         )

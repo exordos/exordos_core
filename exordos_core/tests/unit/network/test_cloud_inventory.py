@@ -29,7 +29,7 @@ def test_network_inventory(count, drift):
         name="test",
         driver_spec={"driver": "cloud", "connection": provider.config.connection},
         driver_state={"network_id": "net"},
-        owner_network=None,
+        root_uuid=None,
     )
     neutron.networks.return_value = [
         mock.Mock(
@@ -140,7 +140,7 @@ def test_remote_core_reuses_port_list_and_shared_group():
     from exordos_core.network.driver import core
 
     driver = object.__new__(core.CoreNetworkDriver)
-    driver.network = types.SimpleNamespace(uuid=uuid.uuid4(), owner_network=None)
+    driver.network = types.SimpleNamespace(uuid=uuid.uuid4(), root_uuid=None)
     driver.cloud = mock.Mock()
     driver.bind = mock.Mock()
     driver._network = mock.Mock()
@@ -207,7 +207,7 @@ def test_shared_catalog_group_is_synced_once_and_refreshed_next_pass():
     provider.subnets = mock.Mock(return_value=[])
     driver = object.__new__(cloud.CloudNetworkDriver)
     driver.network = types.SimpleNamespace(
-        uuid=uuid.uuid4(), owner_network=None, driver_state={}
+        uuid=uuid.uuid4(), root_uuid=None, driver_state={}
     )
     driver.cloud = provider
     driver.bind = mock.Mock()
@@ -269,7 +269,7 @@ def test_remote_core_reuses_network_and_subnets():
 
     driver = object.__new__(core.CoreNetworkDriver)
     driver.network = types.SimpleNamespace(
-        uuid=uuid.uuid4(), owner_network=None, project_id=uuid.uuid4()
+        uuid=uuid.uuid4(), root_uuid=None, project_id=uuid.uuid4()
     )
     driver.cloud = mock.Mock()
     driver.bind = mock.Mock()
