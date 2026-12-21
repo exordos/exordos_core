@@ -33,7 +33,7 @@ def mounted(devices):
     )
 
 
-def prepare(ost_uuid):
+def prepare(ost_uuid, *, grow_only=False):
     volume_group = f"rawstor-{uuid.UUID(str(ost_uuid))}"
     info = json.loads(
         subprocess.check_output(
@@ -46,7 +46,16 @@ def prepare(ost_uuid):
 
     report = json.loads(
         subprocess.check_output(
-            ["pvs", "--reportformat", "json", "-o", "pv_name,vg_name"]
+            [
+                "pvs",
+                "--reportformat",
+                "json",
+                "--units",
+                "b",
+                "--nosuffix",
+                "-o",
+                "pv_name,vg_name,dev_size,pe_start,pv_pe_count,vg_extent_size",
+            ]
         )
     )
     physical_volumes = [pv for entry in report["report"] for pv in entry["pv"]]
@@ -63,6 +72,16 @@ def prepare(ost_uuid):
                 raise RuntimeError("OST data device belongs to another volume group")
             data_pv = pv
 
+    if data_pv and data_pv["vg_name"].strip() == volume_group:
+        # LVM rounds capacity down to whole extents. Ignore the unused tail.
+        usable = int(data_pv["dev_size"]) - int(data_pv["pe_start"])
+        if usable // int(data_pv["vg_extent_size"]) > int(data_pv["pv_pe_count"]):
+            subprocess.run(["pvresize", DATA_DEVICE], check=True)
+    elif grow_only:
+        raise RuntimeError("OST data disk does not belong to the expected volume group")
+    if grow_only:
+        return
+
     if data_pv is None:
         probe = subprocess.run(["blkid", "-p", DATA_DEVICE], capture_output=True)
         if probe.returncode != 2:
@@ -74,4 +93,4 @@ def prepare(ost_uuid):
 
 
 if __name__ == "__main__":
-    prepare(sys.argv[1])
+    prepare(sys.argv[1], grow_only="--grow-only" in sys.argv[2:])

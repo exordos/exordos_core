@@ -63,11 +63,14 @@ sudo "$AGENT_PYTHON" -m pip install --force-reinstall --no-deps "$PACKAGES"/raws
 
 sudo install -m 0755 "$CORE_PATH/exordos/images/ost/prepare.py" /usr/local/sbin/exordos-prepare-ost
 sudo install -m 0644 "$CORE_PATH/exordos/images/ost/prepare.service" /etc/systemd/system/exordos-prepare-ost@.service
+sudo install -m 0644 "$CORE_PATH/exordos/images/ost/grow.service" /etc/systemd/system/exordos-grow-ost@.service
+sudo install -m 0644 "$CORE_PATH/exordos/images/ost/grow.timer" /etc/systemd/system/exordos-grow-ost@.timer
 # LVM needs metadata backups and runtime locks inside the OST unit sandbox.
 sudo mkdir -p /etc/systemd/system/rawstor-ost@.service.d
 sudo tee /etc/systemd/system/rawstor-ost@.service.d/lvm.conf >/dev/null <<'EOF'
 [Unit]
 Requires=exordos-prepare-ost@%i.service
+Wants=exordos-grow-ost@%i.timer
 After=exordos-prepare-ost@%i.service
 
 [Service]

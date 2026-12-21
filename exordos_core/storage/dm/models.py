@@ -20,6 +20,7 @@ import typing as tp
 from gcl_sdk.agents.universal.dm import models as ua_models
 from gcl_sdk.agents.universal.drivers import pool as ua_pool
 from gcl_sdk.agents.universal.drivers import rawstor_specs
+from restalchemy.common import exceptions as ra_exc
 from restalchemy.dm import filters as dm_filters
 from restalchemy.dm import models as ra_models
 from restalchemy.dm import properties
@@ -30,6 +31,10 @@ from restalchemy.storage.sql import orm
 from exordos_core.common import audit
 from exordos_core.compute.pool.dm import models as pool_models
 from exordos_core.storage import placement
+
+
+class ManagedOSTShrinkError(ra_exc.ValidationErrorException):
+    message = "Decreasing %(field)s on a storage cluster is unsupported"
 
 
 class StorageCluster(
@@ -58,14 +63,12 @@ class StorageCluster(
         ),
         required=True,
     )
-    nodes = properties.property(types.Integer(min_value=0), default=0, read_only=True)
+    nodes = properties.property(types.Integer(min_value=0), default=0)
     size = properties.property(
-        types.Integer(min_value=1, max_value=1000000), default=10, read_only=True
+        types.Integer(min_value=1, max_value=1000000), default=10
     )
-    cpu = properties.property(
-        types.Integer(min_value=1, max_value=4096), default=2, read_only=True
-    )
-    ram = properties.property(types.Integer(min_value=1), default=2048, read_only=True)
+    cpu = properties.property(types.Integer(min_value=1, max_value=4096), default=2)
+    ram = properties.property(types.Integer(min_value=1), default=2048)
     capacity_info = properties.property(types.Dict(), default=dict)
     agent = properties.property(types.AllowNone(types.UUID()), default=None)
     builder = properties.property(types.AllowNone(types.UUID()), default=None)
@@ -85,6 +88,17 @@ class StorageCluster(
     def update(self, session=None, force=False):
         moved = any(self.properties[n].is_dirty() for n in ("builder", "agent"))
         with self._get_engine().session_manager(session=session) as session:
+            growing = [
+                key for key in ("nodes", "size") if self.properties[key].is_dirty()
+            ]
+            if growing:
+                # Compare against the latest committed values even for concurrent edits.
+                current = StorageCluster.objects.get_one(
+                    filters={"uuid": self.uuid}, session=session, locked=True
+                )
+                for key in growing:
+                    if getattr(self, key) < getattr(current, key):
+                        raise ManagedOSTShrinkError(field=key)
             super().update(session=session, force=force)
             if moved:
                 Volume.follow_cluster(self, session=session)

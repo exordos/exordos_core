@@ -45,7 +45,25 @@ vCPUs and RAM in MiB per OST VM (defaults: 2 vCPUs and 2048 MiB):
 exordos storages clusters add --type rawstor --name storage1 --nodes 2 --cpu 2 --ram 4096
 ```
 
-These settings apply when creating the cluster; existing OST VMs are not resized.
+To update a cluster, supply only the settings you want to change.
+
+```bash
+exordos storages clusters update storage1 --nodes 3 --size 30 --cpu 4 --ram 4096
+```
+
+The scheduler applies these targets asynchronously to managed VMs. You can
+increase the VM count and data disk size, including enabling managed VMs on a
+cluster with zero managed nodes. Decreases are rejected. Manually registered
+OSTs and root disks are unaffected.
+
+You can raise or lower CPU and RAM. Schedule a maintenance window for these
+changes. The libvirt driver recreates VMs with their disks intact, and several
+OSTs may be unavailable at once.
+
+After the guest sees a larger data disk, the OST image checks for additional
+LVM extents at startup and roughly once a minute while the service runs.
+Older images need the updated preparation script and systemd units for automatic
+growth. Changing the cluster settings does not replace existing VM images.
 
 The core agent starts a separate `rawstor-mds@UUID.service` with its own
 persistent SQLite index and registered topology. The agent uses the package's
@@ -372,7 +390,7 @@ Each VM has a distinct server failure-domain path. These are VM failure domains;
 physical host redundancy also requires placing VMs on separate hosts.
 
 `--nodes` defaults to `0`, preserving manually added storage nodes; `--size`
-defaults to `10` GiB. Count and size are chosen at creation. Deleting the cluster
+defaults to `10` GiB. Deleting the cluster
 retires its managed VMs after OST resources have drained. The core manifest
 publishes the OST image reference through the `rawstor_ost_image` variable,
 including references to locally built element artifacts.

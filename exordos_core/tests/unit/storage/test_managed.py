@@ -193,10 +193,10 @@ def test_node_deletion_does_not_retire_vms():
 @pytest.mark.parametrize(
     "field,default", [("nodes", 0), ("size", 10), ("cpu", 2), ("ram", 2048)]
 )
-def test_managed_cluster_fields_are_create_only(field, default):
+def test_managed_cluster_fields_are_writable(field, default):
     resource = controllers.StorageClustersController.__resource__
     create = resource.generate_schema_object(ra_c.CREATE, "3.0.3")
     assert create["properties"][field]["default"] == default
     assert not create["properties"][field].get("readOnly")
     update = resource.generate_schema_object(ra_c.UPDATE, "3.0.3")
-    assert update["properties"][field]["readOnly"]
+    assert not update["properties"][field].get("readOnly")

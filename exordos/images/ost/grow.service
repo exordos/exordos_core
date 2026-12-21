@@ -1,0 +1,7 @@
+[Unit]
+Description=Grow the RawStor OST %i physical volume
+After=exordos-prepare-ost@%i.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/exordos-prepare-ost %i --grow-only

@@ -1550,3 +1550,65 @@ def test_managed_compute_schema_upgrades_existing_clusters(database):
             filters={"uuid": dm_filters.EQ(custom.uuid)}
         )
         assert (stored.cpu, stored.ram) == (4, 4096)
+
+
+def test_managed_cluster_resize_and_scale_out(managed_database, builder):
+    from exordos_core.compute.builders import node as node_builder
+
+    api = controller(controllers.StorageClustersController)
+    cluster = api.create(
+        name="resize", driver_spec={"kind": "rawstor", "endpoint": "mds://core:7776/"}
+    )
+    assign_cluster(cluster, builder)
+    scheduler = service.StorageClusterSchedulerService()
+    builder._iteration()
+    api.update(cluster.uuid, nodes=1)
+    scheduler._iteration()
+    assert not compute.Node.objects.get_all()
+    builder._iteration()
+    scheduler._iteration()
+    (original,) = node_builder.Node.objects.get_all()
+    compute.Machine(
+        uuid=original.uuid,
+        node=original.uuid,
+        name=original.name,
+        project_id=original.project_id,
+        cores=original.cores,
+        ram=original.ram,
+    ).insert()
+    snapshot = original.to_ua_resource()
+    root = original.disk_spec.disks[0]
+    api.update(cluster.uuid, size=30, cpu=4, ram=4096, nodes=2)
+    scheduler._iteration()
+    assert len(compute.Node.objects.get_all()) == 1
+    builder._iteration()
+    assert target_for(cluster, "storage_cluster_instance").value["nodes"] == 2
+    scheduler._iteration()
+    early = node_builder.Node.objects.get_one(filters={"uuid": original.uuid})
+    assert early.disk_spec.disks[1]["size"] == 10
+    snapshot.insert()
+    scheduler._iteration()
+    nodes = node_builder.Node.objects.get_all()
+    assert len(nodes) == 2
+    for vm in nodes:
+        assert (vm.cores, vm.ram) == (4, 4096)
+        assert vm.disk_spec.disks[0] == root
+        assert vm.disk_spec.disks[1]["size"] == 30
+        if vm.uuid != original.uuid:
+            vm.to_ua_resource().insert()
+    resized = next(vm for vm in nodes if vm.uuid == original.uuid)
+    node_builder.NodeBuilderService().pre_update_instance_resource(resized, snapshot)
+    (machine,) = compute.Machine.objects.get_all()
+    assert (machine.cores, machine.ram) == (4, 4096)
+    assert sorted(v.size for v in compute.Volume.objects.get_all()) == [10, 10, 30, 30]
+    with mock.patch.object(compute.Node, "update") as update:
+        scheduler._iteration()
+        update.assert_not_called()
+    api.update(cluster.uuid, cpu=1, ram=1024)
+    scheduler._iteration()
+    assert all((n.cores, n.ram) == (1, 1024) for n in compute.Node.objects.get_all())
+    for field in ("nodes", "size"):
+        with pytest.raises(models.ManagedOSTShrinkError, match=field):
+            api.update(cluster.uuid, **{field: 1})
+    current = api.get(uuid=cluster.uuid)
+    assert (current.nodes, current.size) == (2, 30)

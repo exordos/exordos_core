@@ -32,6 +32,17 @@ OST_UUID = "f0aa9354-dfa3-5280-b1f9-33d351edc655"
 VG = f"rawstor-{OST_UUID}"
 
 
+def data_pv(group=VG, size=10):
+    return {
+        "pv_name": "/dev/vdb",
+        "vg_name": group,
+        "dev_size": str(size * 2**30),
+        "pe_start": "1048576",
+        "pv_pe_count": "2559",
+        "vg_extent_size": "4194304",
+    }
+
+
 def commands(physical_volumes=(), mounted=False, signature=False):
     def run(command, **kwargs):
         return types.SimpleNamespace(
@@ -74,7 +85,7 @@ def test_first_boot_creates_lvm_on_data_disk():
 
 @pytest.mark.parametrize("group", [VG, ""])
 def test_existing_pv_is_preserved_and_partial_initialization_can_resume(group):
-    run, output = commands(physical_volumes=[{"pv_name": "/dev/vdb", "vg_name": group}])
+    run, output = commands(physical_volumes=[data_pv(group)])
     with (
         mock.patch.object(prepare.subprocess, "run", side_effect=run) as invoked,
         mock.patch.object(prepare.subprocess, "check_output", side_effect=output),
@@ -156,3 +167,29 @@ def test_build_configuration_contains_ost_provisioner_and_manifest_reference(suf
         manifest["resources"]["$core.vs.values"]["rawstor_ost_image"]["value"]
         == "urn:images:ost"
     )
+
+
+@pytest.mark.parametrize("size", [9, 10, 20])
+def test_live_growth_only_resizes_a_larger_device(size):
+    run, output = commands(physical_volumes=[data_pv(size=size)])
+    with (
+        mock.patch.object(prepare.subprocess, "run", side_effect=run) as invoked,
+        mock.patch.object(prepare.subprocess, "check_output", side_effect=output),
+    ):
+        prepare.prepare(OST_UUID, grow_only=True)
+    if size > 10:
+        invoked.assert_called_once_with(["pvresize", "/dev/vdb"], check=True)
+    else:
+        invoked.assert_not_called()
+
+
+@pytest.mark.parametrize("pvs", [[], [data_pv("")], [data_pv("another")]])
+def test_live_growth_never_initializes_disks(pvs):
+    run, output = commands(physical_volumes=pvs)
+    with (
+        mock.patch.object(prepare.subprocess, "run", side_effect=run) as invoked,
+        mock.patch.object(prepare.subprocess, "check_output", side_effect=output),
+    ):
+        with pytest.raises(RuntimeError, match="volume group"):
+            prepare.prepare(OST_UUID, grow_only=True)
+    invoked.assert_not_called()

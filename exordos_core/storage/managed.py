@@ -27,6 +27,8 @@ from gcl_sdk.infra.dm import models as infra
 from restalchemy.dm import filters
 
 from exordos_core.common import constants as cc
+from exordos_core.compute import constants as nc
+from exordos_core.compute.builders import node as node_builder
 from exordos_core.compute.dm import models as compute
 from exordos_core.storage.dm import models
 from exordos_core.vs.dm import models as vs
@@ -60,17 +62,50 @@ def _existing_nodes(node_ids):
     return compute.Node.objects.get_all(filters={"uuid": filters.In(node_ids)})
 
 
+def _resize_nodes(nodes, cluster):
+    pending = [
+        node.uuid
+        for node in nodes.values()
+        if (node.cores, node.ram) != (cluster.cpu, cluster.ram)
+        or node.disk_spec.disks[1]["size"] < cluster.size
+    ]
+    if not pending:
+        return
+    # Compute propagates changes to machines and volumes by diffing its first
+    # snapshot. Wait for that snapshot so an early resize cannot be lost.
+    snapshots = ua.TargetResource.objects.get_all(
+        filters={
+            "kind": filters.EQ(node_builder.Node.get_resource_kind()),
+            "uuid": filters.In(pending),
+        }
+    )
+    for snapshot in snapshots:
+        node = nodes[snapshot.uuid]
+        node.cores = cluster.cpu
+        node.ram = cluster.ram
+        root, data = node.disk_spec.disks
+        if data["size"] < cluster.size:
+            node.disk_spec = infra.DisksSpec(
+                disks=[root, {**data, "size": cluster.size}]
+            )
+        node.status = nc.NodeStatus.IN_PROGRESS.value
+        node.update()
+
+
 def reconcile(cluster):
     if not cluster.nodes:
         return
-    variable = vs.Variable.objects.get_one_or_none(
-        filters={"uuid": filters.EQ(IMAGE_VARIABLE)}
-    )
-    if variable is None or not variable.value:
-        LOG.warning("OST image has not been published for cluster %s", cluster.uuid)
-        return
     node_ids = [vm_uuid(cluster, index) for index in range(cluster.nodes)]
     nodes = {node.uuid: node for node in _existing_nodes(node_ids)}
+    _resize_nodes(nodes, cluster)
+    image = None
+    if len(nodes) < cluster.nodes:
+        variable = vs.Variable.objects.get_one_or_none(
+            filters={"uuid": filters.EQ(IMAGE_VARIABLE)}
+        )
+        image = variable.value if variable else None
+        if not image:
+            LOG.warning("OST image has not been published for cluster %s", cluster.uuid)
     registered = {
         ost.uuid
         for ost in models.StorageNode.objects.get_all(
@@ -89,6 +124,8 @@ def reconcile(cluster):
     for index, node_id in enumerate(node_ids):
         node = nodes.get(node_id)
         if node is None:
+            if not image:
+                continue
             node = compute.Node(
                 uuid=node_id,
                 # These VMs are owned by Storage and absent from the EM manifest.
@@ -97,7 +134,7 @@ def reconcile(cluster):
                 hostname=f"rawstor-ost-{node_id.hex[:12]}",
                 cores=cluster.cpu,
                 ram=cluster.ram,
-                disk_spec=disk_spec(variable.value, cluster.size),
+                disk_spec=disk_spec(image, cluster.size),
             )
             node.insert()
             continue
