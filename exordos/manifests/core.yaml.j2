@@ -1248,6 +1248,24 @@ resources:
           - size: $core.vs.variables.$core_data_disk_size:value
             label: data
 
+  $core.em.services:
+    core_postgresql:
+      project_id: "12345678-c625-4fee-81d5-f691897b8142"
+      name: "core-postgresql"
+      path: "/usr/bin/pg_ctlcluster 18 main start --foreground"
+      user: "postgres"
+      group: "postgres"
+      target:
+        kind: "node_set"
+        node_set: "$core.compute.sets.$core_set:uuid"
+      service_type:
+        kind: "simple"
+        count: 1
+      target_status: "enabled"
+      before:
+        - kind: "shell"
+          command: "/usr/bin/systemctl disable --now postgresql postgresql@18-main"
+
   $core.dns.domains:
     local_domain:
       uuid: "afd4b306-8960-4a77-8e7d-42d46db8a7cf"
