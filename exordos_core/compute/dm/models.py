@@ -239,6 +239,8 @@ class NodeSet(
     audit_models.AuditLogSQLStorableMixin,
 ):
     __tablename__ = "compute_sets"
+    # Keep the pre-0019 storage contract with the relay SDK.
+    default_network = properties.property(types.Dict(), default=dict)
 
     uuid = properties.property(
         types.UUID(),
@@ -282,6 +284,8 @@ class Node(
 ):
     __tablename__ = "nodes"
     __jsonfields__ = ["default_network"]
+    # Keep the pre-0019 storage contract with the relay SDK.
+    default_network = properties.property(types.Dict(), default=dict)
 
     uuid = properties.property(
         types.UUID(),
@@ -768,7 +772,7 @@ class Port(
         return "a9:%02x:%02x:%02x:%02x:%02x" % octets
 
     @classmethod
-    def from_boot_network(cls):
+    def from_boot_network(cls, mac):
         # NOTE(akremenetsky): There is not SDK at the moment
         # so only single boot network is supported
         boot_subnet = Subnet.objects.get_one(
@@ -784,7 +788,7 @@ class Port(
             name="bootnet_port",
             subnet=boot_subnet.uuid,
             source=boot_subnet.name,
-            mac=Port.generate_mac(),
+            mac=mac,
             status=ua_pool.PortStatus.ACTIVE.value,
         )
 
