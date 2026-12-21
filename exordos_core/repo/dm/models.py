@@ -542,12 +542,36 @@ class RepoElement(
 
         return result
 
+    @staticmethod
+    def _authorize_manifest_networks(manifest):
+        from exordos_core.network import permissions
+
+        for link, resources in manifest.get("resources", {}).items():
+            for value in resources.values():
+                permissions.authorize_manifest_network(link, value)
+
+    def _authorize_installation(self):
+        from restalchemy.common import contexts
+
+        self._authorize_manifest_networks(self.manifest)
+        if not self.dependencies:
+            return
+        try:
+            if getattr(contexts.get_context(), "iam_context", None) is None:
+                return
+        except contexts.ContextIsNotExistsInStorage:
+            return
+        for dependency in collect_dependencies(self, replacement=self):
+            if dependency is not self and not _is_installation_in_progress(dependency):
+                self._authorize_manifest_networks(dependency.manifest)
+
     def _add_installation_tags(
         self, add_tags: list[str], existing_tags: tp.Iterable[str] = ()
     ) -> None:
         tags = models.ModelWithTags(tags=add_tags).tags
         if not self.manifest:
             self.repository.actualize_element(self)
+        self._authorize_installation()
         self.tags = list(
             dict.fromkeys(
                 [*self.manifest.get("tags", []), *self.tags, *existing_tags, *tags]
@@ -731,6 +755,10 @@ class RepoElement(
             )
 
         self.manifest = manifest
+        if _is_installation_in_progress(self):
+            self._authorize_installation()
+        else:
+            self._authorize_manifest_networks(manifest)
         self.update()
         return self
 

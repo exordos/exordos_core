@@ -111,6 +111,7 @@ class OvsEvpnNetworkDriver(
     # --- subnets ---------------------------------------------------------
 
     def refresh_global(self) -> None:
+        self._ensure_agent_offers_overlay()
         self._ensure_rr()
         self._actualize_statuses()
         self._refresh_published_hosts()

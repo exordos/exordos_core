@@ -15,6 +15,7 @@
 #    under the License.
 
 
+import os
 import sys
 import typing as tp
 import uuid as sys_uuid
@@ -100,6 +101,38 @@ class _HostFabricMixin:
         except ra_storage_exc.RecordNotFound:
             pass
 
+    # --- the agent this installation's overlay needs ------------------------
+
+    #: One attempt per process: the config file is the operator's too, and
+    #: retrying each loop would fight a deliberate removal with agent restarts.
+    _agent_wiring_attempted = False
+
+    def _ensure_agent_offers_overlay(self) -> None:
+        """Make the node's agent offer the overlay capabilities.
+
+        Lets an overlay be enabled without re-bootstrapping: writes the
+        agent config (idempotent) and restarts the agent unit, not this one.
+        The helper lives in `bootstrap.defaults`: importing
+        `cmd/bootstrap.py` registers CLI options and raises
+        `ArgsAlreadyParsedError` in a running service.
+        """
+        if type(self)._agent_wiring_attempted:
+            return
+        try:
+            from exordos_core.bootstrap import defaults as bootstrap_defaults
+
+            bootstrap_defaults._ensure_ua_config_current(with_overlay=True)
+            if os.path.exists(bootstrap_defaults.UA_CONFIG_PATH + ".restart-pending"):
+                return
+            bootstrap_defaults.enable_live_boot_proxy(common.CONF)
+            type(self)._agent_wiring_attempted = True
+        except Exception:
+            common.LOG.exception(
+                "Cannot offer the overlay capabilities on this node's agent; "
+                "an overlay created now has no data plane until the core is "
+                "next bootstrapped"
+            )
+
     # --- route reflector ---------------------------------------------------
 
     def _derived_rr(self) -> tp.Optional[tp.Tuple[sys_uuid.UUID, str, str]]:
@@ -178,6 +211,8 @@ class _HostFabricMixin:
         if common.CONF.evpn.rr_agent:
             rr_uuid = sys_uuid.UUID(common.CONF.evpn.rr_agent)
             peer_prefixes = list(common.CONF.evpn.rr_peer_prefixes)
+        elif common.CONF.evpn.rr_addresses:
+            return
         elif derived is not None:
             rr_uuid, _address, prefix = derived
             peer_prefixes = list(common.CONF.evpn.rr_peer_prefixes) or [prefix]
