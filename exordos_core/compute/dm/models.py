@@ -1334,8 +1334,6 @@ class Port(
         # hand-made one would hand ISC dhcpd an address of the caller's.
         if subnet is None:
             return
-        if self.node is None:
-            return
         if str(subnet.project_id) == str(self.project_id):
             return
         network_ref = getattr(subnet.network, "uuid", subnet.network)
