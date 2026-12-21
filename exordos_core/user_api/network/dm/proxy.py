@@ -103,6 +103,7 @@ class ProxyService(
     )
 
     def _validate(self):
+        from exordos_core.network.driver.evpn import common
 
         references.validate_reference(
             self.project_id, compute_models.Network, self.network, "network"
@@ -119,7 +120,7 @@ class ProxyService(
                     "reach the installation directly and need no door"
                 )
             )
-        if self.port in nc.PLATFORM_PROXY_PORTS:
+        if self.port in common.reserved_proxy_ports():
             raise ex_exceptions.ValidateException(
                 err=(
                     f"port {self.port} is the platform's own; a door there "
