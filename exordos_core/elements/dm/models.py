@@ -823,10 +823,18 @@ class Resource(
             result = data
         return result
 
+    def insert(self, session=None):
+        from exordos_core.network import permissions
+
+        permissions.authorize_manifest_network(self.resource_link_prefix, self.value)
+        return super().insert(session=session)
+
     def validate_value_update(self, value):
         # Reject an immutable disk policy before persisting a new EM target.
         from exordos_core.compute.dm import models as compute_models
+        from exordos_core.network import permissions
 
+        permissions.authorize_manifest_network(self.resource_link_prefix, value)
         model = {
             "$core.compute.nodes": compute_models.Node,
             "$core.compute.sets": compute_models.NodeSet,
@@ -850,6 +858,9 @@ class Resource(
     def render_target_state(self, engine=None):
         engine = engine or element_engine
         res = self._recursive_render(self.value, engine)
+        from exordos_core.network import permissions
+
+        permissions.validate_manifest_network(self.resource_link_prefix, res)
         # uuid is mandatory to find already created resources in services
         if "uuid" not in res:
             res["uuid"] = str(self.uuid)
@@ -894,7 +905,7 @@ class Resource(
     def actualize(self):
         try:
             target_state = self.render_target_state()
-        except KeyError as e:
+        except (KeyError, exceptions.ValidateException) as e:
             LOG.warning(
                 "Target state is not available for resource %s by reason: %s",
                 self,

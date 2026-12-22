@@ -294,3 +294,65 @@ def test_lazy_install_remembers_downloaded_and_requested_tags():
     actualize.assert_called_once_with(element)
     assert element.tags == ["manifest", "catalog", "env:private"]
     assert element.manifest["tags"] == element.tags
+
+
+@pytest.mark.parametrize("operation", ["install", "edit"])
+def test_authorize_network_before_queueing(operation):
+    from restalchemy.common import contexts
+
+    repository = make_repository()
+    manifest = {
+        "name": "privatebin",
+        "version": "1.0.0",
+        "resources": {"$core.network.networks": {"net": {"access": "public"}}},
+    }
+    element = models.RepoElement(
+        name="privatebin",
+        version="1.0.0",
+        repository=repository,
+        project_id=repository.project_id,
+        manifest=manifest,
+    )
+    with (
+        mock.patch.object(models.RepoElement, "objects") as objects,
+        mock.patch.object(models.RepoElement, "update") as save,
+        mock.patch.object(contexts, "get_context") as context,
+    ):
+        objects.get_all.return_value = []
+        context.return_value.iam_context.enforcer.enforce.side_effect = PermissionError
+        with pytest.raises(PermissionError):
+            if operation == "install":
+                element.install()
+            else:
+                element.edit(manifest)
+        save.assert_not_called()
+
+
+def test_install_authorizes_uninstalled_dependencies():
+    from restalchemy.common import contexts
+
+    repository = make_repository()
+    element = models.RepoElement(
+        name="app",
+        version="1.0.0",
+        repository=repository,
+        project_id=repository.project_id,
+        manifest={"requirements": {"dep": {"version": "1.0.0"}}},
+    )
+    dep = mock.Mock(
+        installation_state="UNINSTALLED",
+        manifest={
+            "resources": {"$core.network.networks": {"net": {"access": "public"}}}
+        },
+    )
+    with (
+        mock.patch.object(models.RepoElement, "objects") as objects,
+        mock.patch.object(models, "collect_dependencies", return_value=[dep, element]),
+        mock.patch.object(models.RepoElement, "update") as save,
+        mock.patch.object(contexts, "get_context") as context,
+    ):
+        objects.get_all.return_value = []
+        context.return_value.iam_context.enforcer.enforce.side_effect = PermissionError
+        with pytest.raises(PermissionError):
+            element.install()
+        save.assert_not_called()

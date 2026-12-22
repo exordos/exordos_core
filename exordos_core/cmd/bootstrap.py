@@ -15,27 +15,23 @@
 #    under the License.
 from __future__ import annotations
 
-import configparser
 import grp
 import ipaddress
 import json
 import logging
 import os
-import pathlib
 import pwd
 import re
 import subprocess
 import sys
-import tempfile
 import time
 import typing as tp
 import uuid as sys_uuid
 
-from gcl_sdk.agents.universal import constants as ua_constants
-from gcl_sdk.agents.universal import utils as ua_utils
 from gcl_sdk.agents.universal.dm import models as ua_models
 from oslo_config import cfg
 from restalchemy.common import config_opts as ra_config_opts
+from restalchemy.common import contexts
 from restalchemy.dm import filters as dm_filters
 from restalchemy.storage.sql import engines
 import yaml
@@ -44,7 +40,6 @@ from exordos_core.bootstrap import defaults as bootstrap_defaults
 from exordos_core.common import config
 from exordos_core.common import constants as c
 from exordos_core.common import exceptions as common_exc
-from exordos_core.common import features
 from exordos_core.common import log as infra_log
 from exordos_core.compute.dm import models
 from exordos_core.elements.dm import models as em_models
@@ -323,13 +318,15 @@ def _ensure_bootstrap_repo(manifests_dir: str) -> repo_models.Repository:
 
 
 MIGRATION_REPO_NAME = "migration-dummy-repo"
+# Re-exported from `bootstrap.defaults` for this module's `main`.
+UA_CONFIG_PATH = bootstrap_defaults.UA_CONFIG_PATH
+UA_CONFIG_DATA_PATH = bootstrap_defaults.UA_CONFIG_DATA_PATH
+SDN_AGENT_CONFIG_PATH = bootstrap_defaults.SDN_AGENT_CONFIG_PATH
+_sync_config_to_data_path = bootstrap_defaults._sync_config_to_data_path
+_ensure_ua_config_current = bootstrap_defaults._ensure_ua_config_current
 CORE_CONFIG_PATH = "/etc/exordos_core/exordos_core.conf"
-UA_CONFIG_PATH = "/etc/exordos_universal_agent/exordos_universal_agent.conf"
 CORE_AGENT_CONFIG_PATH = "/etc/exordos_core/core_agent.conf"
 CORE_CONFIG_DATA_PATH = "/var/lib/exordos/data/etc/exordos_core/exordos_core.conf"
-UA_CONFIG_DATA_PATH = (
-    "/var/lib/exordos/data/etc/exordos_universal_agent/exordos_universal_agent.conf"
-)
 CORE_AGENT_CONFIG_DATA_PATH = "/var/lib/exordos/data/etc/exordos_core/core_agent.conf"
 
 _LAUNCHPAD_SECTION = """\
@@ -341,86 +338,6 @@ services =
     exordos_core.repo.builders.element:RepoElementBuilderService,
     exordos_core.repo.agents.universal.service:RepoElementAgentService
 """
-
-
-def ensure_local_ua_transport() -> None:
-    """Move Core's own agent from Boot API to authenticated local APIs.
-
-    The Core Boot interface has no persisted Port. Source-port identity on
-    Boot API therefore cannot authenticate the local runtime agent.
-    """
-    path = pathlib.Path(UA_CONFIG_PATH)
-    content = path.read_text(encoding="utf-8")
-    path.chmod(0o600)
-    mirror = pathlib.Path(UA_CONFIG_DATA_PATH)
-    if mirror.exists():
-        mirror.chmod(0o600)
-    key = ua_models.NodeEncryptionKey.get_or_create(ua_utils.system_uuid())
-    key_path = pathlib.Path(ua_constants.PRIVATE_KEY_PATH)
-    key_changed = (
-        not key_path.exists() or key_path.read_text().strip() != key.private_key
-    )
-    match = re.search(
-        r"^\[universal_agent\].*?(?=^\[|\Z)", content, re.MULTILINE | re.DOTALL
-    )
-    if match is None:
-        raise ValueError("Missing universal_agent config section")
-    section = match.group(0)
-    for name, value in {
-        "orch_secure_communication": "True",
-        "orch_endpoint": "http://127.0.0.1:11011",
-        "status_endpoint": "http://127.0.0.1:11012",
-        "private_key_path": str(key_path),
-    }.items():
-        pattern = rf"^{name}\s*=.*$"
-        if re.search(pattern, section, re.MULTILINE):
-            section = re.sub(pattern, f"{name} = {value}", section, flags=re.MULTILINE)
-        else:
-            section = section.rstrip() + f"\n{name} = {value}\n\n"
-    new_content = content[: match.start()] + section + content[match.end() :]
-    marker = pathlib.Path(UA_CONFIG_PATH + ".restart-pending")
-    if key_changed or new_content != content:
-        marker.touch(mode=0o600)
-    if key_changed:
-        key_path.parent.mkdir(parents=True, exist_ok=True)
-        _replace_private_file(key_path, key.private_key)
-    key_path.chmod(0o600)
-    if not mirror.exists() or mirror.read_bytes() != new_content.encode("utf-8"):
-        _sync_config_to_data_path(new_content, UA_CONFIG_DATA_PATH)
-    if new_content != content:
-        _replace_private_file(path, new_content)
-    if marker.exists():
-        _restart_config_services(UA_CONFIG_PATH, ["exordos-universal-agent"])
-
-
-def _replace_private_file(path, content):
-    temporary = tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=path.parent, delete=False
-    )
-    try:
-        with temporary:
-            temporary.write(content)
-            temporary.flush()
-            os.fsync(temporary.fileno())
-        os.replace(temporary.name, path)
-    finally:
-        pathlib.Path(temporary.name).unlink(missing_ok=True)
-
-
-def _sync_config_to_data_path(content: str, data_path: str) -> None:
-    """Write the same config content to the mirrored data path.
-
-    Ensures config files under /var/lib/exordos/data/etc/ stay in sync
-    with their /etc/ counterparts.
-    """
-    try:
-        os.makedirs(os.path.dirname(data_path), exist_ok=True)
-        _replace_private_file(pathlib.Path(data_path), content)
-        LOG.info("Synced config to %s", data_path)
-    except OSError as e:
-        if data_path == UA_CONFIG_DATA_PATH:
-            raise
-        LOG.warning("Failed to sync config to %s: %s", data_path, e)
 
 
 def _migrate_installed_elements_configs() -> None:
@@ -446,215 +363,8 @@ def _migrate_installed_elements_configs() -> None:
             LOG.info("[launchpad] section already exists in %s", CORE_CONFIG_PATH)
 
 
-# The parts of the universal agent config that evolve with the core image.
-# The scheduler section is fully rewritten to handle any indentation
-# differences; keep both literals in sync with
-# etc/exordos_universal_agent/exordos_universal_agent.conf.j2.
-_UA_SCHEDULER_SECTION = """\
-[universal_agent_scheduler]
-capabilities =
-    em_*,
-    secret,
-    password,
-    certificate,
-    paas_lb_agent,
-    repo_proxy_installed_element,
-    border_agent,
-    storage_cluster,
-    storage_volume
-"""
-_UA_BORDER_DRIVER_LINE = "    BorderAgentCapabilityDriver,\n"
-_UA_OPAQUE_SECRET_DRIVER_LINE = "    OpaqueSecretCapabilityDriver,\n"
-
-# Extra lines appended to the [SecretCapabilityDriver] section when
-# migrating from [UserCapabilityDriver]. Keep in sync with
-# etc/exordos_universal_agent/exordos_universal_agent.conf.j2.
-_UA_SECRET_DRIVER_EXTRA_LINES = (
-    "em_core_iam_users = /v1/iam/users/, password\n"
-    "em_core_iam_clients = /v1/iam/clients/, secret, "
-    "filter:project_id:12345678-c625-4fee-81d5-f691897b8142\n"
-)
-
-
-def _migrate_ua_secret_driver(content: str) -> str:
-    """Migrate UserCapabilityDriver to SecretCapabilityDriver.
-
-    Replaces the driver name in caps_drivers, renames the
-    [UserCapabilityDriver] section to [SecretCapabilityDriver], and
-    appends the IAM users/clients endpoint lines required by the
-    secret driver. Idempotent.
-    """
-    if "UserCapabilityDriver" in content:
-        content = content.replace(
-            "    UserCapabilityDriver,\n",
-            "    SecretCapabilityDriver,\n",
-            1,
-        )
-        content = content.replace(
-            "[UserCapabilityDriver]",
-            "[SecretCapabilityDriver]",
-            1,
-        )
-
-    if "em_core_iam_users" not in content:
-        match = re.search(
-            r"(\[SecretCapabilityDriver\].*?)(?=^\[|\Z)",
-            content,
-            flags=re.DOTALL | re.MULTILINE,
-        )
-        if match is not None:
-            section = match.group(0)
-            if not section.endswith("\n"):
-                section += "\n"
-            section += _UA_SECRET_DRIVER_EXTRA_LINES
-            content = content[: match.start()] + section + content[match.end() :]
-        else:
-            LOG.warning(
-                "Could not find [SecretCapabilityDriver] section to append "
-                "IAM users/clients endpoints"
-            )
-
-    return content
-
-
-def _ensure_ua_driver(content: str, driver: str, enabled: bool = True) -> str:
-    parser = configparser.ConfigParser(interpolation=None)
-    parser.read_string(content)
-    drivers = [
-        name.strip()
-        for name in parser.get("universal_agent", "caps_drivers").split(",")
-        if name.strip()
-    ]
-    if (driver in drivers) == enabled:
-        return content
-    drivers = [name for name in drivers if name != driver]
-    if enabled:
-        drivers.append(driver)
-    section = re.search(r"(?ms)^\[universal_agent\][ \t]*\n.*?(?=^\[|\Z)", content)
-    block = re.search(
-        r"(?m)^[ \t]*caps_drivers[ \t]*=[^\n]*(?:\n[ \t]+[^\n]*)*", section.group()
-    )
-    if block is None:
-        raise ValueError("Cannot update universal agent caps_drivers")
-    value = "caps_drivers =\n    " + ",\n    ".join(drivers)
-    start, end = section.start() + block.start(), section.start() + block.end()
-    return content[:start] + value + content[end:]
-
-
-def _restart_config_services(config_path, services):
-    marker = config_path + ".restart-pending"
-    with open(marker, "w", encoding="utf-8"):
-        pass
-    try:
-        subprocess.run(["systemctl", "try-restart", *services], check=True)
-    except (OSError, subprocess.CalledProcessError) as error:
-        LOG.warning(
-            "Failed to apply %s; restart will be retried: %s", config_path, error
-        )
-    else:
-        os.unlink(marker)
-
-
-def _ensure_ua_config_current() -> None:
-    """Bring the universal agent config up to date with this image.
-
-    ec-bootstrap-templates restores /etc configs from the persisted
-    copies on the data disk, so template changes shipped in a new core
-    image never reach an upgraded stand on their own. Idempotently
-    reapply the image-defined parts of the UA config:
-
-    1. Rewrite the [universal_agent_scheduler] section with the current
-       capabilities list.
-    2. Ensure BorderAgentCapabilityDriver is present in caps_drivers
-       ([universal_agent] holds stand-specific endpoints, so only this
-       line is inserted, not the whole section).
-    3. Migrate UserCapabilityDriver to SecretCapabilityDriver in
-       caps_drivers and rename the [UserCapabilityDriver] section,
-       appending the IAM users/clients endpoints required by the
-       secret driver.
-
-    On changes the result is synced back to the persisted copy and the
-    agent services (started before ec-bootstrap runs, thus holding the
-    stale config) are restarted to pick it up.
-    """
-    try:
-        with open(UA_CONFIG_PATH, "r", encoding="utf-8") as f:
-            content = f.read()
-    except FileNotFoundError:
-        LOG.warning("Universal agent config not found: %s", UA_CONFIG_PATH)
-        return
-
-    new_content = re.sub(
-        r"^\[universal_agent_scheduler\].*?(?=^\[|\Z)",
-        _UA_SCHEDULER_SECTION
-        if features.rawstor_enabled()
-        else _UA_SCHEDULER_SECTION.replace(
-            "    border_agent,\n    storage_cluster,\n    storage_volume",
-            "    border_agent",
-        ),
-        content,
-        count=1,
-        flags=re.DOTALL | re.MULTILINE,
-    )
-
-    if "BorderAgentCapabilityDriver" not in new_content:
-        new_content = new_content.replace(
-            "    LBAgentCapabilityDriver,\n",
-            "    LBAgentCapabilityDriver,\n" + _UA_BORDER_DRIVER_LINE,
-            1,
-        )
-        if "BorderAgentCapabilityDriver" not in new_content:
-            LOG.warning(
-                "Could not insert BorderAgentCapabilityDriver into caps_drivers in %s",
-                UA_CONFIG_PATH,
-            )
-
-    if "OpaqueSecretCapabilityDriver" not in new_content:
-        new_content = new_content.replace(
-            "    PasswordCapabilityDriver,\n",
-            _UA_OPAQUE_SECRET_DRIVER_LINE + "    PasswordCapabilityDriver,\n",
-            1,
-        )
-        if "OpaqueSecretCapabilityDriver" not in new_content:
-            LOG.warning(
-                "Could not insert OpaqueSecretCapabilityDriver into caps_drivers in %s",
-                UA_CONFIG_PATH,
-            )
-
-    if features.rawstor_enabled():
-        new_content = _ensure_ua_driver(new_content, "StorageClusterAgentDriver")
-        new_content = _ensure_section(
-            new_content,
-            "StorageClusterAgentDriver",
-            {"meta_file": "/var/lib/exordos/exordos_core/storage_agent_meta.json"},
-        )
-    else:
-        new_content = _ensure_ua_driver(
-            new_content, "StorageClusterAgentDriver", enabled=False
-        )
-        new_content = re.sub(
-            r"(?ms)^\[StorageClusterAgentDriver\]\n.*?(?=^\[|\Z)", "", new_content
-        )
-
-    new_content = _migrate_ua_secret_driver(new_content)
-
-    if new_content == content:
-        if os.path.exists(UA_CONFIG_PATH + ".restart-pending"):
-            _restart_config_services(
-                UA_CONFIG_PATH,
-                ["exordos-universal-agent", "exordos-universal-scheduler"],
-            )
-        LOG.info("Universal agent config already up to date in %s", UA_CONFIG_PATH)
-        return
-
-    with open(UA_CONFIG_PATH, "w", encoding="utf-8") as f:
-        f.write(new_content)
-    LOG.info("Updated universal agent config %s", UA_CONFIG_PATH)
-    _sync_config_to_data_path(new_content, UA_CONFIG_DATA_PATH)
-
-    _restart_config_services(
-        UA_CONFIG_PATH, ["exordos-universal-agent", "exordos-universal-scheduler"]
-    )
+_ensure_section = bootstrap_defaults._ensure_section
+_restart_config_services = bootstrap_defaults._restart_config_services
 
 
 # The image-defined parts of the core agent config, by section. Keep in
@@ -665,13 +375,30 @@ _CORE_AGENT_SECTIONS: dict[str, dict[str, str | None]] = {
         "em_core_storage_pools": None,
         "em_core_storage_nodes": None,
         "em_core_storage_clusters": None,
+        "em_core_network_ports": "exordos_core.compute.dm.models:Port",
+        "em_core_network_port_security_groups": "exordos_core.user_api.network.dm.security_group:PortSecurityGroup",
+        "em_core_network_catalog_security_groups": "exordos_core.user_api.network.dm.security_group:SecurityGroup",
+        "em_core_network_catalog_security_group_rules": "exordos_core.user_api.network.dm.security_group:SecurityGroupRule",
+        "em_core_network_catalog_proxy_services": "exordos_core.user_api.network.dm.proxy:ProxyService",
         "em_core_iam_idp": "exordos_core.user_api.iam.dm.models:Idp",
         "em_core_secret_secrets": "exordos_core.secret.dm.models:Secret",
+        "em_core_network_networks": "exordos_core.compute.dm.models:Network",
+        "em_core_network_subnets": "exordos_core.compute.dm.models:Subnet",
+        "em_core_network_catalog_addresses": (
+            "exordos_core.user_api.network.dm.address:Address"
+        ),
         "em_core_iam_tokens": "exordos_core.user_api.iam.dm.models:ManagedToken",
         "em_core_secret_rsa_keys": "exordos_core.secret.dm.models:RSAKey",
         "em_core_security_rules": "exordos_core.user_api.security.dm.models:Rule",
     },
     "filters": {
+        "em_core_compute_nodes": "project_id:12345678-c625-4fee-81d5-f691897b8142",
+        "em_core_compute_sets": "project_id:12345678-c625-4fee-81d5-f691897b8142",
+        "em_core_network_ports": "project_id:12345678-c625-4fee-81d5-f691897b8142",
+        "em_core_network_port_security_groups": "project_id:12345678-c625-4fee-81d5-f691897b8142",
+        "em_core_network_catalog_security_groups": "project_id:12345678-c625-4fee-81d5-f691897b8142",
+        "em_core_network_catalog_security_group_rules": "project_id:12345678-c625-4fee-81d5-f691897b8142",
+        "em_core_network_catalog_proxy_services": "project_id:12345678-c625-4fee-81d5-f691897b8142",
         "em_core_iam_idp": "project_id:12345678-c625-4fee-81d5-f691897b8142",
         # Written by earlier images. A manifest declares the project its
         # secret belongs to, and it is not the service project. Scoping the
@@ -679,6 +406,9 @@ _CORE_AGENT_SECTIONS: dict[str, dict[str, str | None]] = {
         # agent: it keeps creating a row it cannot see and the insert
         # conflicts on the primary key forever.
         "em_core_secret_secrets": None,
+        "em_core_network_networks": "project_id:12345678-c625-4fee-81d5-f691897b8142",
+        "em_core_network_subnets": "project_id:12345678-c625-4fee-81d5-f691897b8142",
+        "em_core_network_catalog_addresses": "project_id:12345678-c625-4fee-81d5-f691897b8142",
     },
     # Without the transformer a secret with no value yet reports
     # `value: null` instead of dropping the field, and an element
@@ -688,56 +418,6 @@ _CORE_AGENT_SECTIONS: dict[str, dict[str, str | None]] = {
         "attributes": "value",
     },
 }
-
-
-def _ensure_section(content: str, section: str, items: dict[str, str | None]) -> str:
-    """Make `section` of an INI text hold `items` and return the new text.
-
-    A key mapped to a value is set to it, and added at the end of the
-    section when missing. A key mapped to None is removed. A missing
-    section is appended to the text. The text is edited line by line
-    rather than through configparser, which would drop the comments.
-    """
-    lines = content.splitlines(keepends=True)
-    header = f"[{section}]"
-    start = next(
-        (i + 1 for i, line in enumerate(lines) if line.strip() == header), None
-    )
-    if start is None:
-        body = "".join(f"{k} = {v}\n" for k, v in items.items() if v is not None)
-        if not body:
-            return content
-        prefix = content.rstrip("\n") + "\n\n" if content.strip() else ""
-        return f"{prefix}{header}\n{body}"
-
-    end = next(
-        (i for i in range(start, len(lines)) if lines[i].lstrip().startswith("[")),
-        len(lines),
-    )
-    # Blank lines at the end separate the section from the next one, so
-    # new keys go above them.
-    last = end
-    while last > start and not lines[last - 1].strip():
-        last -= 1
-
-    body = []
-    seen = set()
-    for line in lines[start:last]:
-        key, sep, value = line.partition("=")
-        key = key.strip()
-        if sep and key in items:
-            seen.add(key)
-            if items[key] is None:
-                continue
-            if value.strip() != items[key]:
-                line = f"{key} = {items[key]}\n"
-        body.append(line)
-    if body and not body[-1].endswith("\n"):
-        body[-1] += "\n"
-    body += [
-        f"{k} = {v}\n" for k, v in items.items() if v is not None and k not in seen
-    ]
-    return "".join(lines[:start] + body + lines[last:])
 
 
 def _ensure_core_agent_config_current() -> None:
@@ -1115,6 +795,32 @@ def _install_element_from_bootstrap_repo(element_name: str, manifests_dir: str):
         LOG.warning("Element %s is already installed, skipping", element_name)
 
 
+def _publish_core_set(spec: dict[str, tp.Any], manifests_dir: str):
+    # Repo installation runs in another worker. Let the local agents register
+    # before the core node exists, then wait for its manifest outside the
+    # publication transaction so that worker can commit the EM resource.
+    ua_models.NodeEncryptionKey.get_or_create(
+        sys_uuid.UUID(spec["stand"]["bootstraps"][0]["uuid"])
+    )
+    _install_element_from_bootstrap_repo("core", manifests_dir)
+    _install_element_from_bootstrap_repo("ecosystem_realm", manifests_dir)
+    deadline = time.monotonic() + 120
+    while (
+        em_models.Resource.objects.get_one_or_none(
+            filters={"uuid": dm_filters.EQ(c.CORE_SET_UUID)}
+        )
+        is None
+    ):
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Core set manifest did not become available")
+        time.sleep(0.5)
+    em_models.element_engine.load_from_database()
+    # Publish its desired EM state, node and real ports together. The linked
+    # target keeps the set desired while profile references are unresolved.
+    with contexts.Context().session_manager():
+        bootstrap_defaults.add_core_set(spec)
+
+
 def _set_defaults_vs(spec: dict[str, tp.Any]):
     """Set default values, profiles, etc."""
 
@@ -1179,15 +885,18 @@ def main() -> None:
     # working installations are migrated.
     _migrate_installed_elements_to_repo()
 
-    _ensure_ua_config_current()
+    # Read first: the spec decides whether the agent gets evpn capabilities.
+    spec = None
+    if os.path.exists(SPEC_PATH):
+        with open(SPEC_PATH, "r", encoding="utf-8") as f:
+            spec = json.load(f)
+
+    _ensure_ua_config_current(bootstrap_defaults.overlay_is_wanted(spec))
     _ensure_core_agent_config_current()
 
-    if not os.path.exists(SPEC_PATH):
+    if spec is None:
         LOG.info("No spec file found at %s", SPEC_PATH)
         return
-
-    with open(SPEC_PATH, "r", encoding="utf-8") as f:
-        spec = json.load(f)
 
     bootstrap_defaults.save_developer_keys(spec.get("developer_keys", ""))
 
@@ -1195,18 +904,17 @@ def main() -> None:
         try:
             LOG.info("GC Bootstrap script")
             bootstrap_defaults.apply_startup_db(spec)
-            ensure_local_ua_transport()
+            _ensure_ua_config_current(bootstrap_defaults.overlay_is_wanted(spec))
+            bootstrap_defaults.ensure_local_ua_transport()
             bootstrap_defaults.init_secrets(
                 spec,
                 CONF["iam"].global_salt,
                 spec["iam"]["default_client_id"],
                 spec["iam"]["default_client_secret"],
             )
-            bootstrap_defaults.add_core_set(spec)
+            _publish_core_set(spec, CONF.manifests_dir)
             _ensure_exordos_config(spec)
             _ensure_cors_config(spec)
-            _install_element_from_bootstrap_repo("core", CONF.manifests_dir)
-            _install_element_from_bootstrap_repo("ecosystem_realm", CONF.manifests_dir)
             _ensure_repositories_from_spec(spec)
             bootstrap_defaults.ensure_idps(spec, CONF["iam"].global_salt)
             _set_defaults_vs(spec)

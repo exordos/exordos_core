@@ -606,7 +606,7 @@ def test_address_only_flat_pool_does_not_select_vm_network(client):
     assert node["default_network"]["ipv4"] == "10.128.0.2"
 
 
-def test_bootstrap_manual_ports_do_not_get_an_extra_autoport(client):
+def test_bootstrap_manual_ports_do_not_get_an_extra_autoport(client, monkeypatch):
     from exordos_core.bootstrap import defaults
     from exordos_core.common import constants as cc
 
@@ -623,10 +623,10 @@ def test_bootstrap_manual_ports_do_not_get_an_extra_autoport(client):
         cidr="10.20.0.0/24",
     )
     subnet.insert()
+    monkeypatch.setattr(defaults, "seed_core_set_target", lambda _: None)
     node_uuid = uuid.uuid4()
     spec = {
         "stand": {
-            "hypervisors": [{"machine_prefix": "test-"}],
             "network": {"name": "flat"},
             "bootstraps": [
                 {
@@ -1043,13 +1043,14 @@ def test_manifest_reapply_does_not_recreate_port_or_fip(client, tmp_path):
     from gcl_sdk.agents.universal.drivers import direct
     from gcl_sdk.agents.universal.storage import fs
 
+    from exordos_core.common import constants as cc
     from exordos_core.elements.dm import models as em
 
     pool(client, default_floating_pool=True)
     core = em.Manifest(name="core", version="1.0.0", resources={})
     core.save()
     core.install()
-    project_id = uuid.uuid4()
+    project_id = cc.EM_PROJECT_ID
     manifest = em.Manifest(
         name="automatic",
         version="1.0.0",
@@ -1080,7 +1081,7 @@ def test_manifest_reapply_does_not_recreate_port_or_fip(client, tmp_path):
             db.ModelSpec(
                 compute.Node,
                 item.kind,
-                filters={},
+                filters={"project_id": filters.EQ(str(project_id))},
             )
         ],
         storage,

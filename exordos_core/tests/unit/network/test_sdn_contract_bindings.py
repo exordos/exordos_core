@@ -215,3 +215,100 @@ def test_security_group_enforcement_defaults_off():
     port = compute.Port(project_id=uuid.uuid4(), subnet=uuid.uuid4())
     assert port.enforce_security_group is False
     assert port.port_security is True
+
+
+@pytest.mark.parametrize(
+    "link,value",
+    [
+        ("catalog.security_group_rules", {"project_id": "foreign"}),
+        ("networks", {"driver_spec": {"driver": "flat_bridge"}}),
+        ("networks", {"driver_state": {"vni": 10001}}),
+        ("catalog.proxy_services", {"destination": {"kind": "address"}}),
+    ],
+)
+def test_manifest_network_boundary(link, value):
+    from exordos_core.common import exceptions
+    from exordos_core.network import permissions
+
+    with pytest.raises(exceptions.ValidateException):
+        permissions.validate_manifest_network("$core.network." + link, value)
+
+
+def test_invalid_manifest_target_is_isolated():
+    from exordos_core.elements.dm import models
+
+    resource = mock.Mock()
+    resource.render_target_state.side_effect = exceptions.ValidateException(
+        err="foreign"
+    )
+    models.Resource.actualize(resource)
+    resource._find_actual_resource.assert_not_called()
+
+
+def test_literal_manifest_project_is_checked_before_submission():
+    from exordos_core.network import permissions
+
+    with pytest.raises(exceptions.ValidateException):
+        permissions.authorize_manifest_network(
+            "$core.network.networks", {"project_id": "foreign"}
+        )
+
+
+@pytest.mark.parametrize("flag", ["floating_pool", "default_floating_pool"])
+def test_manifest_subnet_pool_requires_permission(flag):
+    from restalchemy.common import contexts
+
+    from exordos_core.network import permissions
+
+    with mock.patch.object(contexts, "get_context") as context:
+        context.return_value.iam_context.enforcer.enforce.side_effect = PermissionError
+        with pytest.raises(PermissionError):
+            permissions.authorize_manifest_network(
+                "$core.network.subnets", {flag: "$input.pool"}
+            )
+
+
+@pytest.mark.parametrize(
+    "link,value,actions",
+    [
+        ("catalog.addresses", {}, ["create"]),
+        ("catalog.addresses", {"address": "$input.ip"}, ["create", "explicit_address"]),
+        ("ports", {"target_ipv4": "10.0.0.8"}, ["explicit_address"]),
+        ("subnets", {"shared_pool": "$input.shared"}, ["custom_destination"]),
+        ("subnets", {"placeable": True}, ["custom_destination"]),
+    ],
+)
+def test_manifest_network_privileged_actions(link, value, actions):
+    from restalchemy.common import contexts
+
+    from exordos_core.network import permissions
+
+    with (
+        mock.patch.object(contexts, "get_context") as context,
+        mock.patch.object(permissions.rules, "Rule") as rule,
+    ):
+        permissions.authorize_manifest_network("$core.network." + link, value)
+        assert [call.args[2] for call in rule.call_args_list] == actions
+        assert context.return_value.iam_context.enforcer.enforce.call_count == len(
+            actions
+        )
+
+
+@pytest.mark.parametrize(
+    "link,value",
+    [
+        ("$core.network.$container.networks", {"access": "public"}),
+        ("$core.network.networks", {"driver_spec": 1}),
+        ("$core.network.ports", {"ipv4": "10.0.0.10"}),
+        ("$core.network.catalog.proxy_services", {"destination": 1}),
+    ],
+)
+def test_invalid_manifest_shape_is_rejected_before_and_after_render(link, value):
+    from exordos_core.network import permissions
+
+    for check in (
+        permissions.authorize_manifest_network,
+        permissions.validate_manifest_network,
+    ):
+        with pytest.raises(exceptions.ValidateException):
+            check(link, value)

@@ -112,3 +112,131 @@ def gate_default_network(controller, value, project_id):
     gate_explicit_address(controller, request, project_id)
     if request.get("auto_floating_ip"):
         enforce_network(controller, "address", "create")
+
+
+_NETWORK_LINKS = {
+    suffix.replace(".", "_"): f"$core.{suffix}"
+    for suffix in (
+        "compute.nodes",
+        "compute.sets",
+        "network.networks",
+        "network.subnets",
+        "network.ports",
+        "network.port_security_groups",
+        "network.catalog.addresses",
+        "network.catalog.proxy_services",
+        "network.catalog.security_groups",
+        "network.catalog.security_group_rules",
+    )
+}
+
+
+def _network_manifest(link, value, *, rendered):
+    from exordos_core.common import exceptions
+
+    # Resource.kind drops named parents and joins components with underscores.
+    parts = link.split(".")
+    if parts[0] != "$core":
+        return False
+    kind = "_".join(part for part in parts[1:] if not part.startswith("$"))
+    if kind not in _NETWORK_LINKS:
+        return False
+    if link != _NETWORK_LINKS[kind]:
+        raise exceptions.ValidateException(err="invalid Core resource prefix")
+    if not isinstance(value, dict):
+        raise exceptions.ValidateException(err="manifest resource must be an object")
+    if link == "$core.network.ports":
+        contracts.validate_inline_fields(value, contracts.PORT_CREATE_FIELDS, "Port")
+    field = {
+        "$core.network.networks": "driver_spec",
+        "$core.network.catalog.proxy_services": "destination",
+    }.get(link)
+    if field and field in value and not isinstance(value[field], dict):
+        if rendered or not str(value[field]).startswith(("$", 'f"')):
+            raise exceptions.ValidateException(err=f"{field} must be an object")
+    return True
+
+
+def _validate_manifest_project(value):
+    from exordos_core.common import constants
+    from exordos_core.common import exceptions
+
+    if "project_id" in value and str(value["project_id"]) != str(
+        constants.EM_PROJECT_ID
+    ):
+        raise exceptions.ValidateException(err="manifest project must match Core agent")
+
+
+def validate_manifest_network(link, value):
+    """Check the rendered target before handing it to the database agent."""
+    from exordos_core.common import exceptions
+    from exordos_core.compute.dm import models
+
+    if not _network_manifest(link, value, rendered=True):
+        return
+    _validate_manifest_project(value)
+    if link == "$core.network.networks":
+        if "driver_state" in value:
+            raise exceptions.ValidateException(err="driver_state is allocated by Core")
+        models.Network.validate_overlay_spec(value.get("driver_spec") or {})
+    if link == "$core.network.catalog.proxy_services":
+        destination = value.get("destination") or {}
+        if destination.get("kind") != "node":
+            raise exceptions.ValidateException(
+                err="use the proxy API for custom destinations"
+            )
+        network = models.Network.objects.get_one_or_none(
+            filters={"uuid": filters.EQ(value.get("network"))}
+        )
+        if network is not None and network.access != "private":
+            raise exceptions.ValidateException(
+                err="use the proxy API for public networks"
+            )
+
+
+def authorize_manifest_network(link, value):
+    """Enforce extra IAM actions while the submitting request is available."""
+    from restalchemy.common import contexts
+
+    if not _network_manifest(link, value, rendered=False):
+        return
+    if not str(value.get("project_id")).startswith(("$", 'f"')):
+        _validate_manifest_project(value)
+
+    try:
+        iam = getattr(contexts.get_context(), "iam_context", None)
+    except contexts.ContextIsNotExistsInStorage:
+        return
+    if iam is None:
+        return
+
+    def require(resource, action):
+        iam.enforcer.enforce(rules.Rule("network", resource, action), do_raise=True)
+
+    if link in ("$core.compute.nodes", "$core.compute.sets"):
+        network = value.get("default_network") or {}
+        if not isinstance(network, dict) or network.get("auto_floating_ip"):
+            require("address", "create")
+        if not isinstance(network, dict) or network.get("target_ipv4"):
+            require("address", "explicit_address")
+    elif (
+        link == "$core.network.networks" and value.get("access", "private") != "private"
+    ):
+        require("network", "share")
+        require("proxy_service", "custom_destination")
+    elif link == "$core.network.catalog.addresses":
+        require("address", "create")
+        if value.get("address") is not None:
+            require("address", "explicit_address")
+    elif link == "$core.network.ports" and value.get("target_ipv4") is not None:
+        require("address", "explicit_address")
+    elif link == "$core.network.subnets":
+        # Placement and proxy membership can change before async apply.
+        if (value.get("shared_pool") and value.get("placeable", True)) or (
+            value.get("placeable") and "shared_pool" not in value
+        ):
+            require("proxy_service", "custom_destination")
+        if "floating_pool" in value or "default_floating_pool" in value:
+            require("subnet", "floating_pool")
+    elif link == "$core.network.catalog.proxy_services":
+        require("proxy_service", "custom_destination")

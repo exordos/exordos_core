@@ -41,6 +41,7 @@ from restalchemy.dm import filters as dm_filters
 from restalchemy.storage import exceptions as ra_storage_exc
 from restalchemy.storage.sql import utils as sql_utils
 
+from exordos_core.bootstrap import defaults as bootstrap_defaults
 from exordos_core.common import constants as c
 from exordos_core.compute.dm import models
 from exordos_core.network import service
@@ -1614,4 +1615,22 @@ class TestOvsEvpnE2E(_EvpnStand):
             subnet.delete()
         assert models.Subnet.objects.get_one_or_none(
             filters={"uuid": dm_filters.EQ(subnet.uuid)}
+        )
+
+    def test_flat_only_installation_needs_no_reflector(self):
+        assert (
+            bootstrap_defaults.render_evpn_rr_config(
+                {
+                    "stand": {
+                        "network": {"cidr": "10.20.0.0/22"},
+                        "bootstraps": [
+                            {
+                                "uuid": str(sys_uuid.uuid4()),
+                                "ports": [{"ip": "10.20.0.2"}],
+                            }
+                        ],
+                    }
+                }
+            )
+            is None
         )

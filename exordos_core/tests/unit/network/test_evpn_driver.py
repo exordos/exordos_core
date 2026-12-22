@@ -1334,6 +1334,7 @@ def test_network_iteration_runs_global_work_once_for_multiple_networks(failed):
         mock.patch.object(reconciler, "_collect_orphan_nf_targets"),
         mock.patch.object(reconciler, "_get_new_hw_ports", return_value=[]),
         mock.patch.object(reconciler, "_build_network_map", return_value=network_map),
+        mock.patch.object(evpn.OvsEvpnNetworkDriver, "_ensure_agent_offers_overlay"),
         mock.patch.object(evpn.OvsEvpnNetworkDriver, "_ensure_rr"),
         mock.patch.object(
             evpn.OvsEvpnNetworkDriver,
