@@ -117,7 +117,14 @@ class NetworkService(basic.BasicService):
         for uuid in target_subnets.keys() - actual_subnets.keys():
             subnet = target_subnets[uuid]
             try:
-                driver.create_subnet(subnet.cast_to_base())
+                driver.create_subnet_with_ports(
+                    subnet.cast_to_base(),
+                    (
+                        p.cast_to_base()
+                        for p in subnet_map[subnet]
+                        if p.node is not None
+                    ),
+                )
             except Exception:
                 LOG.exception("Error creating subnet %s", subnet.uuid)
 
@@ -152,21 +159,30 @@ class NetworkService(basic.BasicService):
         target_subnet: net_models.Subnet,
         target_ports: tp.List[net_models.Port],
     ) -> None:
-        actual_ports = {p.uuid: p for p in driver.list_ports(actual_subnet)}
         target_ports = {p.uuid: p for p in target_ports}
 
         if (
             target_subnet.cidr != actual_subnet.cidr
             or target_subnet.next_server != actual_subnet.next_server
+            or target_subnet.dhcp != actual_subnet.dhcp
+            or target_subnet.dns_servers != actual_subnet.dns_servers
+            or target_subnet.routers != actual_subnet.routers
+            or target_subnet.ip_discovery_range != actual_subnet.ip_discovery_range
         ):
             try:
-                subnet = driver.update_subnet(target_subnet.cast_to_base())
+                subnet = driver.update_subnet_with_ports(
+                    target_subnet.cast_to_base(),
+                    (p.cast_to_base() for p in target_ports.values()),
+                )
                 target_subnet.cidr = subnet.cidr
                 target_subnet.next_server = subnet.next_server
                 target_subnet.update()
             except Exception:
                 LOG.exception("Error actualizing subnet %s", actual_subnet.uuid)
+                return
 
+        # Flat DHCP may already have published the leases with the options.
+        actual_ports = {p.uuid: p for p in driver.list_ports(actual_subnet)}
         # Create ports
         ports = tuple(
             target_ports[u].cast_to_base()
@@ -233,8 +249,9 @@ class NetworkService(basic.BasicService):
 
                 try:
                     # Update `default_network` for the node as well
-                    if target_port.node.default_network.get("port") == str(
-                        target_port.uuid
+                    if target_port.node.default_network.get("port") in (
+                        None,
+                        str(target_port.uuid),
                     ):
                         target_port.node.update_default_network(actual_port)
                     target_port.update()
@@ -309,7 +326,7 @@ class NetworkService(basic.BasicService):
                 try:
                     port = self._allocate_port(node, ipam, subnet_map)
                     port.insert()
-                except ValueError:
+                except (ValueError, net_ipam.IpamIpNotFound):
                     LOG.error("No suitable subnet found for node %s", node.uuid)
                     continue
                 except Exception:

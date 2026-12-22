@@ -141,6 +141,37 @@ class TestNetworkService:
         return node
 
     @pytest.mark.usefixtures("user_api_client", "auth_user_admin")
+    def test_flat_automatic_options_survive_reconciliation(self, tmp_path, monkeypatch):
+        from exordos_core.network.driver import flat
+
+        cfg = tmp_path / "dhcpd.conf"
+        cfg.touch()
+        driver = flat.FlatBridgeNetworkDriver(
+            mock.Mock(driver_spec={"driver": "flat_bridge", "dhcp_cfg": str(cfg)})
+        )
+        reload_service = mock.Mock()
+        monkeypatch.setattr(driver, "_reload_dhcp_service", reload_service)
+        self._save_network_driver(driver)
+        network, subnet = self._add_network()
+        try:
+            for intent in (None, [], None):
+                subnet.routers = intent
+                subnet.dns_servers = intent
+                subnet.update(force=True)
+                self._service._iteration()
+                config = cfg.read_text()
+                assert ("option routers 10.0.0.1;" in config) == (intent is None)
+                assert ("option domain-name-servers 10.0.0.1;" in config) == (
+                    intent is None
+                )
+                self._service._iteration()
+                reload_service.assert_called_once()
+                reload_service.reset_mock()
+        finally:
+            subnet.delete()
+            network.delete()
+
+    @pytest.mark.usefixtures("user_api_client", "auth_user_admin")
     def test_empty_iteration(self):
         self._service._iteration()
 
@@ -210,7 +241,7 @@ class TestNetworkService:
 
                 self.__class__.create_port_called = True
                 assert port.subnet == subnet.uuid
-                assert port.ipv4 == netaddr.IPAddress("10.0.0.0")
+                assert port.ipv4 == netaddr.IPAddress("10.0.0.1")
                 assert port.mask == netaddr.IPAddress("255.255.255.0")
                 port_uuid = port.uuid
                 return port
@@ -228,7 +259,7 @@ class TestNetworkService:
                 "uuid": dm_filters.EQ(str(node.uuid)),
             },
         )
-        assert node.default_network["ipv4"] == "10.0.0.0"
+        assert node.default_network["ipv4"] == "10.0.0.1"
         assert node.default_network["mask"] == "255.255.255.0"
         assert node.default_network["mac"]
         assert node.default_network["subnet"] == str(subnet.uuid)
