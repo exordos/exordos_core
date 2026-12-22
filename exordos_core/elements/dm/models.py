@@ -936,6 +936,7 @@ class Resource(
             self.target_resource = target_resource
             self.update()
             LOG.debug("Target resource %s has been created.", target_resource)
+            return
         elif self.target_resource.hash != hash:
             self.target_resource.value = target_state
             self.target_resource.calculate_hash()
@@ -965,7 +966,8 @@ class Resource(
                 "Target resource %s is actual state.",
                 self.target_resource,
             )
-        self.update()
+        if self.is_dirty():
+            self.update()
 
     def delete(self, session=None):
         super().delete(session=session)
@@ -1149,10 +1151,14 @@ class ResourceIncorrectStatusesView(models.ModelWithUUID, orm.SQLStorableMixin):
         elif self.actual_status is not None:
             new_status = Status.IN_PROGRESS
 
+        if self.current_status == new_status:
+            return None
+
         session.execute(
             f'UPDATE {Resource.__tablename__} SET status=%s WHERE "uuid"=%s;',
             (new_status, self.uuid),
         )
+        return new_status
 
 
 class Namespace:
