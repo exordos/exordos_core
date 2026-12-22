@@ -40,10 +40,12 @@ from restalchemy.common import contexts
 from restalchemy.dm import filters as dm_filters
 from restalchemy.storage.sql import engines
 
+from exordos_core.common import constants as cc
 from exordos_core.compute.dm import models as compute
 from exordos_core.storage.builders import cluster as cluster_builder
 from exordos_core.storage.dm import models
 from exordos_core.storage.scheduler import select
+from exordos_core.storage.scheduler import service
 from exordos_core.user_api.storage.api import controllers
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
@@ -104,6 +106,9 @@ def database(empty_database):
             "ALTER TABLE compute_machine_volumes ADD tier varchar(16) DEFAULT 'WARM', ADD ephemeral boolean DEFAULT true, ADD storage_pool varchar(255)"
         )
         migration("0018-rawstor-storage-0b42fe.py").migration_step.upgrade(connection)
+        migration("0019-managed-ost-compute-68ba8e2d.py").migration_step.upgrade(
+            connection
+        )
     return uri
 
 
@@ -414,6 +419,9 @@ def test_storage_schema_upgrade_and_downgrade_preserve_local_volumes(database):
             storage_pool="default",
         ).insert()
     with psycopg.connect(database) as connection:
+        migration("0019-managed-ost-compute-68ba8e2d.py").migration_step.downgrade(
+            connection
+        )
         step = migration("0018-rawstor-storage-0b42fe.py").migration_step
         step.downgrade(connection)
         for table in ("storage_clusters", "storage_nodes", "storage_pools"):
@@ -767,6 +775,138 @@ def test_ready_ost_membership_survives_a_capacity_report(database, builder):
     agent_report(target).update(force=True)
     builder._iteration()
     assert api.get(uuid=cluster.uuid).status == "ACTIVE"
+
+
+@pytest.fixture
+def managed_database(empty_database):
+    import gcl_sdk.migrations as sdk_migrations
+    from restalchemy.storage.sql import migrations
+
+    from exordos_core.storage import managed
+    from exordos_core.vs.dm import models as vs
+
+    sdk_engine = migrations.MigrationEngine(
+        str(pathlib.Path(sdk_migrations.__file__).parent)
+    )
+    sdk_engine.apply_migration(sdk_engine.get_latest_migration())
+    engine = migrations.MigrationEngine(str(ROOT / "migrations"))
+    engine.apply_migration(engine.get_latest_migration())
+    with contexts.Context().session_manager():
+        vs.Variable(
+            uuid=managed.IMAGE_VARIABLE,
+            project_id=cc.EM_PROJECT_ID,
+            name="rawstor_ost_image",
+            setter=vs.SelectorVariableSetter(),
+            value="urn:images:018ddff6-52cf-4cb9-ae73-889f47b02bb5",
+        ).insert()
+    return empty_database
+
+
+def test_delete_before_builder_snapshot_leaves_no_vms(managed_database, builder):
+    api = controller(controllers.StorageClustersController)
+    cluster = api.create(
+        name="early",
+        nodes=1,
+        driver_spec={"kind": "rawstor", "endpoint": "mds://core:7776/"},
+    )
+    assign_cluster(cluster, builder)
+    scheduler = service.StorageClusterSchedulerService()
+    scheduler._iteration()
+    api.delete(cluster.uuid)
+    builder._iteration()
+    scheduler._iteration()
+    assert not compute.Node.objects.get_all()
+    assert not compute.Volume.objects.get_all()
+    assert not ua_models.NodeEncryptionKey.objects.get_all()
+
+
+def test_managed_sql_failure_isolated_per_cluster(managed_database, builder):
+    api = controller(controllers.StorageClustersController)
+    for port, name in enumerate(("before", "bad", "after"), start=7776):
+        cluster = api.create(
+            name=name,
+            nodes=1,
+            driver_spec={"kind": "rawstor", "endpoint": f"mds://core:{port}/"},
+        )
+        assign_cluster(cluster, builder)
+    builder._iteration()
+    with psycopg.connect(managed_database) as connection:
+        connection.execute(
+            "ALTER TABLE nodes ADD CONSTRAINT force_bad CHECK (name <> 'bad-ost-1')"
+        )
+    scheduler = service.StorageClusterSchedulerService()
+    scheduler._iteration()
+    assert {node.name for node in compute.Node.objects.get_all()} == {
+        "before-ost-1",
+        "after-ost-1",
+    }
+    with psycopg.connect(managed_database) as connection:
+        connection.execute("ALTER TABLE nodes DROP CONSTRAINT force_bad")
+    scheduler._iteration()
+    assert len(compute.Node.objects.get_all()) == 3
+
+
+def test_managed_ost_vm_creation_and_drained_cleanup_use_real_models(managed_database):
+    from exordos_core.storage import managed
+
+    with contexts.Context().session_manager():
+        cluster = models.StorageCluster(
+            name="managed",
+            nodes=2,
+            size=30,
+            cpu=4,
+            ram=4096,
+            driver_spec=sdk_pool.RawstorStorageClusterDriverSpec(
+                endpoint="mds://core:7776/"
+            ),
+        )
+        cluster.insert()
+        with models.StorageCluster._get_engine().session_manager() as session:
+            with pytest.raises(ValueError, match="Delete managed OST clusters"):
+                migration(
+                    "0019-managed-ost-compute-68ba8e2d.py"
+                ).migration_step.downgrade(session)
+        managed.reconcile(cluster)
+        nodes = compute.Node.objects.get_all()
+        assert len(nodes) == 2
+        assert all(node.project_id == cc.EM_HIDDEN_PROJECT_ID for node in nodes)
+        assert all(node.cores == 4 and node.ram == 4096 for node in nodes)
+        volumes = compute.Volume.objects.get_all()
+        assert len(volumes) == 4
+        assert all(v.project_id == cc.EM_HIDDEN_PROJECT_ID for v in volumes)
+        assert len(ua_models.NodeEncryptionKey.objects.get_all()) == 2
+        assert not models.StorageNode.objects.get_all()
+        for index, node in enumerate(nodes):
+            node.default_network = {"ipv4": f"10.100.0.{20 + index}"}
+            node.update()
+            ua_models.UniversalAgent(
+                uuid=node.uuid,
+                node=node.uuid,
+                name=node.name,
+                status="ACTIVE",
+                capabilities={"capabilities": ["guest_machine", "storage_node"]},
+            ).insert()
+        managed.reconcile(cluster)
+        managed.reconcile(cluster)
+        osts = models.StorageNode.objects.get_all()
+        assert len(osts) == 2
+        assert all(
+            ost.driver_spec.location == f"lvm://rawstor-{ost.uuid}" for ost in osts
+        )
+        assert len(compute.Node.objects.get_all()) == 2
+        for ost in osts:
+            ost.delete()
+        # The builder retires the VMs once the cluster row is gone and drained.
+        deleted = models.Cluster.objects.get_one(
+            filters={"uuid": dm_filters.EQ(cluster.uuid)}
+        ).to_ua_resource()
+        service = cluster_builder.StorageClusterBuilderService(
+            uuid=uuid.uuid4(), orch_client=mock.MagicMock()
+        )
+        service._instance_model = models.Cluster
+        service.pre_delete_instance_resource(deleted)
+        assert not compute.Node.objects.get_all()
+        assert not compute.Volume.objects.get_all()
 
 
 def test_cluster_error_status_roundtrips(database):
@@ -1370,3 +1510,105 @@ def test_member_delete_checks_permission_before_lookup_and_validation(database, 
         api.delete(uuid.uuid4())
     lookup.assert_not_called()
     validate.assert_not_called()
+
+
+def test_managed_compute_schema_upgrades_existing_clusters(database):
+    identifier = uuid.uuid4()
+    step = migration("0019-managed-ost-compute-68ba8e2d.py").migration_step
+    with psycopg.connect(database) as connection:
+        step.downgrade(connection)
+        connection.execute(
+            "INSERT INTO storage_clusters (uuid,name,description,driver_spec,status) "
+            "VALUES (%s,'existing','',%s::jsonb,'DISABLED')",
+            (
+                identifier,
+                json.dumps({"kind": "rawstor", "endpoint": "mds://core:7776/"}),
+            ),
+        )
+        step.upgrade(connection)
+        assert connection.execute(
+            "SELECT nodes, size, cpu, ram FROM storage_clusters WHERE uuid=%s",
+            (identifier,),
+        ).fetchone() == (0, 10, 2, 2048)
+    with contexts.Context().session_manager():
+        existing = models.StorageCluster.objects.get_one(
+            filters={"uuid": dm_filters.EQ(identifier)}
+        )
+        assert (existing.cpu, existing.ram) == (2, 2048)
+        custom = models.StorageCluster(
+            name="custom",
+            nodes=2,
+            cpu=4,
+            ram=4096,
+            driver_spec=sdk_pool.RawstorStorageClusterDriverSpec(
+                endpoint="mds://core:7777/"
+            ),
+        )
+        custom.insert()
+    with contexts.Context().session_manager():
+        stored = models.StorageCluster.objects.get_one(
+            filters={"uuid": dm_filters.EQ(custom.uuid)}
+        )
+        assert (stored.cpu, stored.ram) == (4, 4096)
+
+
+def test_managed_cluster_resize_and_scale_out(managed_database, builder):
+    from exordos_core.compute.builders import node as node_builder
+
+    api = controller(controllers.StorageClustersController)
+    cluster = api.create(
+        name="resize", driver_spec={"kind": "rawstor", "endpoint": "mds://core:7776/"}
+    )
+    assign_cluster(cluster, builder)
+    scheduler = service.StorageClusterSchedulerService()
+    builder._iteration()
+    api.update(cluster.uuid, nodes=1)
+    scheduler._iteration()
+    assert not compute.Node.objects.get_all()
+    builder._iteration()
+    scheduler._iteration()
+    (original,) = node_builder.Node.objects.get_all()
+    compute.Machine(
+        uuid=original.uuid,
+        node=original.uuid,
+        name=original.name,
+        project_id=original.project_id,
+        cores=original.cores,
+        ram=original.ram,
+    ).insert()
+    snapshot = original.to_ua_resource()
+    root = original.disk_spec.disks[0]
+    api.update(cluster.uuid, size=30, cpu=4, ram=4096, nodes=2)
+    scheduler._iteration()
+    assert len(compute.Node.objects.get_all()) == 1
+    builder._iteration()
+    assert target_for(cluster, "storage_cluster_instance").value["nodes"] == 2
+    scheduler._iteration()
+    early = node_builder.Node.objects.get_one(filters={"uuid": original.uuid})
+    assert early.disk_spec.disks[1]["size"] == 10
+    snapshot.insert()
+    scheduler._iteration()
+    nodes = node_builder.Node.objects.get_all()
+    assert len(nodes) == 2
+    for vm in nodes:
+        assert (vm.cores, vm.ram) == (4, 4096)
+        assert vm.disk_spec.disks[0] == root
+        assert vm.disk_spec.disks[1]["size"] == 30
+        if vm.uuid != original.uuid:
+            vm.to_ua_resource().insert()
+    resized = next(vm for vm in nodes if vm.uuid == original.uuid)
+    node_builder.NodeBuilderService().pre_update_instance_resource(resized, snapshot)
+    (machine,) = compute.Machine.objects.get_all()
+    assert (machine.cores, machine.ram) == (4, 4096)
+    assert sorted(v.size for v in compute.Volume.objects.get_all()) == [10, 10, 30, 30]
+    with mock.patch.object(compute.Node, "update") as update:
+        scheduler._iteration()
+        update.assert_not_called()
+    api.update(cluster.uuid, cpu=1, ram=1024)
+    scheduler._iteration()
+    assert all((n.cores, n.ram) == (1, 1024) for n in compute.Node.objects.get_all())
+    for field in ("nodes", "size"):
+        with pytest.raises(models.ManagedOSTShrinkError, match=field):
+            api.update(cluster.uuid, **{field: 1})
+    current = api.get(uuid=cluster.uuid)
+    assert (current.nodes, current.size) == (2, 30)

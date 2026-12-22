@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the RawStor OST %i data disk for growth
+PartOf=rawstor-ost@%i.service
+After=exordos-prepare-ost@%i.service
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=10s

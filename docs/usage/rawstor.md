@@ -38,6 +38,33 @@ are not published until that path enforces the same lifecycle and deletion guard
 exordos storages clusters add --type rawstor --name storage1 --host 10.100.0.2
 ```
 
+To provision OST VMs automatically, pass `--nodes`; `--cpu` and `--ram` set
+vCPUs and RAM in MiB per OST VM (defaults: 2 vCPUs and 2048 MiB):
+
+```bash
+exordos storages clusters add --type rawstor --name storage1 --nodes 2 --cpu 2 --ram 4096
+```
+
+To update a cluster, supply only the settings you want to change.
+
+```bash
+exordos storages clusters update storage1 --nodes 3 --size 30 --cpu 4 --ram 4096
+```
+
+The scheduler applies these targets asynchronously to managed VMs. You can
+increase the VM count and data disk size, including enabling managed VMs on a
+cluster with zero managed nodes. Decreases are rejected. Manually registered
+OSTs and root disks are unaffected.
+
+You can raise or lower CPU and RAM. Schedule a maintenance window for these
+changes. The libvirt driver recreates VMs with their disks intact, and several
+OSTs may be unavailable at once.
+
+After the guest sees a larger data disk, the OST image checks for additional
+LVM extents at startup and roughly once a minute while the service runs.
+Older images need the updated preparation script and systemd units for automatic
+growth. Changing the cluster settings does not replace existing VM images.
+
 The core agent starts a separate `rawstor-mds@UUID.service` with its own
 persistent SQLite index and registered topology. The agent uses the package's
 template and writes `/etc/rawstor/mds/UUID.conf` with `DB_URI`, `ADVERTISE` and
@@ -328,3 +355,42 @@ the object before refreshing vhost. Core confirms size from the RawStor object;
 hypervisor refresh failures do not block discovery. Core deletes
 an object only after both the desired and observed hypervisor attachments are
 gone.
+
+## Managed OST virtual machines
+
+Set `GEN_IMG_FORMAT_RAWSTOR_OST` to build the OST image and publish its
+reference in the Core manifest. An unset or empty value skips both steps.
+`RAWSTOR_ENABLED` controls the feature in Core independently.
+
+```bash
+GEN_IMG_FORMAT_RAWSTOR_OST=raw,zst exordos build .
+```
+
+The image includes the pinned RawStor packages, matching SDK and LVM support.
+Before starting an OST it creates the `rawstor-<OST_UUID>` volume group on the
+second disk (`/dev/vdb`),
+refusing mounted or non-empty disks. Later boots activate and preserve the existing VG.
+The storage agent starts after the data backend is ready.
+
+Create managed OST VMs with:
+
+```shell
+exordos storages clusters add --type rawstor --name storage --nodes 3 --size 30
+```
+
+Core reconciles three VMs, each with 2 CPUs, 2048 MiB RAM, a 10 GiB root disk
+and a 30 GiB data disk. Both disks request `WARM`/`ephemeral=true`; data uses a
+native LVM backend, `lvm://rawstor-<OST_UUID>`. Registered storage agents reconcile
+OST services, which register themselves with MDS and maintain their registration.
+Keep both OST disks on storage independent of RawStor. The scheduler can
+place them on RawStor pools, which can create a circular dependency. Check
+disk placement before using the cluster.
+
+Each VM has a distinct server failure-domain path. These are VM failure domains;
+physical host redundancy also requires placing VMs on separate hosts.
+
+`--nodes` defaults to `0`, preserving manually added storage nodes; `--size`
+defaults to `10` GiB. Deleting the cluster
+retires its managed VMs after OST resources have drained. The core manifest
+publishes the OST image reference through the `rawstor_ost_image` variable,
+including references to locally built element artifacts.

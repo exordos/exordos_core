@@ -279,6 +279,7 @@ def test_optional_manifest_config(tmp_path):
     import pathlib
 
     from gcl_sdk.audit import opts
+    import jinja2
     import yaml
 
     root = pathlib.Path(__file__).parents[3]
@@ -286,7 +287,8 @@ def test_optional_manifest_config(tmp_path):
         (root / "exordos/manifests/core_audit.yaml.j2").read_text()
     )
     assert set(manifest["requirements"]) == {"core", "audit"}
-    core = yaml.safe_load((root / "exordos/manifests/core.yaml.j2").read_text())
+    template = jinja2.Template((root / "exordos/manifests/core.yaml.j2").read_text())
+    core = yaml.safe_load(template.render(version="test", images={}))
     exported = {item["link"] for item in core["exports"].values()}
     for item in manifest["imports"].values():
         if item["element"] == "$core":

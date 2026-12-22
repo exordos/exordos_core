@@ -23,8 +23,10 @@ from gcl_sdk.agents.universal import utils as ua_utils
 from gcl_sdk.agents.universal.dm import models as ua_models
 from restalchemy.common import contexts
 from restalchemy.dm import filters as dm_filters
+from restalchemy.storage.sql import utils as sql_utils
 
 from exordos_core.compute import constants as nc
+from exordos_core.storage import managed
 from exordos_core.storage.dm import models as storage_models
 
 LOG = logging.getLogger(__name__)
@@ -55,8 +57,34 @@ class StorageClusterSchedulerService(basic.BasicService):
             limit=limit,
         )
 
+    def _managed_clusters(self):
+        clusters = storage_models.StorageCluster.objects.get_all(
+            filters={"nodes": dm_filters.GT(0)}
+        )
+        if not clusters:
+            return []
+        # The builder needs the persisted instance to retire VMs after API deletion.
+        snapshots = ua_models.TargetResource.objects.get_all(
+            filters={
+                "kind": dm_filters.EQ(storage_models.Cluster.get_resource_kind()),
+                "uuid": dm_filters.In([cluster.uuid for cluster in clusters]),
+            }
+        )
+        counts = {resource.uuid: resource.value.get("nodes") for resource in snapshots}
+        return [
+            cluster for cluster in clusters if counts.get(cluster.uuid) == cluster.nodes
+        ]
+
     def _iteration(self):
         with contexts.Context().session_manager():
+            for cluster in self._managed_clusters():
+                try:
+                    with sql_utils.savepoint(name="managed_ost"):
+                        managed.reconcile(cluster)
+                except Exception:
+                    LOG.exception(
+                        "Error provisioning OST VMs for cluster %s", cluster.uuid
+                    )
             unscheduled = self._get_unscheduled_clusters()
             nodes = storage_models.StorageNode.objects.get_all(
                 filters={
