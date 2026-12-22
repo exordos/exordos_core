@@ -297,9 +297,9 @@ class PoolBuilderService(sdk_builder.CollectionUniversalBuilderService):
                 # It's a new machine, so it should be run in the
                 # `network` boot mode.
                 boot = ua_pool.BootAlternative.network.value
-                # Any port for the boot network is fine. The port will be replaced
+                # Keep the persisted MAC for Boot lease identity. Switch networks
                 # after the machine is flashed and switched to the main network.
-                port = models.Port.from_boot_network()
+                port = models.Port.from_boot_network(port.mac)
         else:
             # Don't swith boot mode for the core set as the update procedure
             # is performed by guest machine driver.
@@ -309,9 +309,9 @@ class PoolBuilderService(sdk_builder.CollectionUniversalBuilderService):
                 # `network` boot mode and flashed with a new image.
                 if guest_actual and guest_actual.image != resolved_image:
                     boot = ua_pool.BootAlternative.network.value
-                    # Any port for the boot network is fine. The port will be replaced
+                    # Keep the persisted MAC for Boot lease identity. Switch networks
                     # after the machine is flashed and switched to the main network.
-                    port = models.Port.from_boot_network()
+                    port = models.Port.from_boot_network(port.mac)
 
         # Set correct boot value for the machine (root model)
         machine.boot = boot

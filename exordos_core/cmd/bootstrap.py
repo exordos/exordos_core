@@ -21,14 +21,19 @@ import ipaddress
 import json
 import logging
 import os
+import pathlib
 import pwd
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import typing as tp
 import uuid as sys_uuid
 
+from gcl_sdk.agents.universal import constants as ua_constants
+from gcl_sdk.agents.universal import utils as ua_utils
+from gcl_sdk.agents.universal.dm import models as ua_models
 from oslo_config import cfg
 from restalchemy.common import config_opts as ra_config_opts
 from restalchemy.dm import filters as dm_filters
@@ -338,6 +343,70 @@ services =
 """
 
 
+def ensure_local_ua_transport() -> None:
+    """Move Core's own agent from Boot API to authenticated local APIs.
+
+    The Core Boot interface has no persisted Port. Source-port identity on
+    Boot API therefore cannot authenticate the local runtime agent.
+    """
+    path = pathlib.Path(UA_CONFIG_PATH)
+    content = path.read_text(encoding="utf-8")
+    path.chmod(0o600)
+    mirror = pathlib.Path(UA_CONFIG_DATA_PATH)
+    if mirror.exists():
+        mirror.chmod(0o600)
+    key = ua_models.NodeEncryptionKey.get_or_create(ua_utils.system_uuid())
+    key_path = pathlib.Path(ua_constants.PRIVATE_KEY_PATH)
+    key_changed = (
+        not key_path.exists() or key_path.read_text().strip() != key.private_key
+    )
+    match = re.search(
+        r"^\[universal_agent\].*?(?=^\[|\Z)", content, re.MULTILINE | re.DOTALL
+    )
+    if match is None:
+        raise ValueError("Missing universal_agent config section")
+    section = match.group(0)
+    for name, value in {
+        "orch_secure_communication": "True",
+        "orch_endpoint": "http://127.0.0.1:11011",
+        "status_endpoint": "http://127.0.0.1:11012",
+        "private_key_path": str(key_path),
+    }.items():
+        pattern = rf"^{name}\s*=.*$"
+        if re.search(pattern, section, re.MULTILINE):
+            section = re.sub(pattern, f"{name} = {value}", section, flags=re.MULTILINE)
+        else:
+            section = section.rstrip() + f"\n{name} = {value}\n\n"
+    new_content = content[: match.start()] + section + content[match.end() :]
+    marker = pathlib.Path(UA_CONFIG_PATH + ".restart-pending")
+    if key_changed or new_content != content:
+        marker.touch(mode=0o600)
+    if key_changed:
+        key_path.parent.mkdir(parents=True, exist_ok=True)
+        _replace_private_file(key_path, key.private_key)
+    key_path.chmod(0o600)
+    if not mirror.exists() or mirror.read_bytes() != new_content.encode("utf-8"):
+        _sync_config_to_data_path(new_content, UA_CONFIG_DATA_PATH)
+    if new_content != content:
+        _replace_private_file(path, new_content)
+    if marker.exists():
+        _restart_config_services(UA_CONFIG_PATH, ["exordos-universal-agent"])
+
+
+def _replace_private_file(path, content):
+    temporary = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent, delete=False
+    )
+    try:
+        with temporary:
+            temporary.write(content)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.replace(temporary.name, path)
+    finally:
+        pathlib.Path(temporary.name).unlink(missing_ok=True)
+
+
 def _sync_config_to_data_path(content: str, data_path: str) -> None:
     """Write the same config content to the mirrored data path.
 
@@ -346,10 +415,11 @@ def _sync_config_to_data_path(content: str, data_path: str) -> None:
     """
     try:
         os.makedirs(os.path.dirname(data_path), exist_ok=True)
-        with open(data_path, "w", encoding="utf-8") as f:
-            f.write(content)
+        _replace_private_file(pathlib.Path(data_path), content)
         LOG.info("Synced config to %s", data_path)
     except OSError as e:
+        if data_path == UA_CONFIG_DATA_PATH:
+            raise
         LOG.warning("Failed to sync config to %s: %s", data_path, e)
 
 
@@ -1125,6 +1195,7 @@ def main() -> None:
         try:
             LOG.info("GC Bootstrap script")
             bootstrap_defaults.apply_startup_db(spec)
+            ensure_local_ua_transport()
             bootstrap_defaults.init_secrets(
                 spec,
                 CONF["iam"].global_salt,
