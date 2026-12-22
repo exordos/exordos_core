@@ -213,6 +213,7 @@ resources:
       params: {}
       content:
         kind: email
+        recipient: "{{ '{{' }} recipient {{ '}}' }}"
         title: "Reset your password"
         bodies:
           - |
@@ -229,6 +230,7 @@ resources:
       params: {}
       content:
         kind: email
+        recipient: "{{ '{{' }} recipient {{ '}}' }}"
         title: "Confirm your email address"
         bodies:
           - |

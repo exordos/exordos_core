@@ -10,6 +10,7 @@ from unittest import mock
 import uuid
 
 from gcl_sdk.events import opts
+from gcl_sdk.events.dm import models as event_models
 from gcl_sdk.events.services import senders
 import jinja2
 from oslo_config import cfg
@@ -129,3 +130,56 @@ def test_sender_loads_managed_token_for_submission_and_polling(
         finally:
             server.shutdown()
             thread.join()
+
+
+@pytest.mark.parametrize(
+    "payload_class,code_field",
+    [
+        (payloads.RegistrationEventPayload, "confirmation_code"),
+        (payloads.ResetPasswordEventPayload, "reset_code"),
+    ],
+)
+def test_user_payload_round_trip_preserves_external_recipient(
+    payload_class, code_field
+):
+    user_uuid = uuid.uuid4()
+    payload = payload_class(
+        site_endpoint="https://realm.example",
+        recipient="realm-user@example.com",
+        user={
+            "uuid": str(user_uuid),
+            "username": "realm-user",
+            "email": "realm-user@example.com",
+        },
+        **{code_field: uuid.uuid4()},
+    )
+    event = event_models.Event(
+        event_type=event_models.UserEvent(user_id=user_uuid, uuid=uuid.uuid4()),
+        event_data=payload,
+    )
+    selector = event.properties.properties["event_data"].get_property_type()
+
+    restored = selector.from_simple_type(selector.to_simple_type(payload))
+
+    assert restored.to_simple_dict() == payload.to_simple_dict()
+    assert restored.recipient == "realm-user@example.com"
+    assert restored.user["uuid"] == str(user_uuid)
+
+
+@pytest.mark.parametrize(
+    "payload_class,code_field",
+    [
+        (payloads.RegistrationEventPayload, "confirmation_code"),
+        (payloads.ResetPasswordEventPayload, "reset_code"),
+    ],
+)
+def test_legacy_user_payload_does_not_require_external_recipient(
+    payload_class, code_field
+):
+    code = uuid.uuid4()
+    payload = payload_class(site_endpoint="https://realm.example", **{code_field: code})
+
+    assert payload.to_simple_dict() == {
+        "site_endpoint": "https://realm.example",
+        code_field: str(code),
+    }

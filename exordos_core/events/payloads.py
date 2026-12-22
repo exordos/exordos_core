@@ -32,12 +32,21 @@ class RegistrationEventPayload(sdk.AbstractEventPayload):
         types.UUID(),
         required=True,
     )
+    recipient = properties.property(
+        types.AllowNone(types.Email(max_length=128)), default=None
+    )
+    user = properties.property(types.Dict(), default=dict)
 
     def to_simple_dict(self):
-        return {
+        result = {
             "site_endpoint": self.site_endpoint,
             "confirmation_code": str(self.confirmation_code),
         }
+        if self.recipient is not None:
+            result["recipient"] = self.recipient
+        if self.user:
+            result["user"] = self.user
+        return result
 
 
 class ResetPasswordEventPayload(sdk.AbstractEventPayload):
@@ -51,12 +60,21 @@ class ResetPasswordEventPayload(sdk.AbstractEventPayload):
         types.UUID(),
         required=True,
     )
+    recipient = properties.property(
+        types.AllowNone(types.Email(max_length=128)), default=None
+    )
+    user = properties.property(types.Dict(), default=dict)
 
     def to_simple_dict(self):
-        return {
+        result = {
             "site_endpoint": self.site_endpoint,
             "reset_code": str(self.reset_code),
         }
+        if self.recipient is not None:
+            result["recipient"] = self.recipient
+        if self.user:
+            result["user"] = self.user
+        return result
 
 
 class EmailChangeEventPayload(sdk.AbstractEventPayload):
