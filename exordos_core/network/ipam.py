@@ -14,11 +14,13 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+import collections
 import logging
 import typing as tp
 import uuid as sys_uuid
 
 import netaddr
+from restalchemy.dm import filters as dm_filters
 
 from exordos_core.network import exceptions as net_exceptions
 from exordos_core.network import subnet as subnet_utils
@@ -46,6 +48,30 @@ class IpamIpRangeOverlap(net_exceptions.CGNetException):
     __template__ = "Two ranges {ip_range_a} and {ip_range_b} are overlapped"
     ip_range_a: netaddr.IPRange
     ip_range_b: netaddr.IPRange
+
+
+def ledger_reservations(
+    subnets: tp.Iterable[net_models.Subnet],
+) -> tp.Dict[str, tp.List[netaddr.IPAddress]]:
+    """Addresses the catalog ledger holds in these subnets, by subnet uuid.
+
+    The ledger and the port allocator hand out addresses from one pool, so
+    every allocation has to see both.
+    """
+    from exordos_core.user_api.network.dm import address as address_dm
+
+    uuids = [subnet.uuid for subnet in subnets]
+    if not uuids:
+        return {}
+    held = collections.defaultdict(list)
+    for row in address_dm.Address.objects.get_all(
+        filters={
+            "subnet": dm_filters.In(uuids),
+        }
+    ):
+        if row.address:
+            held[str(row.subnet)].append(netaddr.IPAddress(row.address))
+    return held
 
 
 class Ipam:
