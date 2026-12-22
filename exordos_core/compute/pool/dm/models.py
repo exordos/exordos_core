@@ -147,6 +147,21 @@ class MachineVolume(
             )
         )
 
+    def get_ua_all_and_target_values(self):
+        value, target = super().get_ua_all_and_target_values()
+        # Location and policy are pinned columns; only credentials are issued
+        # here, for a volume placed on a RawStor cluster.
+        credentials = {}
+        if self.storage_location:
+            from exordos_core.storage import tls
+
+            credentials = tls.bundle(
+                "volume", self.uuid, getattr(self.pool, "agent", None), self.project_id
+            )
+        for data in (value, target):
+            data["rawstor_tls"] = credentials
+        return value, target
+
 
 class PoolMachine(
     ua_models.SchedulableToAgentFromAgentUUIDMixin,
