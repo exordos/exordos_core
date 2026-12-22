@@ -206,6 +206,70 @@ class TestConfigServiceBuilder:
         agent.delete()
         render_actual_resource.delete()
 
+    def test_node_recreation_reassigns_render(
+        self,
+        default_node: tp.Dict[str, tp.Any],
+        config_factory: tp.Callable,
+        user_api_client: iam_clients.GenesisCoreTestRESTClient,
+        auth_user_admin: iam_clients.GenesisCoreAuth,
+    ):
+        node_uuid = sys_uuid.UUID(default_node["uuid"])
+        agent = ua_models.UniversalAgent(
+            uuid=node_uuid,
+            node=node_uuid,
+            name="UniversalAgent",
+            capabilities={"capabilities": ["render"]},
+            status="ACTIVE",
+        )
+        agent.insert()
+
+        client = user_api_client(auth_user_admin)
+
+        config = config_factory(target_node=node_uuid)
+
+        url = client.build_collection_uri(["config/configs"])
+        response = client.post(url, json=config)
+        config_uuid = response.json()["uuid"]
+
+        self._service._iteration()
+
+        target_resources = ua_models.TargetResource.objects.get_all()
+        render = [r for r in target_resources if r.kind == "render"][0]
+        assert str(render.agent) == default_node["uuid"]
+
+        # Emulate the node recreation: the machine builder unassigns the
+        # node resources before the node agents are deleted, then a new
+        # agent registers on the recreated node.
+        render.agent = None
+        render.save()
+        agent.delete()
+
+        self._service._iteration()
+
+        target_resources = ua_models.TargetResource.objects.get_all()
+        render = [r for r in target_resources if r.kind == "render"][0]
+        assert render.agent is None
+
+        agent = ua_models.UniversalAgent(
+            uuid=node_uuid,
+            node=node_uuid,
+            name="UniversalAgent",
+            capabilities={"capabilities": ["render"]},
+            status="ACTIVE",
+        )
+        agent.insert()
+
+        self._service._iteration()
+
+        target_resources = ua_models.TargetResource.objects.get_all()
+        render = [r for r in target_resources if r.kind == "render"][0]
+        assert str(render.agent) == default_node["uuid"]
+        assert str(render.node) == default_node["uuid"]
+
+        config_url = client.build_resource_uri(["config/configs", config_uuid])
+        client.delete(config_url)
+        agent.delete()
+
     # NOTE(akremenetsky): Will be added and fixed later
     # def test_orphan_configs(
     #     self,
