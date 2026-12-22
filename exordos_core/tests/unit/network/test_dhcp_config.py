@@ -24,7 +24,6 @@ never only that subnet's business.
 import types
 
 import netaddr
-import pytest
 
 from exordos_core.network.dhcp import isc
 
@@ -78,59 +77,12 @@ def test_a_pool_subnet_does_not_disturb_the_ones_beside_it():
     assert "option domain-name-servers ;" not in config
 
 
-@pytest.mark.parametrize("dhcp", [True, False])
-@pytest.mark.parametrize("intent", [None, [], "explicit"])
-def test_raw_subnet_renders_automatic_empty_and_explicit_options(dhcp, intent):
-    routers = (
-        [{"to": netaddr.IPNetwork("0.0.0.0/0"), "via": netaddr.IPAddress("10.20.0.9")}]
-        if intent == "explicit"
-        else intent
-    )
-    dns = ["8.8.8.8"] if intent == "explicit" else intent
-    subnet = _Subnet(
-        next_server=None,
-        ip_discovery_range_pair=None,
-        cidr=netaddr.IPNetwork("10.20.0.0/24"),
-        dhcp=dhcp,
-        routers=routers,
-        dns_servers=dns,
-    )
-    config = isc.dhcp_config({subnet: []})
-    gateway = (
-        "10.20.0.9"
-        if intent == "explicit"
-        else ("10.20.0.1" if intent is None and dhcp else None)
-    )
-    resolver = (
-        "8.8.8.8"
-        if intent == "explicit"
-        else ("10.20.0.1" if intent is None and dhcp else None)
-    )
-    if gateway:
-        assert f"option routers {gateway};" in config
-    else:
-        assert "option routers" not in config
-    if resolver:
-        assert f"option domain-name-servers {resolver};" in config
-    else:
-        assert "domain-name-servers" not in config
-    assert subnet.routers == routers
-    assert subnet.dns_servers == dns
-
-
-@pytest.mark.parametrize("conflict", ["port", "discovery", "no_router"])
-def test_automatic_options_require_a_dedicated_gateway(conflict):
+def test_flat_dhcp_does_not_invent_gateway_or_dns():
     subnet = _subnet("10.20.0.0/24")
     subnet.dhcp = True
-    subnet.routers = [] if conflict == "no_router" else None
-    subnet.dns_servers = None
-    ports = []
-    if conflict == "port":
-        ports.append(types.SimpleNamespace(ipv4=subnet.cidr[1], mac="aa", uuid="1"))
-    if conflict == "discovery":
-        subnet.ip_discovery_range_pair = (subnet.cidr[1], subnet.cidr[10])
-    config = isc.dhcp_config({subnet: ports})
+    subnet.routers = subnet.dns_servers = None
+    subnet.ip_discovery_range_pair = (subnet.cidr[1], subnet.cidr[10])
+    config = isc.dhcp_config({subnet: []})
     assert "option routers" not in config
-    assert "domain-name-servers" not in config
-    if conflict == "discovery":
-        assert "range 10.20.0.2 10.20.0.10;" in config
+    assert "option domain-name-servers" not in config
+    assert "range 10.20.0.1 10.20.0.10;" in config

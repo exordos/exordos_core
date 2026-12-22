@@ -25,26 +25,6 @@ class Subnet(models.Subnet, cm.CastToBaseMixin):
 
     network = relationships.relationship(models.Network, prefetch=True)
 
-    @classmethod
-    def restore_row(cls, row, pour=None):
-        subnet = super().restore_row(row, pour)
-        # SQL JSON fields can arrive decoded or as JSON text. A stored
-        # null selects automatic DHCP options even on the legacy schema.
-        for key in ("routers", "dns_servers"):
-            if key in row and row[key] in (None, "null"):
-                setattr(subnet, key, None)
-        return subnet
-
-    def cast_to_base(self) -> models.Subnet:
-        subnet = super().cast_to_base()
-        # The legacy list defaults would turn automatic options into
-        # explicit opt-outs during the simple-view round trip.
-        if self.routers is None:
-            subnet.routers = None
-        if self.dns_servers is None:
-            subnet.dns_servers = None
-        return subnet
-
 
 class Port(models.Port, cm.CastToBaseMixin):
     __cast_fields__ = ("node", "machine", "subnet")

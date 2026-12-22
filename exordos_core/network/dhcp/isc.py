@@ -19,8 +19,6 @@ import typing as tp
 import netaddr
 
 from exordos_core.compute.dm import models
-from exordos_core.network import ipam
-from exordos_core.network import subnet as subnet_utils
 
 
 class StaticRoute(tp.NamedTuple):
@@ -125,42 +123,21 @@ def rfc3442_static_routes(routes: tp.List[StaticRoute]) -> str:
     return f"{route_line}\n\t{rfc3442_route_line}\n"
 
 
-def dhcp_config(
-    subnets: tp.Dict[models.Subnet, tp.List[models.Port]], held_gateways=()
-) -> str:
+def dhcp_config(subnets: tp.Dict[models.Subnet, tp.List[models.Port]]) -> str:
     # FIXME(akremenetsky): It's considered the subnets aren't intersecting
 
     config = _common_settings
 
     # Build every subnet
     for subnet, ports in subnets.items():
-        effective_dns = subnet_utils.effective_dns_servers(subnet)
-        effective_routes = subnet_utils.effective_routers(subnet)
-        pool = ""
-        if subnet.routers is None and effective_routes:
-            gateway = subnet.cidr[1]
-            # Old leases may remain valid after a DHCP reload.
-            discovery = subnet.ip_discovery_range_pair
-            if (
-                str(gateway) in held_gateways
-                or (discovery and discovery[0] <= gateway <= discovery[1])
-                or any(port.ipv4 == gateway for port in ports)
-            ):
-                effective_routes = []
-        if subnet.dns_servers is None and (
-            subnet.routers is not None or not effective_routes
-        ):
-            effective_dns = []
-
         if discovery_range := subnet.ip_discovery_range_pair:
-            ranges = netaddr.IPSet(netaddr.IPRange(*discovery_range))
-            for address in ipam.Ipam.infrastructure_addresses(subnet):
-                ranges.remove(address)
-            for interval in ranges.iter_ipranges():
-                pool += _auto_discovery_pool_template.format(
-                    start_ip=str(interval[0]),
-                    end_ip=str(interval[-1]),
-                )
+            start_ip, end_ip = discovery_range
+            pool = _auto_discovery_pool_template.format(
+                start_ip=str(start_ip),
+                end_ip=str(end_ip),
+            )
+        else:
+            pool = ""
 
         hosts = ""
         for port in ports:
@@ -184,12 +161,12 @@ def dhcp_config(
         # down for every network on the host, and the only sign of it was
         # guests looping on "No configuration methods succeeded".
         dns_servers = (
-            "option domain-name-servers %s;" % ",".join(effective_dns)
-            if effective_dns
+            "option domain-name-servers %s;" % ",".join(subnet.dns_servers)
+            if subnet.dns_servers
             else ""
         )
 
-        routes = [StaticRoute(**r) for r in effective_routes]
+        routes = [StaticRoute(**r) for r in (subnet.routers or [])]
 
         config += _subnet_template.format(
             net_address=str(subnet.cidr.network),

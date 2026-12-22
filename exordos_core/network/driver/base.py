@@ -53,12 +53,6 @@ class AbstractNetworkDriver(abc.ABC):
     def update_subnet(self, subnet: models.Subnet) -> models.Subnet:
         """Update the subnet in data plane."""
 
-    def update_subnet_with_ports(self, subnet, ports):
-        return self.update_subnet(subnet)
-
-    def create_subnet_with_ports(self, subnet, ports):
-        return self.create_subnet(subnet)
-
     def create_ports(self, ports: tp.List[models.Port]) -> tp.List[models.Port]:
         """Create a list of ports."""
 

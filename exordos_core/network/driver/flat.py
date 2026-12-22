@@ -16,14 +16,10 @@
 
 import collections
 import dataclasses
-import fcntl
-import functools
-import hashlib
 import json
 import logging
 import os
 import subprocess
-import time
 import typing as tp
 import uuid as sys_uuid
 
@@ -70,16 +66,6 @@ class DHCPContext:
     subnets: tp.List[models.Subnet]
     port_map: tp.DefaultDict[sys_uuid.UUID, tp.List[models.Port]]
 
-    held_gateways: dict[str, float] = dataclasses.field(default_factory=dict)
-
-    def retire_pool(self, subnet):
-        discovery = subnet.ip_discovery_range_pair
-        if discovery and subnet.cidr.size > 1:
-            gateway = subnet.cidr[1]
-            if discovery[0] <= gateway <= discovery[1]:
-                # Start the full pool lease interval at withdrawal.
-                self.held_gateways[str(gateway)] = time.time() + 900
-
     @property
     def subnet_map(self) -> tp.Dict[models.Subnet, tp.List[models.Port]]:
         return {s: self.port_map[s.uuid] for s in self.subnets}
@@ -92,7 +78,6 @@ class DHCPContext:
 
             data = {
                 "cfg_hash": self.cfg_hash,
-                "held_gateways": self.held_gateways,
                 "subnets": [s.dump_to_simple_view() for s in self.subnets],
                 "port_map": port_map,
             }
@@ -102,15 +87,6 @@ class DHCPContext:
 
     def is_empty(self) -> bool:
         return self.cfg_hash == ""
-
-    @staticmethod
-    def _restore_subnet(raw):
-        subnet = models.Subnet.restore_from_simple_view(**raw)
-        # Legacy model defaults turn an explicit null into an empty list.
-        for key in ("routers", "dns_servers"):
-            if key in raw and raw[key] is None:
-                setattr(subnet, key, None)
-        return subnet
 
     @classmethod
     def load_ctx(cls, ctx_path: str, empty_if_missing: bool = True) -> "DHCPContext":
@@ -124,19 +100,14 @@ class DHCPContext:
             data = json.load(fctx)
 
         cfg_hash = data["cfg_hash"]
-        subnets = [cls._restore_subnet(s) for s in data["subnets"]]
+        subnets = [models.Subnet.restore_from_simple_view(**s) for s in data["subnets"]]
         port_map = collections.defaultdict(list)
         for uuid, ports in data["port_map"].items():
             port_map[sys_uuid.UUID(uuid)] = [
                 models.Port.restore_from_simple_view(**p) for p in ports
             ]
 
-        return cls(
-            subnets=subnets,
-            port_map=port_map,
-            cfg_hash=cfg_hash,
-            held_gateways=data.get("held_gateways", {}),
-        )
+        return cls(subnets=subnets, port_map=port_map, cfg_hash=cfg_hash)
 
     @classmethod
     def fill_empty_ctx(cls, ctx_path: str, force: bool = False) -> "DHCPContext":
@@ -163,7 +134,6 @@ class DHCPContext:
         if subnet not in self.subnets:
             return
 
-        self.retire_pool(subnet)
         self.subnets.remove(subnet)
         del self.port_map[subnet.uuid]
 
@@ -178,18 +148,6 @@ class DHCPContext:
             return
 
         self.port_map[port.subnet].remove(port)
-
-
-def _serialized(operation):
-    """Lock across load, comparison, restart and context publication."""
-
-    @functools.wraps(operation)
-    def locked(self, *args, **kwargs):
-        with open(self._dhcp_cfg_path, "r") as cfg:
-            fcntl.flock(cfg, fcntl.LOCK_EX)
-            return operation(self, *args, **kwargs)
-
-    return locked
 
 
 class FlatBridgeNetworkDriver(base.AbstractNetworkDriver):
@@ -224,18 +182,13 @@ class FlatBridgeNetworkDriver(base.AbstractNetworkDriver):
             return DHCPContext.get_empty_ctx()
 
         if self._cfg_hash() != ctx.cfg_hash:
-            # Even a legacy process-local hash mismatch cannot revoke leases.
-            for subnet in ctx.subnets:
-                ctx.retire_pool(subnet)
-            empty = DHCPContext.get_empty_ctx()
-            empty.held_gateways = ctx.held_gateways
-            return empty
+            return DHCPContext.get_empty_ctx()
 
         return ctx
 
     def _cfg_hash(self) -> str:
         with open(self._dhcp_cfg_path) as fcfg:
-            return hashlib.sha256(fcfg.read().encode()).hexdigest()
+            return str(hash(fcfg.read()))
 
     def _save_cfg(self, content: str) -> None:
         with open(self._dhcp_cfg_path, "w") as fcfg:
@@ -247,38 +200,24 @@ class FlatBridgeNetworkDriver(base.AbstractNetworkDriver):
         subprocess.check_call(["systemctl", "restart", isc.DHCP_ISC_SVC_NAME])
 
     def _apply_cfg(self, ctx: DHCPContext) -> None:
-        now = time.time()
-        ctx.held_gateways = {
-            ip: until for ip, until in ctx.held_gateways.items() if until > now
-        }
-        dhcp_config = isc.dhcp_config(ctx.subnet_map, ctx.held_gateways)
+        dhcp_config = isc.dhcp_config(ctx.subnet_map)
         self._save_cfg(dhcp_config)
         self._reload_dhcp_service()
         ctx.cfg_hash = self._cfg_hash()
         ctx.save_ctx(self._dhcp_ctx_path)
-        self._observed_hash = ctx.cfg_hash
 
-    @_serialized
     def list_subnets(self) -> tp.Iterable[models.Subnet]:
         """Return subnet list from data plane."""
         ctx = self._load_ctx()
-        if any(until <= time.time() for until in ctx.held_gateways.values()):
-            self._apply_cfg(ctx)
-        self._observed_hash = ctx.cfg_hash
         return ctx.subnets
 
-    @_serialized
     def list_ports(self, subnet: models.Subnet) -> tp.Iterable[models.Port]:
         """Return port list from data plane."""
         ctx = self._load_ctx()
         return ctx.port_map[subnet.uuid]
 
     def create_subnet(self, subnet: models.Subnet) -> models.Subnet:
-        return self.create_subnet_with_ports(subnet, ())
-
-    @_serialized
-    def create_subnet_with_ports(self, subnet, ports):
-        """Apply existing leases before publishing automatic DHCP options."""
+        """Create a new subnet."""
         ctx = self._load_ctx()
 
         for s in ctx.subnets:
@@ -287,9 +226,6 @@ class FlatBridgeNetworkDriver(base.AbstractNetworkDriver):
 
         # Add a new subnet, rebuild configuration, reload the service
         ctx.add_subnet(subnet)
-        for port in ports:
-            port.status = ua_pool.PortStatus.ACTIVE.value
-            ctx.add_port(port)
         self._apply_cfg(ctx)
         LOG.info(
             "Enabled subnet %s into DHCP configuration %s",
@@ -299,7 +235,6 @@ class FlatBridgeNetworkDriver(base.AbstractNetworkDriver):
 
         return subnet
 
-    @_serialized
     def create_port(self, port: models.Port) -> models.Port:
         """Create a new port."""
         ctx = self._load_ctx()
@@ -325,7 +260,6 @@ class FlatBridgeNetworkDriver(base.AbstractNetworkDriver):
 
         return port
 
-    @_serialized
     def create_ports(self, ports: tp.List[models.Port]) -> tp.List[models.Port]:
         """Create a list of ports."""
         ctx = self._load_ctx()
@@ -356,7 +290,6 @@ class FlatBridgeNetworkDriver(base.AbstractNetworkDriver):
 
         return new_ports
 
-    @_serialized
     def delete_subnet(self, subnet: models.Subnet) -> None:
         """Delete the subnet from data plane."""
         ctx = self._load_ctx()
@@ -381,7 +314,6 @@ class FlatBridgeNetworkDriver(base.AbstractNetworkDriver):
             self._dhcp_cfg_path,
         )
 
-    @_serialized
     def delete_port(self, port: models.Port) -> None:
         """Delete the port from data plane."""
         ctx = self._load_ctx()
@@ -406,7 +338,6 @@ class FlatBridgeNetworkDriver(base.AbstractNetworkDriver):
             self._dhcp_cfg_path,
         )
 
-    @_serialized
     def delete_ports(self, ports: tp.List[models.Port]) -> None:
         ctx = self._load_ctx()
 
@@ -425,7 +356,6 @@ class FlatBridgeNetworkDriver(base.AbstractNetworkDriver):
             self._dhcp_cfg_path,
         )
 
-    @_serialized
     def update_port(self, port: models.Port) -> models.Port:
         """Update the port in data plane."""
         ctx = self._load_ctx()
@@ -450,29 +380,13 @@ class FlatBridgeNetworkDriver(base.AbstractNetworkDriver):
         return port
 
     def update_subnet(self, subnet: models.Subnet) -> models.Subnet:
-        return self.update_subnet_with_ports(subnet, None)
-
-    @_serialized
-    def update_subnet_with_ports(self, subnet, ports):
-        """Publish options and the target leases in a single DHCP reload."""
+        """Update the subnet in data plane."""
         ctx = self._load_ctx()
 
-        if getattr(self, "_observed_hash", ctx.cfg_hash) != ctx.cfg_hash:
-            raise InvalidDhcpCtx(cfg=self._dhcp_cfg_path)
-
-        for index, current in enumerate(ctx.subnets):
-            if current.uuid == subnet.uuid:
-                if current.ip_discovery_range != subnet.ip_discovery_range:
-                    ctx.retire_pool(current)
-                ctx.subnets[index] = subnet
-                break
-        else:
-            raise InvalidDhcpCtx(cfg=self._dhcp_cfg_path)
-        if ports is not None:
-            leases = list(ports)
-            for port in leases:
-                port.status = ua_pool.PortStatus.ACTIVE.value
-            ctx.port_map[subnet.uuid] = leases
+        # it's equivalent to replace
+        # The ports will be added on a next iteration
+        ctx.delete_subnet(subnet)
+        ctx.add_subnet(subnet)
         self._apply_cfg(ctx)
 
         LOG.info(
