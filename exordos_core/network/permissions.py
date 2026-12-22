@@ -38,6 +38,7 @@ def gate_port_ownership(controller, value, stored):
 
     if {"node", "owner_node"} & value.keys():
         _require_unmanaged_node(_ref(stored.node) or stored.owner_node)
+    _require_unmanaged_node(_ref(value.get("node")))
     owner = value.get("owner_node")
     if owner is None or str(owner) == str(stored.owner_node):
         return

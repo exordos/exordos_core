@@ -105,3 +105,13 @@ def test_port_insert_checks_fresh_sharing_state_under_lock():
             port.insert()
         gate.assert_called_once_with(locked)
         assert subnets.get_one.call_args.kwargs["locked"]
+
+
+def test_detached_foreign_port_requires_current_subnet_access():
+    port = _port()
+    port.node = None
+    subnet = mock.Mock(project_id=VICTIM, shared_pool=False, network=sys_uuid.uuid4())
+    with mock.patch.object(compute_models.Network, "objects") as networks:
+        networks.get_one_or_none.return_value = mock.Mock(access="private")
+        with pytest.raises(ex_exceptions.ValidateException):
+            compute_models.Port._validate_subnet_access(port, subnet)

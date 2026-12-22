@@ -98,3 +98,18 @@ def test_rsa_key_create_can_generate_key_material():
 
     assert {"private_key", "public_key"} <= create["properties"].keys()
     assert not {"private_key", "public_key"} & set(create.get("required", []))
+
+
+def test_subnet_schema_exposes_only_stored_route_and_dns_fields():
+    spec = openapi.build(openapi.USER_API)
+    for name in ("Subnet_Get", "Subnet_Create", "Subnet_Update", "Subnet_Filter"):
+        schema = spec["components"]["schemas"][name]
+        if "$ref" in schema:
+            schema = spec["components"]["schemas"][schema["$ref"].split("/")[-1]]
+        fields = schema["properties"]
+        assert {"routers", "dns_servers"} <= fields.keys()
+        if name == "Subnet_Create":
+            assert not fields["cidr"].get("readOnly")
+        if name == "Subnet_Update":
+            assert fields["cidr"]["readOnly"]
+        assert not {"effective_routers", "effective_dns_servers"} & fields.keys()
