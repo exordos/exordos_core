@@ -14,6 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+import configparser
 import pathlib
 from unittest import mock
 
@@ -412,3 +413,69 @@ def test_failed_restart_is_retried_without_config_change(tmp_path, kind):
     _, _, restart = run_config(tmp_path)
     restart.assert_called_once()
     assert not pathlib.Path(marker).exists()
+
+
+def test_local_agent_uses_authenticated_apis_and_persists_key(tmp_path):
+    config = tmp_path / "agent.conf"
+    config.write_text(_OLD_UA_CONFIG)
+    mirror = tmp_path / "data" / "agent.conf"
+    key_path = tmp_path / "keys" / "private_key"
+    node = mock.sentinel.node
+    with (
+        mock.patch.object(bootstrap, "UA_CONFIG_PATH", str(config)),
+        mock.patch.object(bootstrap, "UA_CONFIG_DATA_PATH", str(mirror)),
+        mock.patch.object(bootstrap.ua_constants, "PRIVATE_KEY_PATH", str(key_path)),
+        mock.patch.object(bootstrap.ua_utils, "system_uuid", return_value=node),
+        mock.patch.object(
+            bootstrap.ua_models.NodeEncryptionKey, "get_or_create"
+        ) as get_key,
+        mock.patch.object(bootstrap.subprocess, "run") as run,
+    ):
+        get_key.return_value.private_key = "persisted-node-key"
+        bootstrap.ensure_local_ua_transport()
+        get_key.assert_called_once_with(node)
+        parser = configparser.ConfigParser()
+        parser.read(config)
+        section = parser["universal_agent"]
+        assert section.getboolean("orch_secure_communication")
+        assert section["orch_endpoint"] == "http://127.0.0.1:11011"
+        assert section["status_endpoint"] == "http://127.0.0.1:11012"
+        assert section["private_key_path"] == str(key_path)
+        assert key_path.read_text() == "persisted-node-key"
+        assert key_path.stat().st_mode & 0o777 == 0o600
+        assert config.read_text() == mirror.read_text()
+        assert config.stat().st_mode & 0o777 == 0o600
+        assert mirror.stat().st_mode & 0o777 == 0o600
+        assert parser["CoreDNSCertificateCapabilityDriver"]["username"] == "admin"
+        run.assert_called_once()
+        run.reset_mock()
+        before = config.read_text()
+        config.chmod(0o644)
+        mirror.chmod(0o644)
+        mirror.write_text("stale")
+        with mock.patch.object(bootstrap.os, "replace", side_effect=OSError("disk full")):
+            with pytest.raises(OSError, match="disk full"):
+                bootstrap.ensure_local_ua_transport()
+        assert mirror.read_text() == "stale"
+        bootstrap.ensure_local_ua_transport()
+        assert mirror.read_text() == before
+        assert config.read_text() == before
+        assert config.stat().st_mode & 0o777 == 0o600
+        assert mirror.stat().st_mode & 0o777 == 0o600
+        run.assert_not_called()
+        key_path.unlink()
+        marker = pathlib.Path(str(config) + ".restart-pending")
+        with mock.patch.object(bootstrap, "_restart_config_services", side_effect=SystemExit):
+            with pytest.raises(SystemExit):
+                bootstrap.ensure_local_ua_transport()
+        assert marker.exists()
+        bootstrap.ensure_local_ua_transport()
+        assert not marker.exists()
+        assert key_path.read_text() == "persisted-node-key"
+        run.assert_called_once()
+        config.write_text(_OLD_UA_CONFIG)
+        with mock.patch.object(bootstrap.os, "replace", side_effect=OSError("disk full")):
+            with pytest.raises(OSError, match="disk full"):
+                bootstrap.ensure_local_ua_transport()
+        assert config.read_text() == _OLD_UA_CONFIG
+        assert marker.exists()
