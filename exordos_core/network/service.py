@@ -188,8 +188,12 @@ class NetworkService(basic.BasicService):
             target_port.interface = p.interface
 
             try:
-                # Update `default_network` for the node
-                if "port" not in target_port.node.default_network:
+                # A recreated static NIC replaces the old port UUID.
+                default = target_port.node.default_network
+                if "port" not in default or (
+                    default.get("subnet") == str(p.subnet)
+                    and default.get(TARGET_IP_KEY) == str(p.ipv4)
+                ):
                     target_port.node.update_default_network(p)
                 target_port.update()
             except Exception:
@@ -286,6 +290,11 @@ class NetworkService(basic.BasicService):
             **port.dump_to_simple_view()
         )
 
+        try:
+            net_port.insert()
+        except Exception:
+            ipam.deallocate_ip(subnet, ip)
+            raise
         subnet_map[subnet].append(net_port)
 
         return net_port
@@ -307,13 +316,14 @@ class NetworkService(basic.BasicService):
 
                 # Try to allocate a port for the new node
                 try:
-                    port = self._allocate_port(node, ipam, subnet_map)
-                    port.insert()
-                except ValueError:
-                    LOG.error("No suitable subnet found for node %s", node.uuid)
-                    continue
+                    self._allocate_port(node, ipam, subnet_map)
+                except (
+                    ValueError,
+                    net_ipam.IpamIpNotFound,
+                    net_ipam.IpamNoIPsAvailable,
+                ) as exc:
+                    LOG.error("Cannot allocate a port for node %s: %s", node.uuid, exc)
                 except Exception:
-                    ipam.deallocate_ip(port.subnet, port.ipv4)
                     LOG.exception("Error allocating port for node %s", node.uuid)
 
             # There are new HW ports. Allocate IPs to them.

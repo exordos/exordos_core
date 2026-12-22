@@ -166,7 +166,7 @@ def dhcp_config(subnets: tp.Dict[models.Subnet, tp.List[models.Port]]) -> str:
             else ""
         )
 
-        routes = [StaticRoute(**r) for r in subnet.routers]
+        routes = [StaticRoute(**r) for r in (subnet.routers or [])]
 
         config += _subnet_template.format(
             net_address=str(subnet.cidr.network),

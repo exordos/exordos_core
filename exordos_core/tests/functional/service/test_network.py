@@ -141,6 +141,77 @@ class TestNetworkService:
         return node
 
     @pytest.mark.usefixtures("user_api_client", "auth_user_admin")
+    def test_exhausted_pool_still_reconciles_network(self):
+        gateway = netaddr.IPAddress("10.0.0.1")
+        network, subnet = self._add_network(
+            ip_range=netaddr.IPRange(gateway, gateway),
+            routers=[{"to": netaddr.IPNetwork("0.0.0.0/0"), "via": gateway}],
+        )
+        node = self._add_node()
+        try:
+            self._service._iteration()
+            self._get_network_driver().list_subnets.assert_called_once()
+            assert not models.Port.objects.get_all(
+                filters={"node": dm_filters.EQ(node.uuid)}
+            )
+        finally:
+            node.delete()
+            subnet.delete()
+            network.delete()
+
+    @pytest.mark.usefixtures("user_api_client", "auth_user_admin")
+    @pytest.mark.parametrize("target", [10, 20, 200])
+    def test_flat_port_recreation_preserves_static_ip(
+        self, target, tmp_path, monkeypatch
+    ):
+        from exordos_core.network.driver import flat
+
+        cfg = tmp_path / "dhcpd.conf"
+        cfg.touch()
+        network, subnet = self._add_network(
+            ip_range=netaddr.IPRange("10.0.0.20", "10.0.0.169")
+        )
+        network.driver_spec = {"driver": "flat_bridge", "dhcp_cfg": str(cfg)}
+        network.update()
+        driver = flat.FlatBridgeNetworkDriver(network)
+        monkeypatch.setattr(driver, "_reload_dhcp_service", mock.Mock())
+        self._save_network_driver(driver)
+        ip = subnet.cidr[target]
+        node = self._add_node(default_network={"target_ipv4": str(ip)})
+        port = self._add_port(subnet, node, ipv4=ip, save=False)
+        port.target_ipv4 = ip
+        port.status = ua_pool.PortStatus.ACTIVE.value
+        port.insert()
+        try:
+            self._service._iteration()
+            self._service._iteration()
+            assert f"fixed-address {ip};" in cfg.read_text()
+            saved = models.Node.objects.get_one(
+                filters={"uuid": dm_filters.EQ(node.uuid)}
+            )
+            assert saved.default_network["port"] == str(port.uuid)
+            port.delete()
+            self._service._iteration()
+            self._service._iteration()
+            ports = models.Port.objects.get_all(
+                filters={"node": dm_filters.EQ(node.uuid)}
+            )
+            assert [p.ipv4 for p in ports] == [ip]
+            saved = models.Node.objects.get_one(
+                filters={"uuid": dm_filters.EQ(node.uuid)}
+            )
+            assert saved.default_network["port"] == str(ports[0].uuid)
+            assert f"fixed-address {ip};" in cfg.read_text()
+        finally:
+            for current in models.Port.objects.get_all(
+                filters={"node": dm_filters.EQ(node.uuid)}
+            ):
+                current.delete()
+            node.delete()
+            subnet.delete()
+            network.delete()
+
+    @pytest.mark.usefixtures("user_api_client", "auth_user_admin")
     def test_empty_iteration(self):
         self._service._iteration()
 
@@ -210,7 +281,7 @@ class TestNetworkService:
 
                 self.__class__.create_port_called = True
                 assert port.subnet == subnet.uuid
-                assert port.ipv4 == netaddr.IPAddress("10.0.0.0")
+                assert port.ipv4 == netaddr.IPAddress("10.0.0.1")
                 assert port.mask == netaddr.IPAddress("255.255.255.0")
                 port_uuid = port.uuid
                 return port
@@ -228,7 +299,7 @@ class TestNetworkService:
                 "uuid": dm_filters.EQ(str(node.uuid)),
             },
         )
-        assert node.default_network["ipv4"] == "10.0.0.0"
+        assert node.default_network["ipv4"] == "10.0.0.1"
         assert node.default_network["mask"] == "255.255.255.0"
         assert node.default_network["mac"]
         assert node.default_network["subnet"] == str(subnet.uuid)

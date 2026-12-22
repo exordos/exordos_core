@@ -75,3 +75,14 @@ def test_a_pool_subnet_does_not_disturb_the_ones_beside_it():
     assert "next-server 10.30.0.2;" in config
     # Nothing dangles: every option that is written has a value.
     assert "option domain-name-servers ;" not in config
+
+
+def test_flat_dhcp_does_not_invent_gateway_or_dns():
+    subnet = _subnet("10.20.0.0/24")
+    subnet.dhcp = True
+    subnet.routers = subnet.dns_servers = None
+    subnet.ip_discovery_range_pair = (subnet.cidr[1], subnet.cidr[10])
+    config = isc.dhcp_config({subnet: []})
+    assert "option routers" not in config
+    assert "option domain-name-servers" not in config
+    assert "range 10.20.0.1 10.20.0.10;" in config

@@ -48,153 +48,104 @@ class IpamIpRangeOverlap(net_exceptions.CGNetException):
 
 
 class Ipam:
+    """Track free host addresses and roll back allocations made in this pass."""
+
     def __init__(
         self,
-        subnet_map: tp.Dict[net_models.Subnet, tp.List[net_models.Port]],
+        subnet_map: tp.Mapping[net_models.Subnet, tp.Iterable[net_models.Port]],
+        reserved: tp.Optional[tp.Mapping[str, tp.Iterable[netaddr.IPAddress]]] = None,
     ) -> None:
-        """
-        Initialize IPAM with a subnet map.
-
-        subnet_map is a dictionary where key is a subnet object and value is a list of ports
-        that are already allocated from this subnet. The ipam will initialize the pool of
-        free IPs for each subnet by excluding the allocated IPs from the pool.
-
-        After initialization the ipam is ready to be used for allocating and deallocating
-        IPs from the subnets.
-
-        :param subnet_map: a dictionary where key is a subnet object and value is a list of
-        ports that are already allocated from this subnet.
-        :type subnet_map: Dict[net_models.Subnet, List[net_models.Port]]
-        """
-        self._pool_map = {}
-
-        # TODO(akremenetsky): No need to calculate the pool for each subnet here,
-        # we may do it in a lazy way when it will be required
+        self._free = {}
+        self._issued = set()
+        reserved = reserved or {}
         for subnet, ports in subnet_map.items():
-            self.add_subnet(subnet, ports)
-
-    def add_subnet(
-        self, subnet: net_models.Subnet, ports: tp.Iterable[net_models.Port]
-    ) -> None:
-        self._pool_map[subnet] = self.calculate_pool(subnet, ports)
-
-    def calculate_pool(
-        self, subnet: net_models.Subnet, ports: tp.Iterable[net_models.Port]
-    ) -> tp.List[tp.Tuple[int, int]]:
-        ip_start, ip_end = subnet.cidr[0], subnet.cidr[-1]
-        if subnet.ip_range_pair:
-            ip_start, ip_end = subnet.ip_range_pair
-
-        # IP range and discovery range should not overlap
-        if subnet.ip_discovery_range and (
-            netaddr.IPSet(subnet.ip_discovery_range) & netaddr.IPSet(subnet.ip_range)
-        ):
-            raise IpamIpRangeOverlap(
-                ip_range_a=subnet.ip_range,
-                ip_range_b=subnet.ip_discovery_range,
+            self._free[subnet] = self.calculate_pool(
+                subnet, ports, reserved.get(str(subnet.uuid), ())
             )
 
-        pool = [(int(ip_start), int(ip_end))]
-        for port in ports:
-            if port.ipv4 is not None:
-                # Exclude IPs from the discovery range
-                if subnet.ip_discovery_range and port.ipv4 in subnet.ip_discovery_range:
-                    continue
+    @staticmethod
+    def infrastructure_addresses(
+        subnet: net_models.Subnet,
+    ) -> tp.List[netaddr.IPAddress]:
+        """Reserve explicit next hops and literal netboot server addresses."""
+        addresses = [
+            netaddr.IPAddress(r["via"]) for r in subnet.routers or () if r.get("via")
+        ]
+        if subnet.next_server:
+            try:
+                addresses.append(netaddr.IPAddress(subnet.next_server))
+            except netaddr.AddrFormatError:
+                # A hostname has no fixed address in the subnet configuration.
+                pass
+        return [ip for ip in addresses if ip in subnet.cidr]
 
-                ip = int(netaddr.IPAddress(port.ipv4))
-                self.occupy_ip(ip, pool)
-
-        return pool
-
-    def occupy_ip(
+    def calculate_pool(
         self,
-        address: int,
-        address_pool: tp.List[tp.Tuple[int, int]],
-    ) -> None:
-        for i, (s, e) in enumerate(address_pool):
-            if s == e and s == address:
-                address_pool.pop(i)
-                return
-            elif address == s:
-                address_pool[i] = (s + 1, e)
-                return
-            elif address == e:
-                address_pool[i] = (s, e - 1)
-                return
-            elif s < address < e:
-                address_pool[i] = (s, address - 1)
-                address_pool.insert(i + 1, (address + 1, e))
-                return
+        subnet: net_models.Subnet,
+        ports: tp.Iterable[net_models.Port],
+        reserved: tp.Iterable[netaddr.IPAddress] = (),
+    ) -> netaddr.IPSet:
+        free = netaddr.IPSet([subnet.cidr])
+        if subnet.cidr.size > 2:
+            free.remove(subnet.cidr[0])
+            free.remove(subnet.cidr[-1])
+        if subnet.ip_discovery_range:
+            discovery = netaddr.IPSet(subnet.ip_discovery_range)
+            if subnet.ip_range and discovery & netaddr.IPSet(subnet.ip_range):
+                raise IpamIpRangeOverlap(
+                    ip_range_a=subnet.ip_range, ip_range_b=subnet.ip_discovery_range
+                )
+            free -= discovery
 
-        # FIXME(akremenetsky): The original implementation raises
-        # an exception here:
-        # ```
-        # raise IpamIpNotFound(ip=netaddr.IPAddress(address))
-        # ```
-        # But we already have installations where IPs of some nodes
-        # are out of range of chosen IPs. It's a problem since occupied
-        # cannot be calculated correctly. Therefore we just log it and do
-        # nothing. Perhaps we should raise an exception in the future.
-        LOG.warning("IP %s is not in the pool", address)
+        occupied = set()
+        for port in ports:
+            ip = port.ipv4
+            if ip is None:
+                continue
+            if ip not in subnet.cidr or ip in occupied:
+                LOG.warning("IP %s is not in the pool", ip)
+            occupied.add(ip)
+        occupied.update(reserved)
+        occupied.update(self.infrastructure_addresses(subnet))
+        return free - netaddr.IPSet(occupied)
 
     def allocate_ip(
         self,
         subnet: net_models.Subnet,
         target_ip: tp.Optional[netaddr.IPAddress] = None,
     ) -> netaddr.IPAddress:
-        if subnet not in self._pool_map:
+        if subnet not in self._free:
             raise IpamUndefinedSubnet(subnet=str(subnet.uuid))
 
-        address_pool = self._pool_map[subnet]
-
-        if len(address_pool) == 0:
-            raise IpamNoIPsAvailable(subnet=str(subnet.uuid))
-
-        # Try to occupy the target IP
-        if target_ip is not None:
-            self.occupy_ip(int(target_ip), address_pool)
-            return target_ip
-
-        # Take a firt available IP address
-        start, end = address_pool[0]
-        if start == end:
-            address_pool.pop(0)
+        free = self._free[subnet]
+        if target_ip is None:
+            candidates = (
+                free & netaddr.IPSet(subnet.ip_range) if subnet.ip_range else free
+            )
+            target_ip = next(iter(candidates), None)
+            if target_ip is None:
+                raise IpamNoIPsAvailable(subnet=str(subnet.uuid))
         else:
-            address_pool[0] = (start + 1, end)
+            # Legacy flat installations place static NICs outside ip_range.
+            if target_ip not in free or (
+                subnet.ip_range
+                and target_ip not in subnet.ip_range
+                and getattr(subnet.network, "driver_spec", {}).get("driver")
+                != "flat_bridge"
+            ):
+                raise IpamIpNotFound(ip=target_ip)
 
-        return netaddr.IPAddress(start)
+        free.remove(target_ip)
+        self._issued.add((subnet, target_ip))
+        return target_ip
 
     def deallocate_ip(
         self,
         subnet: net_models.Subnet,
         address: netaddr.IPAddress,
     ) -> None:
-        if subnet not in self._pool_map:
+        if subnet not in self._free:
             raise IpamUndefinedSubnet(subnet=str(subnet.uuid))
-
-        address_pool = self._pool_map[subnet]
-
-        address = int(address)
-
-        for i, (s, e) in enumerate(address_pool):
-            if address < s - 1:
-                address_pool.insert(i, (address, address))
-                return
-            elif address == s - 1:
-                address_pool[i] = (s - 1, e)
-                return
-            elif address == e + 1:
-                address_pool[i] = (s, e + 1)
-
-                # Merging
-                if i + 1 < len(address_pool):
-                    next_start, next_end = address_pool[i + 1]
-                    if next_start - 1 == address:
-                        address_pool[i] = (s, next_end)
-                        address_pool.pop(i + 1)
-                return
-            elif s < address < e:
-                LOG.warning("IP %s is not allocated", address)
-                return
-
-        address_pool.append((address, address))
+        if (subnet, address) in self._issued:
+            self._issued.remove((subnet, address))
+            self._free[subnet].add(address)
