@@ -142,7 +142,8 @@ def add_core_set(
 
         # Special naming for core nodes
         node.name = f"{prefix}{str(node.uuid)[:8]}-{node.name}"
-        node.insert()
+        # Bootstrap imports the existing NICs below.
+        node._insert_node()
 
         if set_active:
             node.set_active()
@@ -165,7 +166,8 @@ def add_core_set(
                     ipv4=port["ip"],
                     mac=port["mac"],
                     status="ACTIVE",
-                    project_id=str(c.ZERO_UUID),
+                    project_id=str(node_set.project_id),
+                    owner_node=str(node.uuid),
                 )
             )
             p.insert()

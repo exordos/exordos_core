@@ -96,7 +96,9 @@ class SchedulerService(basic.BasicService):
     def _get_unscheduled_nodes(
         self, limit: int = nc.DEF_SQL_LIMIT
     ) -> tp.Tuple[base.NodeBundle, ...]:
-        unscheduled = models.UnscheduledNode.objects.get_all(limit=limit)
+        hypervisors = self._hypervisor_nodes()
+        filters = {"uuid": dm_filters.NotIn(list(hypervisors))} if hypervisors else {}
+        unscheduled = models.UnscheduledNode.objects.get_all(filters=filters, limit=limit)
 
         if not unscheduled:
             return tuple()
@@ -439,6 +441,18 @@ class SchedulerService(basic.BasicService):
         # for next machines in this cycle
         pool.pool.avail_cores -= machine.cores
         pool.pool.avail_ram -= machine.ram
+
+    def _hypervisor_nodes(self) -> tp.Set[sys_uuid.UUID]:
+        """Nodes that *are* a hypervisor rather than run on one.
+
+        `register-agent` gives the host's agent a node for its identity; it is
+        not a workload and would otherwise fail scheduling forever.
+        """
+        return {
+            pool.hypervisor_node
+            for pool in models.MachinePool.objects.get_all()
+            if pool.hypervisor_node is not None
+        }
 
     def _machine_has_disk_capacity(self, node, machine, pools, reserve=False):
         if not node.volumes:

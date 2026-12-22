@@ -17,25 +17,24 @@
 import collections
 import logging
 import typing as tp
+import uuid as sys_uuid
 
 from gcl_looper.services import basic
-import netaddr
+from gcl_sdk.agents.universal.dm import models as ua_models
 from restalchemy.common import contexts
 from restalchemy.dm import filters as dm_filters
+from restalchemy.storage.sql import utils as sql_utils
 
+from exordos_core.compute import constants as nc
 from exordos_core.compute.dm import models
 from exordos_core.network import ipam as net_ipam
 from exordos_core.network.dm import models as net_models
 from exordos_core.network.driver import base as net_base
 
 LOG = logging.getLogger(__name__)
-TARGET_IP_KEY = "target_ipv4"
 
 
 class NetworkService(basic.BasicService):
-    def _get_new_vm_nodes(self) -> tp.List[models.NodeWithoutPorts]:
-        return models.NodeWithoutPorts.get_vm_nodes()
-
     def _get_new_hw_ports(
         self, subnets: tp.Iterable[net_models.Subnet]
     ) -> tp.List[net_models.Port]:
@@ -44,6 +43,14 @@ class NetworkService(basic.BasicService):
 
         if not nodes:
             return ports
+
+        # A bare-metal node has a row per addressed interface; each of its
+        # ports takes the next device slot.
+        subnets = [
+            subnet for subnet in subnets
+            if subnet.network.driver_spec.get("driver") == "flat_bridge"
+        ]
+        indexes = collections.Counter()
 
         # Prepare ports for HW nodes.
         # Need to detect the corresponding subnets
@@ -59,7 +66,10 @@ class NetworkService(basic.BasicService):
                         machine=node.machine,
                         mask=subnet.cidr.netmask,
                         source=subnet.name,
+                        index=indexes[node.node],
+                        owner_node=getattr(node.node, "uuid", node.node),
                     )
+                    indexes[node.node] += 1
                     ports.append(port)
 
         return ports
@@ -99,6 +109,11 @@ class NetworkService(basic.BasicService):
     ]:
         network_map = collections.defaultdict(dict)
 
+        # Every network, including those whose last subnet was deleted, so
+        # the driver can clean up what the subnet left on the hypervisors.
+        for network in models.Network.objects.get_all():
+            network_map[network] = {}
+
         for subnet in subnet_map.keys():
             network_map[subnet.network][subnet] = subnet_map[subnet]
 
@@ -106,10 +121,9 @@ class NetworkService(basic.BasicService):
 
     def _actualize_network(
         self,
-        network: models.Network,
+        driver: net_base.AbstractNetworkDriver,
         subnet_map: tp.Dict[net_models.Subnet, tp.List[net_models.Port]],
     ) -> None:
-        driver: net_base.AbstractNetworkDriver = network.load_driver()
         actual_subnets = {s.uuid: s for s in driver.list_subnets()}
         target_subnets = {s.uuid: s for s in subnet_map.keys()}
 
@@ -142,6 +156,14 @@ class NetworkService(basic.BasicService):
             actual_subnet = actual_subnets[uuid]
             target_ports = subnet_map[target_subnet]
 
+            # Seed missing service rows even when port wiring is unchanged.
+            try:
+                driver.refresh_generated(target_subnet.cast_to_base())
+            except Exception:
+                LOG.exception(
+                    "Error refreshing the generated objects of subnet %s", uuid
+                )
+
             try:
                 self._actualize_subnet(
                     driver,
@@ -159,7 +181,7 @@ class NetworkService(basic.BasicService):
         target_subnet: net_models.Subnet,
         target_ports: tp.List[net_models.Port],
     ) -> None:
-        target_ports = {p.uuid: p for p in target_ports}
+        target_ports = {p.uuid: p for p in target_ports if p.node is not None}
 
         if (
             target_subnet.cidr != actual_subnet.cidr
@@ -176,7 +198,7 @@ class NetworkService(basic.BasicService):
                 )
                 target_subnet.cidr = subnet.cidr
                 target_subnet.next_server = subnet.next_server
-                target_subnet.update()
+                target_subnet.cast_to_base().update(force=True)
             except Exception:
                 LOG.exception("Error actualizing subnet %s", actual_subnet.uuid)
                 return
@@ -204,9 +226,6 @@ class NetworkService(basic.BasicService):
             target_port.interface = p.interface
 
             try:
-                # Update `default_network` for the node
-                if "port" not in target_port.node.default_network:
-                    target_port.node.update_default_network(p)
                 target_port.update()
             except Exception:
                 LOG.exception("Error creating port %s", target_port.uuid)
@@ -222,16 +241,24 @@ class NetworkService(basic.BasicService):
             LOG.exception("Error creating ports: %s", ports)
             ports = tuple()
 
+        common_ports = actual_ports.keys() & target_ports.keys()
+        with driver.compare_ports(
+            target_subnet.cast_to_base(),
+            (target_ports[u] for u in common_ports),
+        ):
+            stale_ports = {
+                uuid
+                for uuid in common_ports
+                if target_ports[uuid].ipv4 != actual_ports[uuid].ipv4
+                or target_ports[uuid].mask != actual_ports[uuid].mask
+                or driver.port_is_stale(target_ports[uuid].cast_to_base())
+            }
+
         # Actualize ports
-        for uuid in actual_ports.keys() & target_ports.keys():
+        for uuid in common_ports:
             target_port = target_ports[uuid]
             actual_port = actual_ports[uuid]
-
-            # Actualize a small set of fields so far
-            if (
-                target_port.ipv4 != actual_port.ipv4
-                or target_port.mask != actual_port.mask
-            ):
+            if uuid in stale_ports:
                 try:
                     driver.update_port(target_port.cast_to_base())
                 except Exception:
@@ -248,12 +275,6 @@ class NetworkService(basic.BasicService):
                 target_port.mask = actual_port.mask
 
                 try:
-                    # Update `default_network` for the node as well
-                    if target_port.node.default_network.get("port") in (
-                        None,
-                        str(target_port.uuid),
-                    ):
-                        target_port.node.update_default_network(actual_port)
                     target_port.update()
                 except Exception:
                     LOG.exception(
@@ -261,83 +282,155 @@ class NetworkService(basic.BasicService):
                         actual_port.uuid,
                     )
 
-    def _is_subnet_match(
-        self, node: models.NodeWithoutPorts, subnet: net_models.Subnet
-    ) -> bool:
-        # TODO(akremenetsky): Only single network is supported for now
-        # TODO(akremenetsky): Remove the dirty hack to exclude boot network
-        return subnet.next_server is None
-
-    def _allocate_port(
-        self,
-        node: models.NodeWithoutPorts,
-        ipam: net_ipam.Ipam,
-        subnet_map: tp.Dict[net_models.Subnet, tp.List[net_models.Port]],
-    ) -> net_models.Port:
-        # Figure out the correct subnet
-        for subnet in subnet_map:
-            if self._is_subnet_match(node, subnet):
-                break
-        else:
-            raise ValueError("No suitable subnet found for node %s", node.uuid)
-
-        target_ip = None
-        if node.default_network.get(TARGET_IP_KEY):
-            target_ip = netaddr.IPAddress(node.default_network[TARGET_IP_KEY])
-
-        ip = ipam.allocate_ip(subnet, target_ip)
-        mask = subnet.cidr.netmask
-        target_mask = mask if target_ip else None
-        port = models.Port(
-            target_ipv4=target_ip,
-            target_mask=target_mask,
-            ipv4=ip,
-            mask=mask,
-            node=node.uuid,
-            mac=models.Port.generate_mac(),
-            project_id=node.project_id,
-            subnet=subnet.uuid,
-            source=subnet.name,
+    def _collect_orphan_nf_targets(self, subnet_map) -> None:
+        subnets = {subnet.uuid: subnet for subnet in subnet_map}
+        serving_subnets = {
+            (target.agent, target.master)
+            for target in ua_models.TargetResource.objects.get_all(
+                filters={"kind": dm_filters.EQ("evpn_port")}
+            )
+            if target.master in subnets
+        }
+        serving_networks = {
+            (agent, subnets[subnet_uuid].network.uuid)
+            for agent, subnet_uuid in serving_subnets
+        }
+        targets = ua_models.TargetResource.objects.get_all(
+            filters={"kind": dm_filters.EQ("evpn_nf")}
         )
-        net_port = net_models.Port.restore_from_simple_view(
-            **port.dump_to_simple_view()
+        if not targets:
+            return
+        from exordos_core.network.driver import evpn
+        from exordos_core.user_api.network.dm import network_function as nf_dm
+
+        functions = {
+            (nf.kind, nf.owner_subnet if nf.kind == "dhcp" else nf.owner_network): nf.uuid
+            for nf in nf_dm.NetworkFunction.objects.get_all()
+        }
+        for target in targets:
+            subnet = subnets.get(target.master)
+            if subnet is None:
+                target.delete()
+                continue
+            kind = target.value["kind"]
+            owner = subnet.uuid if kind == "dhcp" else subnet.network.uuid
+            serving = serving_subnets if kind == "dhcp" else serving_networks
+            function = functions.get((kind, owner))
+            if kind == "proxy":
+                function = sys_uuid.uuid5(evpn.NF_SLICE_NS, f"{owner}:proxy")
+            if (
+                (target.agent, owner) not in serving
+                or function is None
+                or target.uuid != sys_uuid.uuid5(evpn.NF_SLICE_NS, f"{function}:{target.agent}")
+            ):
+                target.delete()
+
+    @staticmethod
+    def _finish_flat_upgrade(session):
+        pending = session.execute(
+            """SELECT q.node, COALESCE(s.project_id, n.project_id) AS project_id,
+                      n.default_network::jsonb->>'target_ipv4' AS target
+               FROM net_pending_flat_nodes q JOIN nodes n ON n.uuid = q.node
+               LEFT JOIN compute_sets s ON s.uuid = n.node_set
+               FOR UPDATE OF q SKIP LOCKED"""
+        ).fetchall()
+        for row in pending:
+            try:
+                with sql_utils.savepoint():
+                    NetworkService._finish_pending_node(row, session)
+            except Exception:
+                LOG.exception("Will retry flat port for %s", row["node"])
+
+        # Old writers may also create nodes after the migration snapshot.
+        # Repair existing attachments only, never recreate a detached port.
+        late = session.execute(
+            "SELECT DISTINCT node FROM compute_ports "
+            "WHERE node IS NOT NULL AND index IS NULL"
+        ).fetchall()
+        for row in late:
+            try:
+                with sql_utils.savepoint():
+                    NetworkService._repair_flat_indexes(row["node"], session)
+            except Exception:
+                LOG.exception("Will retry legacy port indexes for %s", row["node"])
+
+    @staticmethod
+    def _repair_flat_indexes(node, session):
+        # Serialize with Port._assign_index. A legacy writer may have
+        # completed provisioning since the migration took its snapshot.
+        session.execute("SELECT uuid FROM nodes WHERE uuid = %s FOR UPDATE", (node,))
+        session.execute(
+            """UPDATE compute_ports p SET project_id = s.project_id
+               FROM nodes n JOIN compute_sets s ON s.uuid = n.node_set
+               WHERE p.node = %s AND p.node = n.uuid AND n.node_type = 'VM'
+                 AND n.project_id = %s AND p.project_id = n.project_id""",
+            (node, nc.NODE_SET_PROJECT),
         )
+        ports = session.execute(
+            "SELECT uuid, index FROM compute_ports WHERE node = %s "
+            "ORDER BY created_at, uuid FOR UPDATE", (node,)
+        ).fetchall()
+        taken = {p["index"] for p in ports if p["index"] is not None}
+        free = (i for i in range(len(ports)) if i not in taken)
+        for port in ports:
+            if port["index"] is None:
+                session.execute(
+                    "UPDATE compute_ports SET index = %s, owner_node = COALESCE(owner_node, node) "
+                    "WHERE uuid = %s", (next(free), port["uuid"])
+                )
+        return bool(ports)
 
-        subnet_map[subnet].append(net_port)
+    @staticmethod
+    def _finish_pending_node(row, session):
+        from exordos_core.network import defaults
 
-        return net_port
+        node = row["node"]
+        if not NetworkService._repair_flat_indexes(node, session):
+            subnet = defaults.find_legacy_flat_subnet(row["project_id"], session)
+            if subnet is None:
+                candidates = session.execute(
+                    """SELECT s.uuid FROM compute_subnets s
+                       JOIN compute_networks n ON n.uuid = s.network
+                       WHERE s.next_server IS NULL AND s.placeable
+                         AND n.driver_spec->>'driver' = 'flat_bridge'"""
+                ).fetchall()
+                if len(candidates) != 1:
+                    LOG.warning("No unique legacy flat subnet for %s", node)
+                    return
+                subnet_id = candidates[0]["uuid"]
+            else:
+                subnet_id = subnet.uuid
+            models.Port.restore_from_simple_view(
+                node=str(node),
+                owner_node=str(node),
+                index=0,
+                project_id=str(row["project_id"]),
+                subnet=str(subnet_id),
+                target_ipv4=row["target"],
+            ).insert(session=session)
+        session.execute("DELETE FROM net_pending_flat_nodes WHERE node = %s", (node,))
 
     def _iteration(self) -> None:
         ipam = None
 
+        try:
+            with contexts.Context().session_manager() as session:
+                self._finish_flat_upgrade(session)
+        except Exception:
+            LOG.exception("Will retry pending flat ports")
         with contexts.Context().session_manager():
-            new_vm_nodes = self._get_new_vm_nodes()
             subnet_map = self._get_subnet_map()
+            self._collect_orphan_nf_targets(subnet_map)
             new_hw_ports = self._get_new_hw_ports(subnet_map.keys())
             network_map = self._build_network_map(subnet_map)
-
-            # There are new nodes. Allocate ports to them.
-            for node in new_vm_nodes:
-                # Initialize ipam if needed
-                if ipam is None:
-                    ipam = net_ipam.Ipam(subnet_map)
-
-                # Try to allocate a port for the new node
-                try:
-                    port = self._allocate_port(node, ipam, subnet_map)
-                    port.insert()
-                except (ValueError, net_ipam.IpamIpNotFound):
-                    LOG.error("No suitable subnet found for node %s", node.uuid)
-                    continue
-                except Exception:
-                    ipam.deallocate_ip(port.subnet, port.ipv4)
-                    LOG.exception("Error allocating port for node %s", node.uuid)
 
             # There are new HW ports. Allocate IPs to them.
             for port in new_hw_ports:
                 # Initialize ipam if needed
                 if ipam is None:
-                    ipam = net_ipam.Ipam(subnet_map)
+                    ipam = net_ipam.Ipam(
+                        subnet_map, net_ipam.ledger_reservations(subnet_map)
+                    )
                 try:
                     port.ipv4 = ipam.allocate_ip(port.subnet)
                     port.insert()
@@ -346,8 +439,17 @@ class NetworkService(basic.BasicService):
                     LOG.exception("Error allocating IP for machine %s", port.machine)
 
             # Actualize ports and subnets on the data plane
+            driver_ready = {}
             for network, net_subnet_map in network_map.items():
                 try:
-                    self._actualize_network(network, net_subnet_map)
+                    driver = network.load_driver()
+                    driver_type = type(driver)
+                    if driver_type not in driver_ready:
+                        driver_ready[driver_type] = False
+                        driver.refresh_global()
+                        driver_ready[driver_type] = True
+                    if driver_ready[driver_type]:
+                        with driver.reconcile():
+                            self._actualize_network(driver, net_subnet_map)
                 except Exception:
                     LOG.exception("Error actualizing network %s", network.uuid)

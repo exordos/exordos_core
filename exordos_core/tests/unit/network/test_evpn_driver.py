@@ -264,6 +264,34 @@ def test_comparison_batches_fip_ledger_and_reads_live_when_publishing():
         assert ledger.get_one_or_none.call_count == 2
 
 
+def test_port_network_uses_its_prefetched_subnet_when_casting():
+    from exordos_core.network.dm import models as related
+    from exordos_core.user_api.network.dm import security_group as sg_dm
+
+    network = evpn.models.Network(project_id=sys_uuid.uuid4(), name="network")
+    view = _subnet_view()
+    base_subnet = evpn.models.Subnet.restore_from_simple_view(**view)
+    fields = {name: getattr(base_subnet, name) for name in base_subnet.properties}
+    fields["network"] = network
+    subnet = related.Subnet(**fields)
+    port = related.Port(
+        subnet=subnet, project_id=subnet.project_id, mac=evpn.models.Port.generate_mac()
+    )
+    with (
+        mock.patch.object(evpn.models.Subnet, "objects") as subnets,
+        mock.patch.object(
+            sg_dm.PortSecurityGroup, "objects", **{"get_all.return_value": []}
+        ),
+    ):
+        subnets.get_all.return_value = [subnet]
+        evpn.models.Port.project_observations([port])
+        assert port.network == network.uuid
+        base_port = port.cast_to_base()
+        assert base_port.network == network.uuid
+        subnets.get_all.assert_called_once()
+        subnets.get_one_or_none.assert_not_called()
+
+
 @pytest.mark.parametrize("failed", ["nodes", "ledger"])
 def test_failed_comparison_prefetch_uses_live_reads_and_clears_scope(failed):
     from exordos_core.user_api.network.dm import address as address_dm
@@ -653,6 +681,22 @@ def test_create_port_produces_scheduled_resource(no_guest_images):
     # The port itself got its allocation back for persistence
     assert str(port.ipv4) == "10.42.0.1"
     assert port.mask == netaddr.IPAddress("255.255.255.0")
+
+
+@pytest.mark.parametrize("access, shared", [("public", False), ("private", True)])
+def test_shared_overlay_enforces_source_guards(access, shared):
+    driver = _make_driver()
+    driver._network.access = access
+    subnet = evpn.models.Subnet.restore_from_simple_view(**_subnet_view())
+    subnet.shared_pool = shared
+    port = mock.MagicMock(
+        uuid=sys_uuid.uuid4(), node=sys_uuid.uuid4(), mac="52:54:00:aa:bb:cc",
+        ipv4=netaddr.IPAddress("10.42.0.5"), project_id=driver._network.project_id,
+        port_security=False,
+    )
+    port.name = "shared"
+    with _seeded_services(driver):
+        assert driver._build_evpn_port(port, subnet, publish=False).port_security
 
 
 def test_a_guest_is_known_by_its_node_when_the_port_is_nameless():
@@ -1275,6 +1319,41 @@ def test_published_hosts_share_one_ledger_read():
     )
 
 
+@pytest.mark.parametrize("failed", [False, True])
+def test_network_iteration_runs_global_work_once_for_multiple_networks(failed):
+    from exordos_core.network import service
+
+    drivers = [_make_driver(), _make_driver()]
+    network_map = {driver._network: {} for driver in drivers}
+    for driver in drivers:
+        driver._network.load_driver.return_value = driver
+    reconciler = object.__new__(service.NetworkService)
+    with (
+        mock.patch.object(service.contexts, "Context"),
+        mock.patch.object(reconciler, "_get_subnet_map", return_value={}),
+        mock.patch.object(reconciler, "_collect_orphan_nf_targets"),
+        mock.patch.object(reconciler, "_get_new_hw_ports", return_value=[]),
+        mock.patch.object(reconciler, "_build_network_map", return_value=network_map),
+        mock.patch.object(evpn.OvsEvpnNetworkDriver, "_ensure_rr"),
+        mock.patch.object(
+            evpn.OvsEvpnNetworkDriver,
+            "_actualize_statuses",
+            side_effect=ValueError("unreadable facts") if failed else None,
+        ) as statuses,
+        mock.patch.object(
+            evpn.OvsEvpnNetworkDriver, "_refresh_published_hosts"
+        ) as hosts,
+        mock.patch.object(
+            evpn.OvsEvpnNetworkDriver, "_list_resources", return_value=[]
+        ),
+    ):
+        reconciler._iteration()
+        reconciler._iteration()
+
+    assert statuses.call_count == 2
+    assert hosts.call_count == (0 if failed else 2)
+
+
 def test_floating_addresses_are_published():
     held = mock.MagicMock(address="10.20.3.1")
     pool = mock.MagicMock(uuid=held.subnet)
@@ -1798,6 +1877,56 @@ def test_dns_slices_publish_network_names_once_without_caller_metadata():
         nodes.get_one_or_none.assert_not_called()
 
 
+def test_orphan_nf_gc_uses_subnet_and_host_not_reused_vni():
+    from exordos_core.network import service
+
+    reconciler = object.__new__(service.NetworkService)
+    subnet = _subnet_stub()
+    neighbor = _subnet_stub()
+    neighbor.network = subnet.network
+    host, idle_host = sys_uuid.uuid4(), sys_uuid.uuid4()
+    port = mock.Mock(agent=host, master=neighbor.uuid)
+    orphan = mock.Mock(
+        agent=host, master=sys_uuid.uuid4(), value={"kind": "dns", "vni": 10005}
+    )
+    idle = mock.Mock(
+        agent=idle_host, master=subnet.uuid, value={"kind": "dns", "vni": 10005}
+    )
+    dhcp = mock.Mock(
+        agent=host, master=subnet.uuid, value={"kind": "dhcp", "vni": 10005}
+    )
+    shared = mock.Mock(
+        agent=host, master=subnet.uuid, value={"kind": "dns", "vni": 10005}
+    )
+    current = mock.Mock(
+        agent=host, master=neighbor.uuid, value={"kind": "dhcp", "vni": 10005}
+    )
+    from exordos_core.user_api.network.dm import network_function as nf_dm
+
+    dns_id, dhcp_id = sys_uuid.uuid4(), sys_uuid.uuid4()
+    shared.uuid = sys_uuid.uuid5(evpn.NF_SLICE_NS, f"{dns_id}:{host}")
+    current.uuid = sys_uuid.uuid5(evpn.NF_SLICE_NS, f"{dhcp_id}:{host}")
+    retired = mock.Mock(agent=host, master=neighbor.uuid, value={"kind": "dns"})
+    with mock.patch.object(nf_dm.NetworkFunction, "objects") as functions, mock.patch.object(
+        service.ua_models.TargetResource,
+        "objects",
+        mock.Mock(
+            get_all=mock.Mock(
+                side_effect=[[port], [orphan, idle, dhcp, shared, current, retired]]
+            )
+        ),
+    ):
+        functions.get_all.return_value = [
+            mock.Mock(kind="dns", owner_network=subnet.network.uuid, uuid=dns_id),
+            mock.Mock(kind="dhcp", owner_subnet=neighbor.uuid, uuid=dhcp_id),
+        ]
+        reconciler._collect_orphan_nf_targets({subnet: [], neighbor: []})
+    for target in (orphan, idle, dhcp, retired):
+        target.delete.assert_called_once_with()
+    shared.delete.assert_not_called()
+    current.delete.assert_not_called()
+
+
 def test_shared_host_dhcp_slices_keep_their_subnet_selector_and_settings(no_guest_images):
     driver = _make_driver()
     host = sys_uuid.uuid4()
@@ -1818,6 +1947,52 @@ def test_shared_host_dhcp_slices_keep_their_subnet_selector_and_settings(no_gues
         (nf.config["_subnet_uuid"], nf.config["lease_seconds"]) for nf in compiled
     ] == expected
     assert compiled[0].uuid != compiled[1].uuid
+
+
+def test_network_driver_cache_replaces_on_update_and_evicts_on_delete():
+    from exordos_core.compute.dm import models as compute_models
+
+    net = compute_models.Network(
+        uuid=sys_uuid.uuid4(),
+        name="cache-test",
+        project_id=sys_uuid.uuid4(),
+        driver_spec={"driver": "ovs_evpn"},
+        driver_state={"vni": 10001},
+    )
+    created = []
+
+    class FakeDriver:
+        def __init__(self, network):
+            self.network = network
+            created.append(self)
+
+        def bind(self, network):
+            self.network = network
+
+    ep = mock.Mock()
+    ep.load.return_value = FakeDriver
+    compute_models.Network.__driver_map__.pop(net.uuid, None)
+    try:
+        with mock.patch(
+            "exordos_core.compute.dm.models.utils.load_group_from_entry_point",
+            return_value=[ep],
+        ):
+            d1 = net.load_driver()
+            d2 = net.load_driver()
+            assert d1 is d2
+            assert len(created) == 1
+
+            # Updating driver_state replaces the cached entry under the same uuid.
+            net.driver_state = {"vni": 10002}
+            d3 = net.load_driver()
+            assert d3 is not d1
+            assert len(created) == 2
+            assert (
+                sum(1 for k in compute_models.Network.__driver_map__ if k == net.uuid)
+                == 1
+            )
+    finally:
+        compute_models.Network.__driver_map__.pop(net.uuid, None)
 
 
 def test_evpn_host_target_fields_exclude_underlay_mtu():
@@ -1873,3 +2048,59 @@ def test_shared_proxy_keeps_image_grants_from_both_subnets():
             "/b=http://b",
             "/=http://boot",
         ]
+
+
+def test_reconcile_driver_state_auto_derives_and_validates_against_underlay_mtu():
+    from exordos_core.common import exceptions as ex_exceptions
+    from exordos_core.compute.dm import models as compute_models
+
+    def _run_reconcile(spec, underlay_mtu, validate_underlay=True):
+        net = compute_models.Network(
+            uuid=sys_uuid.uuid4(),
+            name="jumbo",
+            project_id=sys_uuid.uuid4(),
+            driver_spec=spec,
+            driver_state={"vni": 10001, "rt": "65001:10001"},
+        )
+        stored = mock.Mock(driver_state={"vni": 10001, "rt": "65001:10001"})
+        fake_session = mock.MagicMock()
+
+        @contextlib.contextmanager
+        def fake_atomic(_engine, _session=None):
+            yield fake_session
+
+        with (
+            mock.patch.object(compute_models.Network, "_get_engine", return_value=None),
+            mock.patch(
+                "exordos_core.network.contracts.atomic_session",
+                side_effect=fake_atomic,
+            ),
+            mock.patch.object(compute_models.Network, "objects") as net_objects,
+            mock.patch.object(compute_models.orm.SQLStorableMixin, "update"),
+            mock.patch.object(
+                evpn, "effective_underlay_mtu", return_value=underlay_mtu
+            ),
+        ):
+            net_objects.get_one.return_value = stored
+            net.reconcile_driver_state(validate_underlay=validate_underlay)
+        return net.driver_state
+
+    # 9000 underlay -> auto-derives 8950, accepts 8950, rejects 9000.
+    assert _run_reconcile({"driver": "ovs_evpn"}, 9000)["mtu"] == 8950
+    assert _run_reconcile({"driver": "ovs_evpn", "mtu": 8950}, 9000)["mtu"] == 8950
+    with pytest.raises(ex_exceptions.ValidateException, match="8950"):
+        _run_reconcile(
+            {"driver": "ovs_evpn", "mtu": 9000}, 9000, validate_underlay=True
+        )
+
+    # 9216 underlay -> auto-derives capped 9000, accepts 9000.
+    assert _run_reconcile({"driver": "ovs_evpn"}, 9216)["mtu"] == 9000
+    assert _run_reconcile({"driver": "ovs_evpn", "mtu": 9000}, 9216)["mtu"] == 9000
+
+    # Reading an existing network (validate_underlay=False) warns rather than crashing.
+    assert (
+        _run_reconcile(
+            {"driver": "ovs_evpn", "mtu": 8950}, 1500, validate_underlay=False
+        )["mtu"]
+        == 8950
+    )

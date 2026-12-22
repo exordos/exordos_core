@@ -69,6 +69,7 @@ class TestNetworkService:
         return pool
 
     def _add_node(self, **kwargs) -> models.Node:
+        kwargs.setdefault("default_network", {})
         node_uuid = sys_uuid.uuid4()
         node = models.Node(
             uuid=node_uuid,
@@ -87,7 +88,7 @@ class TestNetworkService:
     def _add_network(self, **kwargs) -> tp.Tuple[models.Network, models.Subnet]:
         network = models.Network(
             name="foo-network",
-            driver_spec={"driver": "dummy"},
+            driver_spec=kwargs.pop("driver_spec", {"driver": "dummy"}),
             project_id=c.ZERO_UUID,
         )
         network.insert()
@@ -219,8 +220,8 @@ class TestNetworkService:
 
     @pytest.mark.usefixtures("user_api_client", "auth_user_admin")
     def test_new_node_add_port(self):
-        node = self._add_node()
         network, subnet = self._add_network()
+        node = self._add_node(default_network={"subnet": str(subnet.uuid)})
         port_uuid = None
 
         class FakeDriver(driver_base.DummyNetworkDriver):
@@ -241,7 +242,10 @@ class TestNetworkService:
 
                 self.__class__.create_port_called = True
                 assert port.subnet == subnet.uuid
-                assert port.ipv4 == netaddr.IPAddress("10.0.0.1")
+                # A DHCP subnet defaults its gateway/DNS to .1 (reserved out
+                # of the guest pool), and .0 is the network address, so the
+                # first guest of a fresh subnet starts at .2.
+                assert port.ipv4 == netaddr.IPAddress("10.0.0.2")
                 assert port.mask == netaddr.IPAddress("255.255.255.0")
                 port_uuid = port.uuid
                 return port
@@ -259,7 +263,8 @@ class TestNetworkService:
                 "uuid": dm_filters.EQ(str(node.uuid)),
             },
         )
-        assert node.default_network["ipv4"] == "10.0.0.1"
+        models.Node.project_observations([node])
+        assert node.default_network["ipv4"] == "10.0.0.2"
         assert node.default_network["mask"] == "255.255.255.0"
         assert node.default_network["mac"]
         assert node.default_network["subnet"] == str(subnet.uuid)
@@ -357,9 +362,10 @@ class TestNetworkService:
 
     @pytest.mark.usefixtures("user_api_client", "auth_user_admin")
     def test_new_node_add_port_target_ip(self):
-        extra = {"default_network": {"target_ipv4": "10.0.0.10"}}
-        node = self._add_node(**extra)
         network, subnet = self._add_network()
+        node = self._add_node(
+            default_network={"subnet": str(subnet.uuid), "target_ipv4": "10.0.0.10"}
+        )
         port_uuid = None
 
         class FakeDriver(driver_base.DummyNetworkDriver):
@@ -398,6 +404,7 @@ class TestNetworkService:
                 "uuid": dm_filters.EQ(str(node.uuid)),
             },
         )
+        models.Node.project_observations([node])
         assert node.default_network["ipv4"] == "10.0.0.10"
         assert node.default_network["target_ipv4"] == "10.0.0.10"
         assert node.default_network["mask"] == "255.255.255.0"
@@ -417,10 +424,9 @@ class TestNetworkService:
 
     @pytest.mark.usefixtures("user_api_client", "auth_user_admin")
     def test_new_node_add_ip_range(self):
-        node = self._add_node()
-
         extra = {"ip_range": netaddr.IPRange("10.0.0.100", "10.0.0.200")}
         network, subnet = self._add_network(**extra)
+        node = self._add_node(default_network={"subnet": str(subnet.uuid)})
         port_uuid = None
 
         class FakeDriver(driver_base.DummyNetworkDriver):
@@ -459,6 +465,7 @@ class TestNetworkService:
                 "uuid": dm_filters.EQ(str(node.uuid)),
             },
         )
+        models.Node.project_observations([node])
         assert node.default_network["ipv4"] == "10.0.0.100"
         assert node.default_network["mask"] == "255.255.255.0"
         assert node.default_network["mac"]
@@ -555,7 +562,9 @@ class TestNetworkService:
             "ip_range": netaddr.IPRange("10.0.0.100", "10.0.0.200"),
             "ip_discovery_range": netaddr.IPRange("10.0.0.201", "10.0.0.254"),
         }
-        network, subnet = self._add_network(**extra)
+        network, subnet = self._add_network(
+            driver_spec={"driver": "flat_bridge", "path": "/tmp/hw-test"}, **extra
+        )
         port_uuid = None
 
         class FakeDriver(driver_base.DummyNetworkDriver):
@@ -594,6 +603,7 @@ class TestNetworkService:
                 "uuid": dm_filters.EQ(str(node.uuid)),
             },
         )
+        models.Node.project_observations([node])
         assert node.default_network["ipv4"] == "10.0.0.100"
         assert node.default_network["mask"] == "255.255.255.0"
         assert node.default_network["mac"] == hw_interface.mac
@@ -612,3 +622,35 @@ class TestNetworkService:
         hw_machine.delete()
         hw_pool.delete()
         node.delete()
+
+
+@pytest.mark.usefixtures("user_api_client", "auth_user_admin")
+def test_subnet_reconciliation_saves_relationship_view_update():
+    from exordos_core.network.dm import models as network_models
+
+    network = models.Network(project_id=c.ZERO_UUID, driver_spec={"driver": "dummy"})
+    network.insert()
+    subnet = models.Subnet(
+        project_id=c.ZERO_UUID,
+        network=network.uuid,
+        cidr=netaddr.IPNetwork("192.0.2.0/24"),
+        next_server="192.0.2.1",
+    )
+    subnet.insert()
+    target = network_models.Subnet.objects.get_one(
+        filters={"uuid": dm_filters.EQ(subnet.uuid)}
+    )
+    actual = models.Subnet.restore_from_simple_view(**subnet.dump_to_simple_view())
+    actual.next_server = None
+    replacement = models.Subnet.restore_from_simple_view(**subnet.dump_to_simple_view())
+    replacement.next_server = "192.0.2.2"
+    driver = mock.MagicMock()
+    driver.list_ports.return_value = []
+    driver.update_subnet_with_ports.return_value = replacement
+    service.NetworkService()._actualize_subnet(driver, actual, target, [])
+    assert (
+        models.Subnet.objects.get_one(
+            filters={"uuid": dm_filters.EQ(subnet.uuid)}
+        ).next_server
+        == "192.0.2.2"
+    )
