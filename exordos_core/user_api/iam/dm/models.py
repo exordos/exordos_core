@@ -2304,7 +2304,7 @@ class IdpAuthorizationInfo(
         required=True,
     )
     state = properties.property(
-        ra_types.String(max_length=256),
+        ra_types.String(max_length=4096),
         required=True,
     )
     response_type = properties.property(
